@@ -25,12 +25,15 @@ from agy_hub.common.schemas import (
     ApprovalDecisionRequest,
     ApprovalDecisionResponse,
     CreateSessionResponse,
+    DeleteSessionResponse,
     ModelOption,
     ModelsResponse,
     PinSessionResponse,
     QuotaBucket,
     QuotaGroup,
     QuotaResponse,
+    RenameSessionResponse,
+    RestoreSessionResponse,
     ToolApprovalItem,
 )
 
@@ -275,6 +278,113 @@ class WindowsEngineProvider(BaseEngineProvider):
             message=("已置顶并同步至桌面端" if rpc_ok else "已置顶会话")
             if pinned
             else ("已取消置顶并同步至桌面端" if rpc_ok else "已取消置顶"),
+        )
+
+    async def rename_session(self, session_id: str, title: str) -> RenameSessionResponse:
+        sid = self.validate_session_id(session_id)
+        clean_title = self._normalize_session_title(title)
+        rpc_ok = False
+        try:
+            resp = await self._conversation_rpc_post(
+                "UpdateConversation",
+                {
+                    "conversationId": sid,
+                    "annotations": {"title": clean_title},
+                },
+                timeout=5.0,
+            )
+            if isinstance(resp, dict):
+                rpc_ok = True
+        except Exception as exc:
+            logger.warning("ConversationService UpdateConversation(title) failed for %s: %s", sid, exc)
+
+        if not rpc_ok:
+            await asyncio.to_thread(self._update_annotation_title_sync, sid, clean_title)
+        return RenameSessionResponse(
+            ok=True,
+            session_id=sid,
+            title=clean_title,
+            message="已重命名会话" if not rpc_ok else "已重命名并同步至桌面端",
+        )
+
+    async def archive_session(self, session_id: str, purge_disk: bool = False) -> DeleteSessionResponse:
+        sid = self.validate_session_id(session_id)
+        if purge_disk:
+            rpc_ok = False
+            try:
+                resp = await self._conversation_rpc_post(
+                    "DeleteConversation",
+                    {"conversationId": sid},
+                    timeout=8.0,
+                )
+                if isinstance(resp, dict):
+                    rpc_ok = True
+            except Exception as exc:
+                logger.warning("ConversationService DeleteConversation failed for %s: %s", sid, exc)
+            await asyncio.to_thread(self._purge_session_files_sync, sid)
+            await asyncio.to_thread(self._sync_app_storage_pinned_order_sync, sid, False)
+            return DeleteSessionResponse(
+                ok=True,
+                session_id=sid,
+                archived=False,
+                message="已永久删除会话" if not rpc_ok else "已永久删除并同步至桌面端",
+            )
+
+        rpc_ok = False
+        try:
+            resp = await self._conversation_rpc_post(
+                "UpdateConversation",
+                {
+                    "conversationId": sid,
+                    "annotations": {"archived": True},
+                },
+                timeout=5.0,
+            )
+            if isinstance(resp, dict):
+                rpc_ok = True
+        except Exception as exc:
+            logger.warning("ConversationService UpdateConversation(archived=True) failed for %s: %s", sid, exc)
+
+        if not rpc_ok:
+            await asyncio.to_thread(self._update_annotation_archived_sync, sid, True)
+        archived = await asyncio.to_thread(self._load_archived_ids)
+        archived.add(sid)
+        await asyncio.to_thread(self._save_archived_ids, archived)
+        return DeleteSessionResponse(
+            ok=True,
+            session_id=sid,
+            archived=True,
+            message="已归档会话",
+        )
+
+    async def restore_session(self, session_id: str) -> RestoreSessionResponse:
+        sid = self.validate_session_id(session_id)
+        rpc_ok = False
+        try:
+            resp = await self._conversation_rpc_post(
+                "UpdateConversation",
+                {
+                    "conversationId": sid,
+                    "annotations": {"archived": False},
+                },
+                timeout=5.0,
+            )
+            if isinstance(resp, dict):
+                rpc_ok = True
+        except Exception as exc:
+            logger.warning("ConversationService UpdateConversation(archived=False) failed for %s: %s", sid, exc)
+
+        if not rpc_ok:
+            await asyncio.to_thread(self._update_annotation_archived_sync, sid, False)
+        archived = await asyncio.to_thread(self._load_archived_ids)
+        if sid in archived:
+            archived.discard(sid)
+            await asyncio.to_thread(self._save_archived_ids, archived)
+        return RestoreSessionResponse(
+            ok=True,
+            session_id=sid,
+            archived=False,
+            message="已召回会话",
         )
 
     async def _sync_model_catalog(self, force: bool = False) -> ModelsResponse | None:

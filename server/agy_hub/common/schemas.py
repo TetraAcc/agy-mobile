@@ -315,6 +315,17 @@ class PinSessionResponse(BaseModel):
     message: str = ""
 
 
+class RenameSessionRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+
+
+class RenameSessionResponse(BaseModel):
+    ok: bool = True
+    session_id: str
+    title: str
+    message: str = ""
+
+
 class FileRootItem(BaseModel):
     id: str
     name: str

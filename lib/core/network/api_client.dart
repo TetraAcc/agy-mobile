@@ -557,6 +557,27 @@ class ApiClient {
     );
   }
 
+  Future<({bool ok, String title, String message})> renameSession(
+    String nodeId,
+    String sessionId, {
+    required String title,
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/sessions/$sessionId/rename',
+        data: {'title': title},
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (
+          ok: map['ok'] == true,
+          title: map['title']?.toString() ?? title,
+          message: map['message']?.toString() ?? '',
+        );
+      },
+    );
+  }
+
   Future<PendingApprovalsData> getPendingApprovals(
     String nodeId,
     String sessionId,

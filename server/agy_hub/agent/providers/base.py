@@ -28,6 +28,7 @@ from agy_hub.common.schemas import (
     ModelsResponse,
     PinSessionResponse,
     QuotaResponse,
+    RenameSessionResponse,
     RestoreSessionResponse,
     SessionMessagesResponse,
     SessionSummary,
@@ -257,12 +258,30 @@ class BaseEngineProvider(ABC):
     def annotations_dir(self) -> Path:
         return self.brain_dir.parent / "annotations"
 
-    def _read_annotations_map_sync(self) -> dict[str, dict[str, bool]]:
-        """Read authoritative per-conversation pinned/archived flags from annotations/*.pbtxt."""
+    @staticmethod
+    def _escape_pbtxt_string(text: str) -> str:
+        return (
+            text.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\r", " ")
+            .replace("\n", " ")
+        )
+
+    @staticmethod
+    def _parse_pbtxt_title(raw: str) -> str | None:
+        m = re.search(r'(?:^|[\s{])title\s*:\s*"((?:\\.|[^"\\])*)"', raw)
+        if not m:
+            return None
+        val = m.group(1)
+        val = re.sub(r'\\(["\\])', r"\1", val).strip()
+        return val or None
+
+    def _read_annotations_map_sync(self) -> dict[str, dict[str, Any]]:
+        """Read authoritative per-conversation pinned/archived/title fields from annotations/*.pbtxt."""
         ann_dir = self.annotations_dir
         if not ann_dir.exists() or not ann_dir.is_dir():
             return {}
-        result: dict[str, dict[str, bool]] = {}
+        result: dict[str, dict[str, Any]] = {}
         try:
             for p in ann_dir.iterdir():
                 if not p.is_file() or p.suffix.lower() != ".pbtxt":
@@ -272,18 +291,50 @@ class BaseEngineProvider(ABC):
                     raw = p.read_text(encoding="utf-8", errors="ignore")
                 except OSError:
                     continue
-                flags: dict[str, bool] = {}
+                flags: dict[str, Any] = {}
                 m_pin = re.search(r"\bpinned\s*:\s*(true|false)\b", raw, flags=re.IGNORECASE)
                 if m_pin:
                     flags["pinned"] = m_pin.group(1).lower() == "true"
                 m_arch = re.search(r"\barchived\s*:\s*(true|false)\b", raw, flags=re.IGNORECASE)
                 if m_arch:
                     flags["archived"] = m_arch.group(1).lower() == "true"
+                parsed_title = self._parse_pbtxt_title(raw)
+                if parsed_title:
+                    flags["title"] = parsed_title
                 if flags:
                     result[cid] = flags
         except OSError:
             pass
         return result
+
+    def _update_annotation_title_sync(self, session_id: str, title: str) -> None:
+        """Atomically update title:\"...\" inside annotations/<sid>.pbtxt."""
+        sid = self.validate_session_id(session_id)
+        ann_dir = self.annotations_dir
+        ann_dir.mkdir(parents=True, exist_ok=True)
+        target = ann_dir / f"{sid}.pbtxt"
+        escaped = self._escape_pbtxt_string(title)
+        replacement = f'title:"{escaped}"'
+        existing = ""
+        if target.exists():
+            try:
+                existing = target.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                existing = ""
+        pattern = r'(^|[\s{])title\s*:\s*"(?:\\.|[^"\\])*"'
+        if re.search(pattern, existing):
+            updated = re.sub(
+                pattern,
+                lambda m: f"{m.group(1)}{replacement}",
+                existing,
+                count=1,
+            )
+        else:
+            sep = "  " if existing and not existing.endswith((" ", "\n", "\t")) else ""
+            updated = f"{replacement}{sep}{existing}" if existing else replacement
+        tmp_path = target.with_suffix(".pbtxt.tmp")
+        tmp_path.write_text(updated, encoding="utf-8")
+        os.replace(tmp_path, target)
 
     def _update_annotation_pinned_sync(self, session_id: str, pinned: bool) -> None:
         """Atomically update pinned:true/false inside annotations/<sid>.pbtxt."""
@@ -358,7 +409,7 @@ class BaseEngineProvider(ABC):
         tmp_path.write_text(updated, encoding="utf-8")
         os.replace(tmp_path, target)
 
-    def _compute_effective_archived_ids(self, ann_map: dict[str, dict[str, bool]]) -> set[str]:
+    def _compute_effective_archived_ids(self, ann_map: dict[str, dict[str, Any]]) -> set[str]:
         """Merge local archive fallback with desktop annotations, preferring explicit desktop unarchive."""
         desktop_archived = {cid for cid, flags in ann_map.items() if flags.get("archived") is True}
         desktop_unarchived = {cid for cid, flags in ann_map.items() if flags.get("archived") is False}
@@ -386,6 +437,24 @@ class BaseEngineProvider(ABC):
             session_id=sid,
             is_pinned=pinned,
             message="已置顶会话" if pinned else "已取消置顶",
+        )
+
+    @staticmethod
+    def _normalize_session_title(title: str) -> str:
+        clean = re.sub(r"[\r\n\t]+", " ", (title or "")).strip()
+        if not clean:
+            raise ValueError("会话标题不能为空")
+        return clean[:200]
+
+    async def rename_session(self, session_id: str, title: str) -> RenameSessionResponse:
+        sid = self.validate_session_id(session_id)
+        clean_title = self._normalize_session_title(title)
+        await asyncio.to_thread(self._update_annotation_title_sync, sid, clean_title)
+        return RenameSessionResponse(
+            ok=True,
+            session_id=sid,
+            title=clean_title,
+            message="已重命名会话",
         )
 
     def is_managed_process_running(self, session_id: str) -> bool:
@@ -665,9 +734,11 @@ class BaseEngineProvider(ABC):
                 running_session_ids.append(cid_str)
 
             is_pinned = cid_str in pinned_cids
+            ann_title = ann_map.get(cid_str, {}).get("title")
+            effective_title = str(ann_title).strip() if isinstance(ann_title, str) and ann_title.strip() else str(meta["display_title"])
             summary = SessionSummary(
                 id=cid_str,
-                title=str(meta["display_title"]),
+                title=effective_title,
                 preview=str(meta["preview"]),
                 updated_at=str(meta["time_str"]),
                 last_modified=str(meta["raw_mod_str"]),
@@ -767,17 +838,43 @@ class BaseEngineProvider(ABC):
             active_model=active_model,
         )
 
+    def _purge_session_files_sync(self, session_id: str) -> None:
+        sid = self.validate_session_id(session_id)
+        target_dir = (self.brain_dir / sid).resolve()
+        if target_dir.exists() and target_dir.is_relative_to(self.brain_dir.resolve()):
+            shutil.rmtree(target_dir, ignore_errors=True)
+        ann_file = (self.annotations_dir / f"{sid}.pbtxt").resolve()
+        if ann_file.exists() and ann_file.is_relative_to(self.annotations_dir.resolve()):
+            try:
+                ann_file.unlink()
+            except OSError:
+                pass
+        convo_db = self.get_conversation_db_path(sid)
+        if convo_db.exists():
+            try:
+                convo_db.unlink()
+            except OSError:
+                pass
+        archived = self._load_archived_ids()
+        if sid in archived:
+            archived.discard(sid)
+            self._save_archived_ids(archived)
+
     def _archive_session_sync(self, session_id: str, purge_disk: bool = False) -> DeleteSessionResponse:
         sid = self.validate_session_id(session_id)
+        if purge_disk:
+            self._purge_session_files_sync(sid)
+            return DeleteSessionResponse(
+                ok=True,
+                session_id=sid,
+                archived=False,
+                message="已永久删除会话",
+            )
+
         self._update_annotation_archived_sync(sid, True)
         archived = self._load_archived_ids()
         archived.add(sid)
         self._save_archived_ids(archived)
-
-        if purge_disk:
-            target_dir = (self.brain_dir / sid).resolve()
-            if target_dir.exists() and target_dir.is_relative_to(self.brain_dir.resolve()):
-                shutil.rmtree(target_dir, ignore_errors=True)
 
         return DeleteSessionResponse(
             ok=True,
@@ -819,10 +916,12 @@ class BaseEngineProvider(ABC):
             cid_str = str(meta["cid"])
             if cid_str not in archived_ids:
                 continue
+            ann_title = ann_map.get(cid_str, {}).get("title")
+            effective_title = str(ann_title).strip() if isinstance(ann_title, str) and ann_title.strip() else str(meta["display_title"])
             items.append(
                 ArchivedSessionItem(
                     id=cid_str,
-                    title=str(meta["display_title"]),
+                    title=effective_title,
                     preview=str(meta["preview"]),
                     project_name=str(meta["final_project"] or ""),
                     updated_at=str(meta["time_str"]),

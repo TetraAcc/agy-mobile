@@ -2149,13 +2149,13 @@ class HubController extends Notifier<HubState> {
     }
   }
 
-  Future<String?> deleteSession(String sessionId) async {
+  Future<String?> deleteSession(String sessionId, {bool purgeDisk = false}) async {
     final nodeId = state.selectedNodeId;
     if (nodeId.isEmpty) return null;
     if (!state.canDelete) return '当前账户无删除权限';
 
     try {
-      final (ok, msg) = await _api.deleteSession(nodeId, sessionId);
+      final (ok, msg) = await _api.deleteSession(nodeId, sessionId, purgeDisk: purgeDisk);
       if (!ok) return msg;
 
       final nextSessions = Map<String, CachedSessionMessages>.from(_cacheSnapshot.sessionsByKey);
@@ -2188,7 +2188,101 @@ class HubController extends Notifier<HubState> {
     } on ApiException catch (e) {
       return e.message;
     } catch (e) {
-      return '归档失败: $e';
+      return purgeDisk ? '删除失败: $e' : '归档失败: $e';
+    }
+  }
+
+  List<SessionItem> _applyRename(List<SessionItem> items, String sid, String title) {
+    var changed = false;
+    final mapped = items.map((s) {
+      if (s.id == sid) {
+        changed = true;
+        return s.copyWith(title: title);
+      }
+      return s;
+    }).toList();
+    return changed ? mapped : items;
+  }
+
+  Future<({String? error, String message, String title})> renameSession(
+    SessionItem session,
+    String newTitle,
+  ) async {
+    final nodeId = state.selectedNodeId;
+    final cleanTitle = newTitle.trim();
+    if (nodeId.isEmpty || session.id.isEmpty) {
+      return (error: '请先选择有效节点和会话', message: '', title: session.title);
+    }
+    if (!state.canWrite) {
+      return (error: '当前节点为只读权限，无法重命名会话', message: '', title: session.title);
+    }
+    if (cleanTitle.isEmpty) {
+      return (error: '会话标题不能为空', message: '', title: session.title);
+    }
+    if (cleanTitle == session.title) {
+      return (error: null, message: '', title: session.title);
+    }
+
+    final prevProjects = state.projects;
+    final prevGeneral = state.generalSessions;
+    final prevActiveTitle = state.activeSessionTitle;
+
+    final nextProjects = <String, List<SessionItem>>{
+      for (final entry in prevProjects.entries)
+        entry.key: _applyRename(entry.value, session.id, cleanTitle),
+    };
+    final nextGeneral = _applyRename(prevGeneral, session.id, cleanTitle);
+
+    state = state.copyWith(
+      projects: nextProjects,
+      generalSessions: nextGeneral,
+      activeSessionTitle: state.activeSessionId == session.id ? cleanTitle : null,
+    );
+
+    try {
+      final res = await _api.renameSession(nodeId, session.id, title: cleanTitle);
+      if (_disposed) {
+        return (error: null, message: res.message, title: res.title);
+      }
+      if (!res.ok) {
+        if (state.selectedNodeId == nodeId) {
+          state = state.copyWith(
+            projects: prevProjects,
+            generalSessions: prevGeneral,
+            activeSessionTitle: state.activeSessionId == session.id ? prevActiveTitle : null,
+          );
+        }
+        return (
+          error: res.message.isNotEmpty ? res.message : '重命名未成功',
+          message: '',
+          title: session.title,
+        );
+      }
+      unawaited(SessionCacheStore.saveSessionTree(nodeId, nextProjects, nextGeneral));
+      unawaited(refreshSessionTree(autoSelectFirst: false));
+      return (
+        error: null,
+        message: res.message.isNotEmpty ? res.message : '已重命名会话',
+        title: res.title,
+      );
+    } on ApiException catch (e) {
+      if (!_disposed && state.selectedNodeId == nodeId) {
+        state = state.copyWith(
+          projects: prevProjects,
+          generalSessions: prevGeneral,
+          activeSessionTitle: state.activeSessionId == session.id ? prevActiveTitle : null,
+        );
+      }
+      return (error: e.message, message: '', title: session.title);
+    } catch (e) {
+      if (!_disposed && state.selectedNodeId == nodeId) {
+        state = state.copyWith(
+          projects: prevProjects,
+          generalSessions: prevGeneral,
+          activeSessionTitle: state.activeSessionId == session.id ? prevActiveTitle : null,
+        );
+      }
+      return (error: '重命名失败: $e', message: '', title: session.title);
     }
   }
 

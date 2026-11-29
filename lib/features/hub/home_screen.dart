@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -21,6 +23,7 @@ import '../../models/models.dart';
 import '../auth/auth_controller.dart';
 import '../automations/automations_panel.dart';
 import '../chat/bottom_input_bar.dart';
+import '../chat/chat_scroll_policy.dart';
 import '../chat/context_menu_sheet.dart';
 import '../chat/message_card.dart';
 import '../chat/model_picker_sheet.dart';
@@ -58,8 +61,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   final TextEditingController _inputController = TextEditingController();
   final TextEditingController _chatSearchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  final GlobalKey _chatListViewportKey = GlobalKey(debugLabel: 'chat_list_viewport');
 
   bool _showScrollToBottom = false;
+  bool _hasUnreadNewMessages = false;
+  String? _firstUnreadMessageId;
+  int _scrollOpSeq = 0;
+  bool _hasInitializedSessionScroll = false;
+  double? _pendingPrependBaseMaxExtent;
+  double? _pendingPrependBaseOffset;
   bool _isChatSearching = false;
   String _chatSearchQuery = '';
   int _activeSearchMatchPos = -1;
@@ -182,7 +192,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   }) {
     if (msgIdx < 0 || msgIdx >= allMessages.length) return;
     final jumpSeq = seq ?? ++_searchJumpSeq;
-    final targetKey = _messageKeyFor(allMessages[msgIdx].messageKey);
+    final targetKey = _messageKeyFor(chatMessageIdentity(allMessages[msgIdx]));
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || jumpSeq != _searchJumpSeq) return;
@@ -199,7 +209,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       if (!_scrollController.hasClients || attempt >= 4) return;
       final totalItems = allMessages.length + (hasThinking ? 1 : 0) + (hasLoadMore ? 1 : 0);
       if (totalItems <= 1) return;
-      final listIdx = (hasThinking ? 1 : 0) + (allMessages.length - 1 - msgIdx);
+      final listIdx = (hasLoadMore ? 1 : 0) + msgIdx;
       final maxExtent = _scrollController.position.maxScrollExtent;
       final ratio = (listIdx / (totalItems - 1)).clamp(0.0, 1.0);
       final targetOffset = (maxExtent * ratio).clamp(0.0, maxExtent);
@@ -230,6 +240,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     }
     Future.microtask(() {
       ref.read(hubControllerProvider.notifier).initializeForUser(widget.user);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _hasInitializedSessionScroll) return;
+      final current = ref.read(hubControllerProvider);
+      if (current.activeSessionId.isNotEmpty && current.messages.isNotEmpty) {
+        _hasInitializedSessionScroll = true;
+        _positionInitialSession(current);
+      }
     });
   }
 
@@ -273,19 +291,331 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   void _onScrollChanged() {
     if (!_scrollController.hasClients) return;
-    final isFar = _scrollController.offset > 120;
-    if (isFar != _showScrollToBottom) {
-      setState(() => _showScrollToBottom = isFar);
+    _syncScrollIndicators(_scrollController.position);
+  }
+
+  bool _isNearChatBottom({double threshold = 120.0}) {
+    if (!_scrollController.hasClients) return true;
+    final pos = _scrollController.position;
+    return (pos.maxScrollExtent - pos.pixels) <= threshold;
+  }
+
+  void _syncScrollIndicators([ScrollMetrics? metrics]) {
+    if (!mounted) return;
+    final m = metrics ?? (_scrollController.hasClients ? _scrollController.position : null);
+    if (m == null) return;
+    final extentAfter = (m.maxScrollExtent - m.pixels).clamp(0.0, double.infinity);
+    final nextShow = extentAfter > 120.0;
+    final shouldClearUnread = extentAfter <= 48.0 && _hasUnreadNewMessages;
+    if (nextShow == _showScrollToBottom && !shouldClearUnread) return;
+
+    void apply() {
+      if (!mounted) return;
+      setState(() {
+        _showScrollToBottom = nextShow;
+        if (shouldClearUnread) {
+          _hasUnreadNewMessages = false;
+          _firstUnreadMessageId = null;
+        }
+      });
+    }
+
+    if (WidgetsBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => apply());
+    } else {
+      apply();
     }
   }
 
-  void _scrollToBottom() {
-    if (_scrollController.hasClients) {
-      _scrollController.animateTo(
-        0,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOutCubic,
+  void _scrollToBottom({bool animated = true, bool nextFrame = false, int? seq}) {
+    final opSeq = seq ?? ++_scrollOpSeq;
+    if (_hasUnreadNewMessages || _firstUnreadMessageId != null) {
+      if (WidgetsBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          setState(() {
+            _hasUnreadNewMessages = false;
+            _firstUnreadMessageId = null;
+          });
+        });
+      } else if (mounted) {
+        setState(() {
+          _hasUnreadNewMessages = false;
+          _firstUnreadMessageId = null;
+        });
+      }
+    }
+
+    void runScroll() {
+      if (!mounted || opSeq != _scrollOpSeq || !_scrollController.hasClients) return;
+      final target = _scrollController.position.maxScrollExtent;
+      if (animated) {
+        _scrollController.animateTo(
+          target,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _scrollController.jumpTo(target);
+      }
+      _syncScrollIndicators();
+    }
+
+    if (nextFrame || !_scrollController.hasClients) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => runScroll());
+    } else {
+      runScroll();
+    }
+  }
+
+  void _revealMessageById(
+    String messageId, {
+    required bool alignTopDirectly,
+    bool animated = true,
+    int attempt = 0,
+    int? seq,
+  }) {
+    final opSeq = seq ?? ++_scrollOpSeq;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || opSeq != _scrollOpSeq || !_scrollController.hasClients) return;
+      final targetKey = _messageKeyFor(messageId);
+      final ctx = targetKey.currentContext;
+      final viewportRender = _chatListViewportKey.currentContext?.findRenderObject();
+      if (ctx != null && viewportRender is RenderBox && viewportRender.hasSize) {
+        final itemRender = ctx.findRenderObject();
+        if (itemRender is RenderBox && itemRender.hasSize) {
+          final pos = _scrollController.position;
+          final itemTopInViewport =
+              itemRender.localToGlobal(Offset.zero, ancestor: viewportRender).dy;
+          final target = computeRevealMessageScrollOffset(
+            currentOffset: pos.pixels,
+            maxScrollExtent: pos.maxScrollExtent,
+            viewportHeight: viewportRender.size.height,
+            itemTopInViewport: itemTopInViewport,
+            itemHeight: itemRender.size.height,
+            alignTopDirectly: alignTopDirectly,
+          );
+          if (target != null) {
+            if (animated) {
+              _scrollController.animateTo(
+                target,
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutCubic,
+              );
+            } else {
+              _scrollController.jumpTo(target);
+            }
+          }
+          _syncScrollIndicators();
+          return;
+        }
+      }
+
+      if (attempt >= 5) return;
+      final hubState = ref.read(hubControllerProvider);
+      final messages = hubState.messages;
+      final msgIdx = messages.indexWhere((m) => chatMessageIdentity(m) == messageId);
+      if (msgIdx < 0) return;
+      final hasLoadMore = hubState.hasMoreMessages;
+      final hasThinking = hubState.isActiveSessionRunning;
+      final totalItems = messages.length + (hasLoadMore ? 1 : 0) + (hasThinking ? 1 : 0);
+      if (totalItems <= 1) return;
+      final listIdx = (hasLoadMore ? 1 : 0) + msgIdx;
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      final ratio = (listIdx / (totalItems - 1)).clamp(0.0, 1.0);
+      _scrollController.jumpTo((maxExtent * ratio).clamp(0.0, maxExtent));
+      _revealMessageById(
+        messageId,
+        alignTopDirectly: alignTopDirectly,
+        animated: animated,
+        attempt: attempt + 1,
+        seq: opSeq,
       );
+    });
+  }
+
+  void _positionInitialSession(HubState state, {int attempt = 0, int? seq}) {
+    if (state.messages.isEmpty) return;
+    final opSeq = seq ?? ++_scrollOpSeq;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || opSeq != _scrollOpSeq) return;
+      if (!_scrollController.hasClients) {
+        if (attempt < 4) {
+          _positionInitialSession(state, attempt: attempt + 1, seq: opSeq);
+        }
+        return;
+      }
+      final curState = ref.read(hubControllerProvider);
+      if (curState.activeSessionId != state.activeSessionId || curState.messages.isEmpty) {
+        return;
+      }
+      final lastMsg = curState.messages.last;
+      final lastId = chatMessageIdentity(lastMsg);
+      final pos = _scrollController.position;
+      final lastCtx = _messageKeyFor(lastId).currentContext;
+
+      if (lastCtx == null) {
+        _scrollController.jumpTo(pos.maxScrollExtent);
+        if (attempt < 5) {
+          _positionInitialSession(curState, attempt: attempt + 1, seq: opSeq);
+        }
+        return;
+      }
+
+      final mustShowBottom = lastMsg.isUser ||
+          messageNeedsBottomAttention(lastMsg) ||
+          curState.pendingApprovals.isNotEmpty;
+      final viewportRender = _chatListViewportKey.currentContext?.findRenderObject();
+      final itemRender = lastCtx.findRenderObject();
+      if (!mustShowBottom &&
+          viewportRender is RenderBox &&
+          viewportRender.hasSize &&
+          itemRender is RenderBox &&
+          itemRender.hasSize) {
+        final isLongLast = itemRender.size.height + 32.0 > viewportRender.size.height;
+        if (isLongLast) {
+          final itemTopInViewport =
+              itemRender.localToGlobal(Offset.zero, ancestor: viewportRender).dy;
+          final target = computeRevealMessageScrollOffset(
+            currentOffset: pos.pixels,
+            maxScrollExtent: pos.maxScrollExtent,
+            viewportHeight: viewportRender.size.height,
+            itemTopInViewport: itemTopInViewport,
+            itemHeight: itemRender.size.height,
+            alignTopDirectly: true,
+          );
+          if (target != null) {
+            _scrollController.jumpTo(target);
+          }
+          _syncScrollIndicators();
+          return;
+        }
+      }
+
+      if ((pos.maxScrollExtent - pos.pixels).abs() > 4.0) {
+        _scrollController.jumpTo(pos.maxScrollExtent);
+        if (attempt < 4) {
+          _positionInitialSession(curState, attempt: attempt + 1, seq: opSeq);
+          return;
+        }
+      }
+      _syncScrollIndicators();
+    });
+  }
+
+  Future<void> _handleLoadEarlierMessages(HubController hubNotifier) async {
+    if (_scrollController.hasClients) {
+      _pendingPrependBaseMaxExtent = _scrollController.position.maxScrollExtent;
+      _pendingPrependBaseOffset = _scrollController.offset;
+    } else {
+      _pendingPrependBaseMaxExtent = null;
+      _pendingPrependBaseOffset = null;
+    }
+    await hubNotifier.loadEarlierMessages();
+  }
+
+  void _restorePrependScrollPosition(String? anchorMessageId) {
+    final opSeq = ++_scrollOpSeq;
+    final baseMax = _pendingPrependBaseMaxExtent;
+    final baseOffset = _pendingPrependBaseOffset;
+    _pendingPrependBaseMaxExtent = null;
+    _pendingPrependBaseOffset = null;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || opSeq != _scrollOpSeq || !_scrollController.hasClients) return;
+      final pos = _scrollController.position;
+      if (baseMax != null && baseOffset != null) {
+        final delta = pos.maxScrollExtent - baseMax;
+        if (delta > 0) {
+          _scrollController.jumpTo((baseOffset + delta).clamp(0.0, pos.maxScrollExtent));
+        }
+      } else if (anchorMessageId != null) {
+        final ctx = _messageKeyFor(anchorMessageId).currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(ctx, alignment: 0.0, duration: Duration.zero);
+        }
+      }
+      _syncScrollIndicators();
+    });
+  }
+
+  void _handleFloatingScrollButtonTap() {
+    if (_hasUnreadNewMessages && _firstUnreadMessageId != null) {
+      final targetId = _firstUnreadMessageId!;
+      setState(() {
+        _hasUnreadNewMessages = false;
+        _firstUnreadMessageId = null;
+      });
+      _revealMessageById(targetId, alignTopDirectly: true, animated: true);
+      return;
+    }
+    _scrollToBottom(animated: true);
+  }
+
+  void _handleHubMessagesChanged(HubState? prev, HubState next) {
+    final prevSid = prev?.activeSessionId ?? '';
+    final nextSid = next.activeSessionId;
+    final prevMsgs = prev?.messages ?? const <AgentMessage>[];
+    final nextMsgs = next.messages;
+
+    if (prevSid != nextSid) {
+      _scrollOpSeq++;
+      _pendingPrependBaseMaxExtent = null;
+      _pendingPrependBaseOffset = null;
+      _hasInitializedSessionScroll = nextMsgs.isNotEmpty;
+      if (mounted && (_showScrollToBottom || _hasUnreadNewMessages || _firstUnreadMessageId != null)) {
+        setState(() {
+          _showScrollToBottom = false;
+          _hasUnreadNewMessages = false;
+          _firstUnreadMessageId = null;
+        });
+      }
+    }
+
+    if (identical(prevMsgs, nextMsgs) && prevSid == nextSid) {
+      return;
+    }
+
+    final wasNearBottom = _isNearChatBottom();
+    final decision = decideChatScrollAction(
+      prevSessionId: prevSid,
+      nextSessionId: nextSid,
+      prevMessages: prevMsgs,
+      nextMessages: nextMsgs,
+      wasNearBottom: wasNearBottom,
+    );
+
+    switch (decision.type) {
+      case ChatScrollActionType.none:
+        WidgetsBinding.instance.addPostFrameCallback((_) => _syncScrollIndicators());
+        break;
+      case ChatScrollActionType.initialSessionPosition:
+        _hasInitializedSessionScroll = true;
+        _positionInitialSession(next);
+        break;
+      case ChatScrollActionType.scrollToBottom:
+        _scrollToBottom(animated: true, nextFrame: true);
+        break;
+      case ChatScrollActionType.revealMessageTop:
+        if (decision.targetMessageId != null) {
+          _revealMessageById(
+            decision.targetMessageId!,
+            alignTopDirectly: false,
+            animated: true,
+          );
+        }
+        break;
+      case ChatScrollActionType.markUnread:
+        if (mounted) {
+          setState(() {
+            _firstUnreadMessageId ??= decision.targetMessageId;
+            _hasUnreadNewMessages = true;
+          });
+        }
+        break;
+      case ChatScrollActionType.preservePrependAnchor:
+        _restorePrependScrollPosition(decision.targetMessageId);
+        break;
     }
   }
 
@@ -412,7 +742,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
     _inputController.clear();
     if (_scrollController.hasClients) {
-      _scrollToBottom();
+      _scrollToBottom(nextFrame: true);
     }
     final err = await ref.read(hubControllerProvider.notifier).sendMessage(
           text,
@@ -509,6 +839,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     } else {
       _showSnack('已归档会话');
     }
+  }
+
+  Future<void> _handlePermanentDeleteSession(String sessionId) async {
+    final err = await ref.read(hubControllerProvider.notifier).deleteSession(
+          sessionId,
+          purgeDisk: true,
+        );
+    if (err != null) {
+      _showSnack(err, isError: true);
+    } else {
+      _showSnack('已永久删除会话');
+    }
+  }
+
+  Future<String?> _handleRenameSession(SessionItem session, String newTitle) async {
+    final res = await ref.read(hubControllerProvider.notifier).renameSession(session, newTitle);
+    if (res.error != null) {
+      return res.error;
+    }
+    if (res.message.isNotEmpty) {
+      _showSnack(res.message);
+    }
+    return null;
   }
 
   void _showArchivedSessionsDialog() {
@@ -1186,7 +1539,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   Future<String?> _sendPromptDirect(String prompt) async {
     final err = await ref.read(hubControllerProvider.notifier).sendMessage(prompt);
     if (err == null && mounted) {
-      _scrollToBottom();
+      _scrollToBottom(nextFrame: true);
     }
     return err;
   }
@@ -1198,7 +1551,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           interrupt: true,
         );
     if (err == null && mounted) {
-      _scrollToBottom();
+      _scrollToBottom(nextFrame: true);
     }
     return err;
   }
@@ -1324,7 +1677,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       onSendPrompt: (prompt) async {
         final err = await hubNotifier.sendMessage(prompt);
         if (err == null && mounted) {
-          _scrollToBottom();
+          _scrollToBottom(nextFrame: true);
         }
         return err;
       },
@@ -1964,7 +2317,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         hubNotifier.selectSession(s);
       },
       onTogglePinSession: _handleTogglePinSession,
+      onRenameSession: _handleRenameSession,
       onDeleteSession: _handleDeleteSession,
+      onPermanentDeleteSession: _handlePermanentDeleteSession,
       isDark: isDark,
       onToggleTheme: (val) {
         HapticFeedback.lightImpact();
@@ -2020,6 +2375,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       if (next.selectedNodeId.isNotEmpty && _queuedShares.isNotEmpty) {
         unawaited(_drainQueuedShares());
       }
+      _handleHubMessagesChanged(prev, next);
     });
     final hubState = ref.watch(hubControllerProvider);
     final themeState = ref.watch(themeProvider);
@@ -2531,156 +2887,195 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         )
                       : Stack(
                           children: [
-                            ListView.builder(
-                              controller: _scrollController,
-                              reverse: true,
-                              cacheExtent: isChatSearchActive ? 1800 : null,
-                              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-                              itemCount: totalItems,
-                              itemBuilder: (ctx, idx) {
-                                Widget rowChild;
-                                if (hasThinking && idx == 0) {
-                                  rowChild = Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: _LiveThinkingIndicator(
-                                      isDark: isDark,
-                                      focusText: hubState.isCreatingSession
-                                          ? '正在创建新对话并发送指令...'
-                                          : activeFocus,
-                                      startedAt: activeTurnStartedAt,
-                                    ),
-                                  );
-                                } else {
-                                  final shiftedIdx = hasThinking ? idx - 1 : idx;
-                                  if (shiftedIdx < messages.length) {
-                                    final msgIdx = messages.length - 1 - shiftedIdx;
-                                    final msg = messages[msgIdx];
-                                    final msgTurnChanges = turnChangesByMsgIdx[msgIdx];
-                                    rowChild = KeyedSubtree(
-                                      key: _messageKeyFor(msg.messageKey),
-                                      child: MessageCard(
-                                        key: ValueKey(msg.messageKey),
-                                        msg: msg,
-                                        isDark: isDark,
-                                        nodeName: hubState.currentNode?.name ?? '',
-                                        searchQuery: isChatSearchActive ? query : '',
-                                        isFocusedSearchMatch: isChatSearchActive && msgIdx == focusedSearchMsgIdx,
-                                        resolveMediaUrl: (p) => hubNotifier.resolveMediaUrl(p),
-                                        mediaHeaders: hubNotifier.mediaHeaders,
-                                        onOpenFile: (p, {filename}) => _openChatFile(p, filename: filename),
-                                        onDownloadFile: (p, {filename}) => _downloadFile(p, filename: filename),
-                                        onOpenUrl: PlatformBridge.openExternalUrl,
-                                        onOpenMediaExternal: (p) => _openMediaExternal(p),
-                                        onOpenEditDiff: (filePath, stepIdx) => _openChangeReview(
-                                          initialFilePath: filePath,
-                                          initialStepIndex: stepIdx,
-                                          initialScope: 'step',
-                                        ),
-                                        onOpenToolDetail: _openToolDetail,
-                                        onSubmitQuickReply: hubState.canWrite ? _submitAskQuestionReply : null,
-                                        turnChanges: msgTurnChanges,
-                                        turnDuration: turnDurationsByMsgIdx[msgIdx],
-                                        modelLabel: msg.model.isNotEmpty
-                                            ? formatModelDisplayName(msg.model, hubState.availableModels)
-                                            : '',
-                                        onSwitchModel: hubState.canWrite
-                                            ? () => _showModelPicker(hubState, hubNotifier, isDark)
-                                            : null,
-                                        onOpenTurnReview: msgTurnChanges == null
-                                            ? null
-                                            : () => _openChangeReview(
-                                                  initialTurnId: msgTurnChanges.turnId,
-                                                  initialSessionChangesOverride: msgTurnChanges.toChangesData(
-                                                    sessionId: hubState.activeSessionId,
-                                                  ),
-                                                  initialScope: 'turn',
-                                                ),
-                                        onOpenTurnFile: msgTurnChanges == null
-                                            ? null
-                                            : (f) => _openChangeReview(
-                                                  initialFilePath: f.filePath,
-                                                  initialTurnId: msgTurnChanges.turnId,
-                                                  initialSessionChangesOverride: msgTurnChanges.toChangesData(
-                                                    sessionId: hubState.activeSessionId,
-                                                  ),
-                                                  initialScope: 'turn',
-                                                ),
-                                      ),
-                                    );
-                                  } else {
-                                    rowChild = Padding(
-                                      padding: const EdgeInsets.only(bottom: 14),
-                                      child: Center(
-                                        child: TextButton.icon(
-                                          onPressed: hubState.isLoadingMore
-                                              ? null
-                                              : () => hubNotifier.loadEarlierMessages(),
-                                          icon: hubState.isLoadingMore
-                                              ? const SizedBox(
-                                                  width: 14,
-                                                  height: 14,
-                                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                                )
-                                              : const Icon(Icons.history_rounded, size: 16),
-                                          label: Text(
-                                            hubState.isLoadingMore ? '加载中...' : '加载更早消息',
-                                            style: const TextStyle(fontSize: 12),
+                            NotificationListener<UserScrollNotification>(
+                              onNotification: (notification) {
+                                if (notification.direction != ScrollDirection.idle) {
+                                  _scrollOpSeq++;
+                                }
+                                return false;
+                              },
+                              child: NotificationListener<ScrollMetricsNotification>(
+                                onNotification: (notification) {
+                                  _syncScrollIndicators(notification.metrics);
+                                  return false;
+                                },
+                                child: ListView.builder(
+                                  key: _chatListViewportKey,
+                                  controller: _scrollController,
+                                  cacheExtent: isChatSearchActive ? 1800 : null,
+                                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                                  itemCount: totalItems,
+                                  itemBuilder: (ctx, idx) {
+                                    Widget rowChild;
+                                    if (hasLoadMore && idx == 0) {
+                                      rowChild = Padding(
+                                        padding: const EdgeInsets.only(bottom: 14),
+                                        child: Center(
+                                          child: TextButton.icon(
+                                            onPressed: hubState.isLoadingMore
+                                                ? null
+                                                : () => _handleLoadEarlierMessages(hubNotifier),
+                                            icon: hubState.isLoadingMore
+                                                ? const SizedBox(
+                                                    width: 14,
+                                                    height: 14,
+                                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                                  )
+                                                : const Icon(Icons.history_rounded, size: 16),
+                                            label: Text(
+                                              hubState.isLoadingMore ? '加载中...' : '加载更早消息',
+                                              style: const TextStyle(fontSize: 12),
+                                            ),
                                           ),
                                         ),
+                                      );
+                                    } else {
+                                      final msgIdx = hasLoadMore ? idx - 1 : idx;
+                                      if (msgIdx < messages.length) {
+                                        final msg = messages[msgIdx];
+                                        final msgId = chatMessageIdentity(msg);
+                                        final msgTurnChanges = turnChangesByMsgIdx[msgIdx];
+                                        rowChild = KeyedSubtree(
+                                          key: _messageKeyFor(msgId),
+                                          child: MessageCard(
+                                            key: ValueKey(msgId),
+                                            msg: msg,
+                                            isDark: isDark,
+                                            nodeName: hubState.currentNode?.name ?? '',
+                                            searchQuery: isChatSearchActive ? query : '',
+                                            isFocusedSearchMatch:
+                                                isChatSearchActive && msgIdx == focusedSearchMsgIdx,
+                                            resolveMediaUrl: (p) => hubNotifier.resolveMediaUrl(p),
+                                            mediaHeaders: hubNotifier.mediaHeaders,
+                                            onOpenFile: (p, {filename}) =>
+                                                _openChatFile(p, filename: filename),
+                                            onDownloadFile: (p, {filename}) =>
+                                                _downloadFile(p, filename: filename),
+                                            onOpenUrl: PlatformBridge.openExternalUrl,
+                                            onOpenMediaExternal: (p) => _openMediaExternal(p),
+                                            onOpenEditDiff: (filePath, stepIdx) => _openChangeReview(
+                                              initialFilePath: filePath,
+                                              initialStepIndex: stepIdx,
+                                              initialScope: 'step',
+                                            ),
+                                            onOpenToolDetail: _openToolDetail,
+                                            onSubmitQuickReply:
+                                                hubState.canWrite ? _submitAskQuestionReply : null,
+                                            turnChanges: msgTurnChanges,
+                                            turnDuration: turnDurationsByMsgIdx[msgIdx],
+                                            modelLabel: msg.model.isNotEmpty
+                                                ? formatModelDisplayName(
+                                                    msg.model,
+                                                    hubState.availableModels,
+                                                  )
+                                                : '',
+                                            onSwitchModel: hubState.canWrite
+                                                ? () => _showModelPicker(hubState, hubNotifier, isDark)
+                                                : null,
+                                            onOpenTurnReview: msgTurnChanges == null
+                                                ? null
+                                                : () => _openChangeReview(
+                                                      initialTurnId: msgTurnChanges.turnId,
+                                                      initialSessionChangesOverride:
+                                                          msgTurnChanges.toChangesData(
+                                                        sessionId: hubState.activeSessionId,
+                                                      ),
+                                                      initialScope: 'turn',
+                                                    ),
+                                            onOpenTurnFile: msgTurnChanges == null
+                                                ? null
+                                                : (f) => _openChangeReview(
+                                                      initialFilePath: f.filePath,
+                                                      initialTurnId: msgTurnChanges.turnId,
+                                                      initialSessionChangesOverride:
+                                                          msgTurnChanges.toChangesData(
+                                                        sessionId: hubState.activeSessionId,
+                                                      ),
+                                                      initialScope: 'turn',
+                                                    ),
+                                          ),
+                                        );
+                                      } else {
+                                        rowChild = Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: _LiveThinkingIndicator(
+                                            isDark: isDark,
+                                            focusText: hubState.isCreatingSession
+                                                ? '正在创建新对话并发送指令...'
+                                                : activeFocus,
+                                            startedAt: activeTurnStartedAt,
+                                          ),
+                                        );
+                                      }
+                                    }
+                                    return Center(
+                                      child: ConstrainedBox(
+                                        constraints: BoxConstraints(maxWidth: contentMaxWidth),
+                                        child: rowChild,
                                       ),
                                     );
-                                  }
-                                }
-                                return Center(
-                                  child: ConstrainedBox(
-                                    constraints: BoxConstraints(maxWidth: contentMaxWidth),
-                                    child: rowChild,
-                                  ),
-                                );
-                              },
-                            ),
-                          if (_showScrollToBottom)
-                            Positioned(
-                              bottom: 14,
-                              right: 18,
-                              child: InkWell(
-                                onTap: _scrollToBottom,
-                                borderRadius: BorderRadius.circular(20),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 200),
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: Theme.of(context).colorScheme.primary,
-                                    borderRadius: BorderRadius.circular(20),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(alpha: 0.3),
-                                        blurRadius: 8,
-                                        offset: const Offset(0, 3),
-                                      ),
-                                    ],
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.arrow_downward_rounded, size: 14, color: Colors.white),
-                                      SizedBox(width: 4),
-                                      Text(
-                                        '回到底部',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                                  },
                                 ),
                               ),
                             ),
-                        ],
-                      ),
+                            if (_showScrollToBottom || _hasUnreadNewMessages)
+                              Positioned(
+                                bottom: 14,
+                                right: 18,
+                                child: InkWell(
+                                  key: const ValueKey('chat_scroll_floating_btn'),
+                                  onTap: _handleFloatingScrollButtonTap,
+                                  borderRadius: BorderRadius.circular(20),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 200),
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: Theme.of(context).colorScheme.primary,
+                                      borderRadius: BorderRadius.circular(20),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withValues(alpha: 0.3),
+                                          blurRadius: 8,
+                                          offset: const Offset(0, 3),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (_hasUnreadNewMessages) ...[
+                                          Container(
+                                            width: 6,
+                                            height: 6,
+                                            decoration: const BoxDecoration(
+                                              color: Colors.white,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 5),
+                                        ],
+                                        const Icon(
+                                          Icons.arrow_downward_rounded,
+                                          size: 14,
+                                          color: Colors.white,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          _hasUnreadNewMessages ? '有新消息' : '回到底部',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
             ),
           ),
           BottomInputBar(

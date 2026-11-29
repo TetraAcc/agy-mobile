@@ -4,6 +4,24 @@
 
 ---
 
+## [2.3.8] - 2026-11-29
+
+### Added
+- **会话原生重命名与永久删除链路**：
+  - Node Agent 新增 `POST /agent/sessions/{sid}/rename`，Windows 节点优先调用 `ConversationService/UpdateConversation` 修改标题并兼容写入 `annotations/<sid>.pbtxt`；归档/召回与删除同步支持原生接口及 `purge_disk=true` 本地清理。
+- **英日开源字体按需托管**：
+  - `AppFonts` 新增 `Inter 英文`（`Inter-Regular.ttf`）、`BIZ UDP 黑体`（`BIZUDPGothic-Regular.ttf`）与 `日文明朝体`（`ShipporiMincho-Regular.ttf`）三款免费商用静态字体，延续零包体按需加载方案并补齐日语回退链。
+
+### Changed
+- **会话长按 / 三点完整操作菜单重构**：
+  - 移除会话条目右下角易误触的小置顶与归档图标：手机端通过长按唤起大触控区底部菜单，Web/平板端在首行右侧展示单一 `⋮` 更多菜单；
+  - 双端统一提供「重命名」「置顶/取消置顶」「复制标题 / 复制会话 ID」「归档」「删除（红色确认永久删除）」完整功能，并按写/删权限精确控制。
+- **聊天消息列表正向流式布局与智能滚动**：
+  - 新增 `chat_scroll_policy.dart` 并重构聊天主列表为正向流式布局（`reverse: false`）：自己发消息后平滑滚至底部；收到新 AI 回复或流式输出变长时不再强行拽到最底部，而是停留在新消息开头；
+  - 向上翻看历史时不打断阅读，右下角提示「有新消息 ↓」点击直达新消息开头；顶部「加载更早消息」与站内搜索同步适配位置锚定。
+
+---
+
 ## [2.3.7] - 2026-11-28
 
 ### Added

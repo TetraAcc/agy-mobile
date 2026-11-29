@@ -63,6 +63,8 @@ from agy_hub.common.schemas import (
     PinSessionResponse,
     QueuePauseRequest,
     QuotaResponse,
+    RenameSessionRequest,
+    RenameSessionResponse,
     RestoreSessionResponse,
     ArchivedSessionsResponse,
     SendMessageRequest,
@@ -326,6 +328,18 @@ def create_agent_app(
         except InvalidSessionIdError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return await engine_provider.set_session_pinned(clean_sid, payload.pinned)
+
+    @app.post("/agent/sessions/{sid}/rename", response_model=RenameSessionResponse)
+    async def rename_session(
+        sid: str,
+        payload: RenameSessionRequest,
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> RenameSessionResponse:
+        try:
+            clean_sid = engine_provider.validate_session_id(sid)
+            return await engine_provider.rename_session(clean_sid, payload.title)
+        except (InvalidSessionIdError, ValueError) as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     @app.post("/agent/sessions/{sid}/stop", response_model=ActionAckResponse)
     async def stop_session(

@@ -53,11 +53,41 @@ class AppFonts {
     fallbacks: ['monospace'],
   );
 
+  static const AppFontOption inter = AppFontOption(
+    id: 'inter',
+    name: 'Inter 英文',
+    description: '现代无衬线 · 英文清爽',
+    fontFamily: 'AgyInter',
+    remoteFile: 'Inter-Regular.ttf',
+    fallbacks: ['sans-serif'],
+  );
+
+  static const AppFontOption bizUdpGothic = AppFontOption(
+    id: 'biz_udp_gothic',
+    name: 'BIZ UDP 黑体',
+    description: '日文标准 UD · 清晰易读',
+    fontFamily: 'AgyBizUdpGothic',
+    remoteFile: 'BIZUDPGothic-Regular.ttf',
+    fallbacks: ['Hiragino Sans', 'Yu Gothic UI', 'Noto Sans JP', 'sans-serif'],
+  );
+
+  static const AppFontOption shipporiMincho = AppFontOption(
+    id: 'shippori_mincho',
+    name: '日文明朝体',
+    description: 'しっぽり明朝 · 书卷质感',
+    fontFamily: 'AgyShipporiMincho',
+    remoteFile: 'ShipporiMincho-Regular.ttf',
+    fallbacks: ['Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', 'serif'],
+  );
+
   static const List<AppFontOption> options = [
     system,
     wenkai,
     serif,
     mono,
+    inter,
+    bizUdpGothic,
+    shipporiMincho,
   ];
 
   static AppFontOption getById(String? id) {

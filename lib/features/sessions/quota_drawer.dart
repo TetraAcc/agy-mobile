@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/config/responsive_layout.dart';
 import '../../core/config/sidebar_prefs.dart';
@@ -41,7 +42,9 @@ class QuotaDrawer extends StatefulWidget {
   final Set<String> runningSessionIds;
   final ValueChanged<SessionItem> onSwitchSession;
   final ValueChanged<SessionItem>? onTogglePinSession;
+  final Future<String?> Function(SessionItem session, String newTitle)? onRenameSession;
   final ValueChanged<String> onDeleteSession;
+  final ValueChanged<String>? onPermanentDeleteSession;
   final bool isDark;
   final ValueChanged<bool> onToggleTheme;
   final String currentAccentThemeId;
@@ -80,7 +83,9 @@ class QuotaDrawer extends StatefulWidget {
     this.runningSessionIds = const {},
     required this.onSwitchSession,
     this.onTogglePinSession,
+    this.onRenameSession,
     required this.onDeleteSession,
+    this.onPermanentDeleteSession,
     required this.isDark,
     required this.onToggleTheme,
     this.currentAccentThemeId = 'emerald',
@@ -1512,10 +1517,9 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     final isCurrent = s.id == widget.activeSessionId;
     final isRunning = widget.runningSessionIds.contains(s.id) || s.isRunning;
     final primary = Theme.of(context).colorScheme.primary;
-    final showPinButton = widget.canWrite && widget.onTogglePinSession != null;
     final showTimestamp = s.updatedAt.isNotEmpty && !isRunning;
     final hasProjectTag = projectTag != null && projectTag.isNotEmpty;
-    final showMetaRow = hasProjectTag || showTimestamp || showPinButton || widget.canDelete;
+    final showMetaRow = hasProjectTag || showTimestamp;
 
     return Padding(
       padding: EdgeInsets.only(left: isIndented ? 18 : 8, right: 8, bottom: 2),
@@ -1528,75 +1532,74 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
             _closeIfDrawer(context);
             widget.onSwitchSession(s);
           },
-          onLongPress: showPinButton || widget.canDelete
-              ? () => _showSessionActionSheet(context, s)
-              : null,
+          onLongPress: () => _showSessionActionSheet(context, s),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+            padding: EdgeInsets.fromLTRB(8, 6, widget.isPermanentSidebar ? 4 : 8, 6),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Row(
-                  children: [
-                    isRunning
-                        ? SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              valueColor: AlwaysStoppedAnimation<Color>(primary),
-                            ),
-                          )
-                        : Icon(
-                            s.isPinned ? Icons.push_pin_rounded : Icons.chat_bubble_outline_rounded,
-                            size: 14,
-                            color: s.isPinned
-                                ? primary
-                                : (isCurrent
-                                    ? primary
-                                    : (isDark ? Colors.white38 : Colors.black38)),
-                          ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Text(
-                        s.title,
-                        style: TextStyle(
-                          color: isCurrent
-                              ? primary
-                              : (isDark ? Colors.white70 : Colors.black87),
-                          fontSize: 12.5,
-                          fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (isRunning) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: Colors.redAccent.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(3),
-                          border: Border.all(color: Colors.redAccent.withValues(alpha: 0.4), width: 0.8),
-                        ),
-                        child: const Text(
-                          '运行中',
-                          style: TextStyle(color: Colors.redAccent, fontSize: 9, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                if (showMetaRow) ...[
-                  const SizedBox(height: 3),
-                  Row(
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      const SizedBox(width: 21),
-                      Expanded(
-                        child: Row(
+                      Row(
+                        children: [
+                          isRunning
+                              ? SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    valueColor: AlwaysStoppedAnimation<Color>(primary),
+                                  ),
+                                )
+                              : Icon(
+                                  s.isPinned ? Icons.push_pin_rounded : Icons.chat_bubble_outline_rounded,
+                                  size: 14,
+                                  color: s.isPinned
+                                      ? primary
+                                      : (isCurrent
+                                          ? primary
+                                          : (isDark ? Colors.white38 : Colors.black38)),
+                                ),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: Text(
+                              s.title,
+                              style: TextStyle(
+                                color: isCurrent
+                                    ? primary
+                                    : (isDark ? Colors.white70 : Colors.black87),
+                                fontSize: 12.5,
+                                fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (isRunning) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: Colors.redAccent.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(3),
+                                border: Border.all(color: Colors.redAccent.withValues(alpha: 0.4), width: 0.8),
+                              ),
+                              child: const Text(
+                                '运行中',
+                                style: TextStyle(color: Colors.redAccent, fontSize: 9, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      if (showMetaRow) ...[
+                        const SizedBox(height: 3),
+                        Row(
                           children: [
+                            const SizedBox(width: 21),
                             if (hasProjectTag) ...[
                               Icon(Icons.folder_outlined, size: 10.5, color: isDark ? Colors.white38 : Colors.black45),
                               const SizedBox(width: 3),
@@ -1625,52 +1628,12 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                               ),
                           ],
                         ),
-                      ),
-                      if (showPinButton || widget.canDelete)
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (showPinButton)
-                              Tooltip(
-                                message: s.isPinned ? '取消置顶' : '置顶会话',
-                                child: InkWell(
-                                  onTap: () => widget.onTogglePinSession!(s),
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(3),
-                                    child: Icon(
-                                      s.isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-                                      size: 13.5,
-                                      color: s.isPinned
-                                          ? primary
-                                          : (isDark ? Colors.white30 : Colors.black38),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            if (widget.canDelete) ...[
-                              const SizedBox(width: 2),
-                              Tooltip(
-                                message: '归档会话',
-                                child: InkWell(
-                                  onTap: () => _confirmDeleteSession(context, s),
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(3),
-                                    child: Icon(
-                                      Icons.archive_outlined,
-                                      size: 14,
-                                      color: isDark ? Colors.white30 : Colors.black38,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
+                      ],
                     ],
                   ),
-                ],
+                ),
+                if (widget.isPermanentSidebar)
+                  _buildSessionPopupMenuButton(context, s),
               ],
             ),
           ),
@@ -1679,7 +1642,131 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     );
   }
 
+  Widget _buildSessionPopupMenuButton(BuildContext context, SessionItem s) {
+    final canRename = widget.canWrite && widget.onRenameSession != null;
+    final canPin = widget.canWrite && widget.onTogglePinSession != null;
+    final canArchive = widget.canDelete;
+    final canPermDelete = widget.canDelete && widget.onPermanentDeleteSession != null;
+    final iconColor = isDark ? Colors.white70 : Colors.black87;
+
+    PopupMenuItem<String> buildItem(
+      String value,
+      IconData icon,
+      String label, {
+      bool isDanger = false,
+    }) {
+      final fg = isDanger ? Colors.redAccent : iconColor;
+      return PopupMenuItem<String>(
+        value: value,
+        height: 38,
+        child: Row(
+          children: [
+            Icon(icon, size: 16, color: fg),
+            const SizedBox(width: 10),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: isDanger ? FontWeight.w600 : FontWeight.normal,
+                color: fg,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return PopupMenuButton<String>(
+      key: ValueKey('session_more_${s.id}'),
+      tooltip: '会话操作',
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 168),
+      color: isDark ? const Color(0xFF1E1E22) : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: isDark ? Colors.white12 : Colors.black12),
+      ),
+      onSelected: (action) => _handleSessionMenuAction(context, s, action),
+      itemBuilder: (_) {
+        final entries = <PopupMenuEntry<String>>[];
+        if (canRename) {
+          entries.add(buildItem('rename', Icons.edit_outlined, '重命名'));
+        }
+        if (canPin) {
+          entries.add(
+            buildItem(
+              'pin',
+              s.isPinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+              s.isPinned ? '取消置顶' : '置顶',
+            ),
+          );
+        }
+        if (entries.isNotEmpty) {
+          entries.add(const PopupMenuDivider(height: 8));
+        }
+        entries.add(buildItem('copy_title', Icons.content_copy_rounded, '复制标题'));
+        entries.add(buildItem('copy_id', Icons.tag_rounded, '复制会话 ID'));
+        if (canArchive || canPermDelete) {
+          entries.add(const PopupMenuDivider(height: 8));
+        }
+        if (canArchive) {
+          entries.add(buildItem('archive', Icons.archive_outlined, '归档'));
+        }
+        if (canPermDelete) {
+          entries.add(buildItem('delete', Icons.delete_outline_rounded, '删除', isDanger: true));
+        }
+        return entries;
+      },
+      child: SizedBox(
+        width: 28,
+        height: 28,
+        child: Center(
+          child: Icon(
+            Icons.more_vert_rounded,
+            size: 16,
+            color: isDark ? Colors.white38 : Colors.black45,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _handleSessionMenuAction(BuildContext context, SessionItem s, String action) {
+    switch (action) {
+      case 'rename':
+        _showRenameSessionDialog(context, s);
+        break;
+      case 'pin':
+        widget.onTogglePinSession?.call(s);
+        break;
+      case 'copy_title':
+        Clipboard.setData(ClipboardData(text: s.title));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已复制会话标题'), duration: Duration(seconds: 1)),
+        );
+        break;
+      case 'copy_id':
+        Clipboard.setData(ClipboardData(text: s.id));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已复制会话 ID'), duration: Duration(seconds: 1)),
+        );
+        break;
+      case 'archive':
+        _confirmDeleteSession(context, s);
+        break;
+      case 'delete':
+        _confirmPermanentDeleteSession(context, s);
+        break;
+    }
+  }
+
   void _showSessionActionSheet(BuildContext context, SessionItem s) {
+    final canRename = widget.canWrite && widget.onRenameSession != null;
+    final canPin = widget.canWrite && widget.onTogglePinSession != null;
+    final canArchive = widget.canDelete;
+    final canPermDelete = widget.canDelete && widget.onPermanentDeleteSession != null;
+    final iconColor = isDark ? Colors.white70 : Colors.black87;
+
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: isDark ? const Color(0xFF1E1E22) : Colors.white,
@@ -1687,6 +1774,11 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (ctx) {
+        void runAction(String action) {
+          Navigator.pop(ctx);
+          _handleSessionMenuAction(context, s, action);
+        }
+
         return SafeArea(
           child: ConstrainedBox(
             constraints: ResponsiveLayout.compactSheetConstraints(ctx),
@@ -1707,32 +1799,63 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                   ),
                 ),
                 const Divider(height: 1),
-                if (widget.canWrite && widget.onTogglePinSession != null)
+                if (canRename)
+                  ListTile(
+                    leading: Icon(Icons.edit_outlined, color: iconColor),
+                    title: const Text('重命名'),
+                    onTap: () => runAction('rename'),
+                  ),
+                if (canPin)
                   ListTile(
                     leading: Icon(
                       s.isPinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
                       color: Theme.of(context).colorScheme.primary,
                     ),
-                    title: Text(s.isPinned ? '取消置顶' : '置顶会话'),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      widget.onTogglePinSession!(s);
-                    },
+                    title: Text(s.isPinned ? '取消置顶' : '置顶'),
+                    onTap: () => runAction('pin'),
                   ),
-                if (widget.canDelete)
+                if (canRename || canPin) const Divider(height: 1),
+                ListTile(
+                  leading: Icon(Icons.content_copy_rounded, color: iconColor),
+                  title: const Text('复制标题'),
+                  onTap: () => runAction('copy_title'),
+                ),
+                ListTile(
+                  leading: Icon(Icons.tag_rounded, color: iconColor),
+                  title: const Text('复制会话 ID'),
+                  onTap: () => runAction('copy_id'),
+                ),
+                if (canArchive || canPermDelete) const Divider(height: 1),
+                if (canArchive)
                   ListTile(
-                    leading: const Icon(Icons.archive_outlined, color: Colors.redAccent),
-                    title: const Text('归档会话', style: TextStyle(color: Colors.redAccent)),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _confirmDeleteSession(context, s);
-                    },
+                    leading: Icon(Icons.archive_outlined, color: iconColor),
+                    title: const Text('归档'),
+                    onTap: () => runAction('archive'),
+                  ),
+                if (canPermDelete)
+                  ListTile(
+                    leading: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+                    title: const Text('删除', style: TextStyle(color: Colors.redAccent)),
+                    onTap: () => runAction('delete'),
                   ),
               ],
             ),
           ),
         );
       },
+    );
+  }
+
+  void _showRenameSessionDialog(BuildContext context, SessionItem s) {
+    final onRename = widget.onRenameSession;
+    if (onRename == null) return;
+    showDialog<void>(
+      context: context,
+      builder: (_) => _RenameSessionDialog(
+        initialTitle: s.title,
+        isDark: isDark,
+        onSubmit: (nextTitle) => onRename(s, nextTitle),
+      ),
     );
   }
 
@@ -1753,21 +1876,161 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
               onPressed: () => Navigator.pop(ctx),
               child: Text('取消', style: TextStyle(color: isDark ? Colors.white60 : Colors.black54)),
             ),
-            ElevatedButton(
+            FilledButton(
               onPressed: () {
                 Navigator.pop(ctx);
                 widget.onDeleteSession(s.id);
+              },
+              child: const Text('确认归档'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _confirmPermanentDeleteSession(BuildContext context, SessionItem s) {
+    final onPermDelete = widget.onPermanentDeleteSession;
+    if (onPermDelete == null) return;
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: isDark ? const Color(0xFF222226) : Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text(
+            '永久删除会话？',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.redAccent),
+          ),
+          content: Text(
+            '确定要彻底删除「${s.title}」吗？\n该操作会永久移除此会话的对话记录与产物且不可恢复。若只想暂时隐藏，请改用「归档」。',
+            style: TextStyle(fontSize: 13, color: isDark ? Colors.white70 : Colors.black87),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text('取消', style: TextStyle(color: isDark ? Colors.white60 : Colors.black54)),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                onPermDelete(s.id);
               },
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.redAccent.shade700,
                 foregroundColor: Colors.white,
                 elevation: 0,
               ),
-              child: const Text('确认归档'),
+              child: const Text('永久删除'),
             ),
           ],
         );
       },
+    );
+  }
+}
+
+class _RenameSessionDialog extends StatefulWidget {
+  final String initialTitle;
+  final bool isDark;
+  final Future<String?> Function(String nextTitle) onSubmit;
+
+  const _RenameSessionDialog({
+    required this.initialTitle,
+    required this.isDark,
+    required this.onSubmit,
+  });
+
+  @override
+  State<_RenameSessionDialog> createState() => _RenameSessionDialogState();
+}
+
+class _RenameSessionDialogState extends State<_RenameSessionDialog> {
+  late final TextEditingController _controller;
+  bool _saving = false;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialTitle);
+    _controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: widget.initialTitle.length,
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_saving) return;
+    final nextTitle = _controller.text.trim();
+    if (nextTitle.isEmpty) {
+      setState(() => _errorText = '会话标题不能为空');
+      return;
+    }
+    if (nextTitle == widget.initialTitle) {
+      Navigator.pop(context);
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _errorText = null;
+    });
+    final err = await widget.onSubmit(nextTitle);
+    if (!mounted) return;
+    if (err != null && err.isNotEmpty) {
+      setState(() {
+        _saving = false;
+        _errorText = err;
+      });
+      return;
+    }
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = widget.isDark;
+    return AlertDialog(
+      backgroundColor: isDark ? const Color(0xFF222226) : Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: const Text('重命名会话', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            key: const ValueKey('rename_session_input'),
+            controller: _controller,
+            autofocus: true,
+            maxLength: 200,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+              hintText: '输入新的会话标题',
+              errorText: _errorText,
+              counterText: '',
+              isDense: true,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context),
+          child: Text('取消', style: TextStyle(color: isDark ? Colors.white60 : Colors.black54)),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _submit,
+          child: Text(_saving ? '保存中...' : '保存'),
+        ),
+      ],
     );
   }
 }

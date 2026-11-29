@@ -1690,9 +1690,14 @@ void main() {
     await tester.pumpWidget(buildDrawer(canWrite: true));
     await tester.pump();
 
-    // 1. 点击未置顶项右侧空心图钉触发置顶回调
-    await tester.tap(find.byIcon(Icons.push_pin_outlined).last);
-    await tester.pump();
+    // 不再在会话行右下角渲染过小的独立图钉按钮，改为宽屏三点菜单统一收纳
+    expect(find.byIcon(Icons.push_pin_outlined), findsNothing);
+
+    // 1. 宽屏点击三点菜单并选择「置顶」触发回调
+    await tester.tap(find.byKey(const ValueKey('session_more_g1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('置顶'));
+    await tester.pumpAndSettle();
     expect(toggled.last, ('g1', false));
 
     // 2. 长按已置顶会话弹出底部菜单并点击「取消置顶」
@@ -1703,10 +1708,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(toggled.last, ('g2', true));
 
-    // 3. 只读权限下，未置顶项不显示可操作的图钉按钮
+    // 3. 只读权限下，展开三点菜单仅显示复制项，隐藏置顶/重命名等写操作
     await tester.pumpWidget(buildDrawer(canWrite: false));
     await tester.pump();
-    expect(find.byIcon(Icons.push_pin_outlined), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('session_more_g1')));
+    await tester.pumpAndSettle();
+    expect(find.text('复制标题'), findsOneWidget);
+    expect(find.text('复制会话 ID'), findsOneWidget);
+    expect(find.text('置顶'), findsNothing);
+    expect(find.text('重命名'), findsNothing);
   });
 
   testWidgets('CodeBlockWidget 遵循 MediaQuery.textScaler 按比例缩放代码字号', (tester) async {
@@ -3092,8 +3102,10 @@ void main() {
     await tester.pump();
     expect(archivedEntryTaps, 1);
 
-    // 点击卡片归档图标弹出确认框
-    await tester.tap(find.byTooltip('归档会话'));
+    // 宽屏点击行尾三点菜单中的「归档」弹出确认框
+    await tester.tap(find.byKey(const ValueKey('session_more_s-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('归档'));
     await tester.pumpAndSettle();
     expect(find.text('归档会话？'), findsOneWidget);
     expect(find.text('确认归档'), findsOneWidget);
@@ -3422,6 +3434,98 @@ void main() {
     await tester.tap(find.byTooltip('返回分类列表'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('settings_mobile_item_appearance')), findsOneWidget);
+  });
+
+  testWidgets('QuotaDrawer 手机端移除行尾小按钮并通过长按菜单支持重命名、复制、归档与永久删除', (tester) async {
+    tester.view.physicalSize = const Size(400, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final renamed = <(String, String)>[];
+    final archived = <String>[];
+    final deleted = <String>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: QuotaDrawer(
+            nodes: const [
+              HostNode(
+                id: 'win',
+                name: 'Windows PC',
+                isOnline: true,
+                engineAlive: true,
+                canWrite: true,
+                canDelete: true,
+              ),
+            ],
+            selectedNode: 'win',
+            onSwitchNode: (_) {},
+            quotaData: null,
+            isLoadingQuota: false,
+            onRequestQuota: () {},
+            canWrite: true,
+            canDelete: true,
+            onNewSession: () {},
+            projects: const {},
+            generalSessions: const [
+              SessionItem(id: 's-mob-1', title: '周四微处理器', updatedAt: '刚刚'),
+            ],
+            activeSessionId: 's-mob-1',
+            onSwitchSession: (_) {},
+            onTogglePinSession: (_) {},
+            onRenameSession: (s, nextTitle) async {
+              renamed.add((s.id, nextTitle));
+              return null;
+            },
+            onDeleteSession: (id) => archived.add(id),
+            onPermanentDeleteSession: (id) => deleted.add(id),
+            isDark: true,
+            onToggleTheme: (_) {},
+            onSelectAccentTheme: (_) {},
+            isPermanentSidebar: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 手机端抽屉无三点按钮、无右下角图钉与归档小图标
+    expect(find.byKey(const ValueKey('session_more_s-mob-1')), findsNothing);
+    expect(find.byIcon(Icons.push_pin_outlined), findsNothing);
+    expect(find.byIcon(Icons.archive_outlined), findsNothing);
+
+    // 长按会话条目弹出完整 5 组菜单并执行重命名
+    await tester.longPress(find.text('周四微处理器'));
+    await tester.pumpAndSettle();
+    expect(find.text('重命名'), findsOneWidget);
+    expect(find.text('置顶'), findsOneWidget);
+    expect(find.text('复制标题'), findsOneWidget);
+    expect(find.text('复制会话 ID'), findsOneWidget);
+    expect(find.text('归档'), findsOneWidget);
+    expect(find.text('删除'), findsOneWidget);
+
+    await tester.tap(find.text('重命名'));
+    await tester.pumpAndSettle();
+    expect(find.text('重命名会话'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('rename_session_input')), '微处理器课程笔记');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(renamed, [('s-mob-1', '微处理器课程笔记')]);
+
+    // 长按执行永久删除（二次危险确认）
+    await tester.longPress(find.text('周四微处理器'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('永久删除会话？'), findsOneWidget);
+    await tester.tap(find.text('永久删除'));
+    await tester.pumpAndSettle();
+    expect(deleted, ['s-mob-1']);
+    expect(archived, isEmpty);
   });
 }
 

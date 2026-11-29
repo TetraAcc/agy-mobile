@@ -365,9 +365,12 @@ void main() {
       expect(share.files[0].isImage, true);
       expect(share.files[1].isImage, false);
 
-      expect(AppFonts.options.length, 4);
+      expect(AppFonts.options.length, 7);
       expect(AppFonts.getById('wenkai').remoteFile, 'LXGWWenKaiLite-Regular.ttf');
       expect(AppFonts.getById('serif').remoteFile, 'NotoSerifSC-Regular.ttf');
+      expect(AppFonts.getById('inter').remoteFile, 'Inter-Regular.ttf');
+      expect(AppFonts.getById('biz_udp_gothic').remoteFile, 'BIZUDPGothic-Regular.ttf');
+      expect(AppFonts.getById('shippori_mincho').remoteFile, 'ShipporiMincho-Regular.ttf');
       expect(AppFonts.getById('unknown').id, 'system');
     });
 
