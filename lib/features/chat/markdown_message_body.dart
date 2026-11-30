@@ -83,7 +83,17 @@ class MarkdownMessageBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
+    final theme = Theme.of(context);
+    final baseSheet = MarkdownStyleSheet.fromTheme(theme);
+    final primary = theme.colorScheme.primary;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final bodyFallbacks = baseSheet.p?.fontFamilyFallback ?? const <String>[];
+    final inlineCodeFallbacks = <String>[
+      ...AppFonts.codeFallbacks,
+      for (final f in bodyFallbacks)
+        if (!AppFonts.codeFallbacks.contains(f)) f,
+    ];
     final normalizedText = LatexMathConverter.normalizeMarkdownMath(text);
     final trimmedQuery = highlightQuery.trim();
     final hasSearchMatch = trimmedQuery.isNotEmpty &&
@@ -125,61 +135,64 @@ class MarkdownMessageBody extends StatelessWidget {
           onDownloadPath(href);
         }
       },
-      styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-        p: TextStyle(
-          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-          fontSize: 14.5,
-          height: 1.70,
+      styleSheet: baseSheet.copyWith(
+        blockSpacing: 8.0,
+        listIndent: 18.0,
+        p: baseSheet.p?.copyWith(
+          color: textPrimary,
+          fontSize: 13.5,
+          height: 1.52,
           letterSpacing: 0.0,
         ),
-        h1: TextStyle(
-          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-          fontSize: 18,
+        h1: baseSheet.h1?.copyWith(
+          color: textPrimary,
+          fontSize: 17,
           fontWeight: FontWeight.w700,
-          height: 1.4,
+          height: 1.35,
           letterSpacing: -0.2,
         ),
-        h2: TextStyle(
-          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-          fontSize: 16,
+        h2: baseSheet.h2?.copyWith(
+          color: textPrimary,
+          fontSize: 15.5,
           fontWeight: FontWeight.w600,
-          height: 1.4,
+          height: 1.35,
           letterSpacing: -0.15,
         ),
-        h3: TextStyle(
-          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-          fontSize: 15,
+        h3: baseSheet.h3?.copyWith(
+          color: textPrimary,
+          fontSize: 14.5,
           fontWeight: FontWeight.w600,
-          height: 1.4,
+          height: 1.35,
           letterSpacing: -0.1,
         ),
-        strong: TextStyle(
-          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+        strong: baseSheet.strong?.copyWith(
+          color: textPrimary,
           fontWeight: FontWeight.w600,
           letterSpacing: 0.0,
         ),
-        em: TextStyle(
-          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+        em: baseSheet.em?.copyWith(
+          color: textSecondary,
           fontStyle: FontStyle.italic,
           letterSpacing: 0.0,
         ),
-        a: TextStyle(
+        a: baseSheet.a?.copyWith(
           color: primary,
           decoration: TextDecoration.underline,
           letterSpacing: 0.0,
         ),
-        listBullet: TextStyle(
-          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-          fontSize: 14.5,
+        listBullet: baseSheet.listBullet?.copyWith(
+          color: textSecondary,
+          fontSize: 13.5,
+          height: 1.52,
           letterSpacing: 0.0,
         ),
-        blockquote: TextStyle(
-          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-          fontSize: 14,
-          height: 1.6,
+        blockquote: baseSheet.blockquote?.copyWith(
+          color: textSecondary,
+          fontSize: 13.5,
+          height: 1.5,
           letterSpacing: 0.0,
         ),
-        blockquotePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        blockquotePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         blockquoteDecoration: BoxDecoration(
           color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
           borderRadius: BorderRadius.circular(8),
@@ -194,19 +207,19 @@ class MarkdownMessageBody extends StatelessWidget {
           color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
           width: 0.8,
         ),
-        tableHead: TextStyle(
-          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-          fontSize: 13.5,
+        tableHead: baseSheet.tableHead?.copyWith(
+          color: textPrimary,
+          fontSize: 13,
           fontWeight: FontWeight.w600,
           letterSpacing: 0.0,
         ),
-        tableBody: TextStyle(
-          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-          fontSize: 13.5,
-          height: 1.55,
+        tableBody: baseSheet.tableBody?.copyWith(
+          color: textSecondary,
+          fontSize: 13,
+          height: 1.45,
           letterSpacing: 0.0,
         ),
-        tableCellsPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        tableCellsPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         horizontalRuleDecoration: BoxDecoration(
           border: Border(
             top: BorderSide(
@@ -215,12 +228,12 @@ class MarkdownMessageBody extends StatelessWidget {
             ),
           ),
         ),
-        code: TextStyle(
+        code: (baseSheet.code ?? const TextStyle()).copyWith(
           backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+          color: textPrimary,
           fontFamily: AppFonts.codeFontFamily,
-          fontFamilyFallback: AppFonts.codeFallbacks,
-          fontSize: 13,
+          fontFamilyFallback: inlineCodeFallbacks,
+          fontSize: 12.5,
           letterSpacing: 0.0,
         ),
       ),

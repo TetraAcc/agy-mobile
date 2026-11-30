@@ -4,6 +4,16 @@
 
 ---
 
+## [2.4.2] - 2026-11-30
+
+### Fixed
+- **修复 Markdown 正文丢字体回退链与排版过松问题**：
+  - `MarkdownMessageBody` 改为基于 `baseSheet = MarkdownStyleSheet.fromTheme(theme)` 派生 `p`/`h1`/`h2`/`h3`/`strong`/`em`/`a`/`listBullet`/`blockquote`/`tableHead`/`tableBody`，保留全局 `Inter` + CJK 双字体回退链；
+  - 收紧正文字号至 `13.5`、行高至 `1.52`，并设置 `blockSpacing: 8.0` 与 `listIndent: 18.0`，对齐原型紧凑阅读质感；
+  - 行内 `code` 与 `CodeBlockWidget` 代码块在 `AgyMono` 回退链末尾追加主题 CJK 字体，确保中英混排代码与行内标签样式一致。
+
+---
+
 ## [2.4.1] - 2026-11-30
 
 ### Added

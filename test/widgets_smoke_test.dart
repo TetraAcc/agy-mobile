@@ -39,6 +39,7 @@ import 'package:agy_remote/features/workspace/workspace_file_picker_dialog.dart'
 import 'package:agy_remote/models/models.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -80,12 +81,17 @@ void main() {
     expect(find.text('请输入账号和密码'), findsOneWidget);
   });
 
-  testWidgets('MarkdownMessageBody 无打字机直接渲染正文与代码块', (tester) async {
+  testWidgets('MarkdownMessageBody 无打字机直接渲染正文与代码块且保留主题字体链', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
+        theme: ThemeData(
+          useMaterial3: true,
+          fontFamily: 'AgyInter',
+          fontFamilyFallback: const ['AgyWenkai'],
+        ),
         home: Scaffold(
           body: MarkdownMessageBody(
-            text: '你好\n\n```python\nprint(123)\n```',
+            text: '你好 Hello\n\n```python\nprint(123)\n```',
             isDark: true,
             resolveMediaUrl: (p) => p,
             onOpenUrl: (_) {},
@@ -94,10 +100,21 @@ void main() {
         ),
       ),
     );
-    expect(find.textContaining('你好'), findsOneWidget);
+    expect(find.textContaining('你好 Hello'), findsOneWidget);
     expect(find.text('PYTHON'), findsOneWidget);
     expect(find.text('复制'), findsOneWidget);
     expect(find.textContaining('打字机流式输出中'), findsNothing);
+
+    final mdBody = tester.widget<MarkdownBody>(find.byType(MarkdownBody));
+    final sheet = mdBody.styleSheet!;
+    expect(sheet.blockSpacing, 8.0);
+    expect(sheet.listIndent, 18.0);
+    expect(sheet.p?.fontFamily, 'AgyInter');
+    expect(sheet.p?.fontFamilyFallback, contains('AgyWenkai'));
+    expect(sheet.p?.fontSize, 13.5);
+    expect(sheet.p?.height, 1.52);
+    expect(sheet.p?.letterSpacing, 0.0);
+    expect(sheet.code?.fontFamilyFallback, contains('AgyWenkai'));
   });
 
   testWidgets('MessageCard 读取 tool.args 展示文件名', (tester) async {

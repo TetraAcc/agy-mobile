@@ -129,11 +129,18 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
               final trimmedQuery = widget.highlightQuery.trim();
               final hasCodeMatch = trimmedQuery.isNotEmpty &&
                   widget.code.toLowerCase().contains(trimmedQuery.toLowerCase());
-              const codeTextStyle = TextStyle(
+              final bodyFallbacks =
+                  Theme.of(context).textTheme.bodyMedium?.fontFamilyFallback ?? const <String>[];
+              final codeTextStyle = TextStyle(
                 fontFamily: AppFonts.codeFontFamily,
-                fontFamilyFallback: AppFonts.codeFallbacks,
+                fontFamilyFallback: <String>[
+                  ...AppFonts.codeFallbacks,
+                  for (final f in bodyFallbacks)
+                    if (!AppFonts.codeFallbacks.contains(f)) f,
+                ],
                 fontSize: 13,
-                height: 1.6,
+                height: 1.55,
+                letterSpacing: 0.0,
               );
               return SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
@@ -200,8 +207,10 @@ class CodeElementBuilder extends MarkdownElementBuilder {
             TextStyle(
               backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
               color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-              fontFamily: 'monospace',
-              fontSize: 13,
+              fontFamily: AppFonts.codeFontFamily,
+              fontFamilyFallback: AppFonts.codeFallbacks,
+              fontSize: 12.5,
+              letterSpacing: 0.0,
             );
         return Text.rich(
           buildHighlightedTextSpan(
