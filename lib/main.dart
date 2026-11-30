@@ -75,8 +75,33 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AuthState>(authControllerProvider, (prev, next) {
+      final baseUrl = next.serverConfig.baseUrl.trim();
+      if (baseUrl.isNotEmpty &&
+          (prev == null ||
+              prev.serverConfig.baseUrl != next.serverConfig.baseUrl ||
+              prev.status != next.status)) {
+        unawaited(ref.read(themeProvider.notifier).preloadFonts(baseUrl: baseUrl));
+      }
+    });
     final themeState = ref.watch(themeProvider);
     final authState = ref.watch(authControllerProvider);
+    final resolvedFontFamily = themeState.resolvedFontFamily;
+    final resolvedFontFallback = themeState.resolvedFontFamilyFallback;
+    final effectiveFallbacks = resolvedFontFallback.isEmpty ? null : resolvedFontFallback;
+
+    final lightBase = ThemeData(useMaterial3: true, brightness: Brightness.light);
+    final darkBase = ThemeData(useMaterial3: true, brightness: Brightness.dark);
+    final lightTextTheme = ThemeState.buildCompactTextTheme(
+      lightBase.textTheme,
+      fontFamily: resolvedFontFamily,
+      fontFamilyFallback: effectiveFallbacks,
+    );
+    final darkTextTheme = ThemeState.buildCompactTextTheme(
+      darkBase.textTheme,
+      fontFamily: resolvedFontFamily,
+      fontFamilyFallback: effectiveFallbacks,
+    );
 
     return MaterialApp(
       title: 'AGY Remote Hub',
@@ -163,8 +188,9 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
       theme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.light,
-        fontFamily: themeState.font.fontFamily,
-        fontFamilyFallback: themeState.font.fallbacks.isEmpty ? null : themeState.font.fallbacks,
+        fontFamily: resolvedFontFamily,
+        fontFamilyFallback: effectiveFallbacks,
+        textTheme: lightTextTheme,
         scaffoldBackgroundColor: AppColors.lightBg,
         colorScheme: ColorScheme.light(
           primary: themeState.accent.lightPrimary,
@@ -177,8 +203,9 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
       darkTheme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,
-        fontFamily: themeState.font.fontFamily,
-        fontFamilyFallback: themeState.font.fallbacks.isEmpty ? null : themeState.font.fallbacks,
+        fontFamily: resolvedFontFamily,
+        fontFamilyFallback: effectiveFallbacks,
+        textTheme: darkTextTheme,
         scaffoldBackgroundColor: AppColors.darkBg,
         colorScheme: ColorScheme.dark(
           primary: themeState.accent.primary,

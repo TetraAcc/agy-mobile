@@ -4,6 +4,26 @@
 
 ---
 
+## [2.4.1] - 2026-11-30
+
+### Added
+- **中/日主语言与英文次语言字体隔离**：
+  - `AppFonts` 与 `ThemeState` 拆分为 `cjkFont`（系统默认、霞鹜文楷、思源宋体、BIZ UDP Gothic、Shippori Mincho）与 `latinFont`（默认 `AgyInter`、`AgyMono`、系统无衬线），应用启动挂载节点后自动预加载远端字体，代码块、路径与 Diff 统计固定使用 `AgyMono`（`JetBrains Mono`），设置页拆分为主/次语言双选择器并兼容旧 `app_font_id` 配置。
+- **右侧工作区新增「评审」选项卡**：
+  - 宽屏工作区升级为三段式切换栏（`文件与预览` / `评审` / `远程终端`），新增 `ChangeReviewSheet(isEmbedded: true)` 嵌入式 Diff 评审模式；桌面端点击输入坞「审查变更」、本轮变更气泡或工具调用 Diff 胶囊直接切入右侧工作区「评审」页签，窄屏保留底部弹窗。
+- **Artifacts 交付物智能过滤与摘要展示**：
+  - 后端 `list_session_artifacts` 排除 `scratch/`、`browser_sandbox/`、`*.metadata.json`、`.resolved*` 快照、压缩包与 `userFacing: false` 临时产物，并解析同级 `.metadata.json` 中的 `summary` 与 `artifact_type`；
+  - 前端 `SessionArtifactsSheet` 新增交付物类型徽章与摘要展示，桌面端点击文本预览自动关闭弹窗并在右工作区展示。
+
+### Changed
+- **桌面工作台视觉 1:1 精细校准与移动端顶栏精简**：
+  - 侧边栏移除「新建会话」右侧 `N` 角标，将 `AGY Remote` 左侧图标改造为可按需展开的全局搜索按钮，保留节点/配额卡控制按钮与可折叠多模型详细配额；
+  - 移动端（`< 900px`）`AppBar.actions` 移除顶栏节点切换按钮释放标题空间（节点切换收敛至侧边抽屉）；
+  - 修复 `SessionChangesBar` 嵌入式底栏中「审查变更」按钮未贴右对齐的问题，优化 Markdown 表格细线边框与「回到底部」按钮悬停位置；
+  - 新增 `ThemeState.buildCompactTextTheme` 统一归零 Material 3 默认字间距（消除 `bodyLarge`/`bodyMedium`/`bodySmall`/`labelSmall` 额外的 `0.25–0.5` 字距扩张）并对齐 Markdown 正文/代码字距。
+
+---
+
 ## [2.4.0] - 2026-11-30
 
 ### Changed

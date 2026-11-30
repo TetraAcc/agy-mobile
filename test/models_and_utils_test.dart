@@ -9,6 +9,7 @@ import 'package:agy_remote/core/utils/file_utils.dart';
 import 'package:agy_remote/core/utils/latex_math_converter.dart';
 import 'package:agy_remote/features/workspace/terminal_panel.dart';
 import 'package:agy_remote/models/models.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -368,12 +369,45 @@ void main() {
       expect(share.files[1].isImage, false);
 
       expect(AppFonts.options.length, 7);
+      expect(AppFonts.cjkOptions.length, 5);
+      expect(AppFonts.latinOptions.length, 3);
       expect(AppFonts.getById('wenkai').remoteFile, 'LXGWWenKaiLite-Regular.ttf');
       expect(AppFonts.getById('serif').remoteFile, 'NotoSerifSC-Regular.ttf');
       expect(AppFonts.getById('inter').remoteFile, 'Inter-Regular.ttf');
       expect(AppFonts.getById('biz_udp_gothic').remoteFile, 'BIZUDPGothic-Regular.ttf');
       expect(AppFonts.getById('shippori_mincho').remoteFile, 'ShipporiMincho-Regular.ttf');
       expect(AppFonts.getById('unknown').id, 'system');
+      expect(AppFonts.getCjkById('inter').id, 'system');
+      expect(AppFonts.getCjkById('wenkai').id, 'wenkai');
+      expect(AppFonts.getLatinById('wenkai').id, 'inter');
+      expect(AppFonts.getLatinById('mono').fontFamily, AppFonts.codeFontFamily);
+
+      final isolatedTheme = ThemeState(
+        accent: AppColors.accentThemes.first,
+        cjkFont: AppFonts.wenkai,
+        latinFont: AppFonts.inter,
+      );
+      expect(isolatedTheme.resolvedFontFamily, 'AgyInter');
+      expect(isolatedTheme.resolvedFontFamilyFallback, contains('AgyWenkai'));
+
+      final cjkOnlyTheme = ThemeState(
+        accent: AppColors.accentThemes.first,
+        cjkFont: AppFonts.shipporiMincho,
+        latinFont: AppFonts.latinSystem,
+      );
+      expect(cjkOnlyTheme.resolvedFontFamily, 'AgyShipporiMincho');
+      expect(cjkOnlyTheme.resolvedFontFamilyFallback, isNot(contains('AgyInter')));
+
+      final compact = ThemeState.buildCompactTextTheme(
+        ThemeData(useMaterial3: true, brightness: Brightness.dark).textTheme,
+        fontFamily: 'AgyInter',
+        fontFamilyFallback: const ['PingFang SC'],
+      );
+      expect(compact.bodyLarge?.letterSpacing, 0.0);
+      expect(compact.bodyMedium?.letterSpacing, 0.0);
+      expect(compact.bodySmall?.letterSpacing, 0.0);
+      expect(compact.labelMedium?.letterSpacing, 0.0);
+      expect(compact.labelSmall?.letterSpacing, 0.0);
     });
 
     test('LatexMathConverter 转译行内与块级公式并跳过代码块与货币数字', () {

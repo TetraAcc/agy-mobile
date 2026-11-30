@@ -454,7 +454,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.4,
+                                      letterSpacing: 0.0,
                                       color: isDark ? Colors.white54 : Colors.black45,
                                     ),
                                   ),

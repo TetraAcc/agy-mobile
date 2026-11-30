@@ -133,6 +133,9 @@ class SessionArtifactItem {
   final double updatedAt;
   final bool isImage;
   final bool isMarkdown;
+  final String summary;
+  final bool userFacing;
+  final String artifactType;
 
   const SessionArtifactItem({
     required this.name,
@@ -142,6 +145,9 @@ class SessionArtifactItem {
     this.updatedAt = 0.0,
     this.isImage = false,
     this.isMarkdown = false,
+    this.summary = '',
+    this.userFacing = true,
+    this.artifactType = '',
   });
 
   factory SessionArtifactItem.fromJson(Map<String, dynamic> json) {
@@ -153,6 +159,9 @@ class SessionArtifactItem {
       updatedAt: (json['updated_at'] as num?)?.toDouble() ?? 0.0,
       isImage: json['is_image'] == true,
       isMarkdown: json['is_markdown'] == true,
+      summary: json['summary']?.toString() ?? '',
+      userFacing: json['user_facing'] != false,
+      artifactType: json['artifact_type']?.toString() ?? '',
     );
   }
 }

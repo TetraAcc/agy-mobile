@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_fonts.dart';
 import '../../core/utils/duration_utils.dart';
 import '../../core/utils/file_utils.dart';
 import '../../core/utils/search_highlight_utils.dart';
@@ -81,25 +83,30 @@ class MessageCard extends StatelessWidget {
       displayContent = displayContent.replaceAll(RegExp(r'\[用户上传文件:\s*.*?\]\n?'), '').trim();
 
       final userTextStyle = TextStyle(
-        color: isDark ? const Color(0xFFF4F4F5) : const Color(0xFF18181B),
+        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
         fontSize: 14.5,
-        height: 1.5,
+        height: 1.62,
       );
 
       return Align(
         alignment: Alignment.centerRight,
         child: Container(
-          margin: const EdgeInsets.only(bottom: 18, left: 48),
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
+          margin: const EdgeInsets.only(bottom: 22, left: 64),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF26262A) : const Color(0xFFF2F2F4),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: isFocusedSearchMatch
-                  ? SearchHighlightColors.cardBorder(isDark: isDark)
-                  : (isDark ? const Color(0xFF34343B) : const Color(0xFFE4E4E7)),
-              width: isFocusedSearchMatch ? 1.6 : 0.8,
+            color: isDark ? AppColors.darkUserBubble : AppColors.lightUserBubble,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(16),
+              topRight: Radius.circular(16),
+              bottomLeft: Radius.circular(16),
+              bottomRight: Radius.circular(4),
             ),
+            border: isFocusedSearchMatch
+                ? Border.all(
+                    color: SearchHighlightColors.cardBorder(isDark: isDark),
+                    width: 1.6,
+                  )
+                : null,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -242,10 +249,11 @@ class MessageCard extends StatelessWidget {
                 final durationLabel =
                     turnDuration != null ? formatTaskDuration(turnDuration!) : '';
                 final cleanModel = modelLabel.trim();
-                final mutedColor = isDark ? Colors.white38 : Colors.black45;
+                final mutedColor =
+                    isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
                 final hasLeftMeta = durationLabel.isNotEmpty || cleanModel.isNotEmpty;
                 return Padding(
-                  padding: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.only(top: 8),
                   child: Row(
                     mainAxisAlignment: hasLeftMeta
                         ? MainAxisAlignment.spaceBetween
@@ -257,23 +265,23 @@ class MessageCard extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               if (durationLabel.isNotEmpty) ...[
-                                Icon(Icons.schedule_rounded, size: 11, color: mutedColor),
-                                const SizedBox(width: 3),
+                                Icon(Icons.schedule_rounded, size: 12, color: mutedColor),
+                                const SizedBox(width: 4),
                                 Text(
                                   '耗时 $durationLabel',
-                                  style: TextStyle(fontSize: 10.5, color: mutedColor),
+                                  style: TextStyle(fontSize: 11.5, color: mutedColor),
                                 ),
                               ],
                               if (durationLabel.isNotEmpty && cleanModel.isNotEmpty)
                                 Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 5),
-                                  child: Text('·', style: TextStyle(fontSize: 10.5, color: mutedColor)),
+                                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                                  child: Text('·', style: TextStyle(fontSize: 11.5, color: mutedColor)),
                                 ),
                               if (cleanModel.isNotEmpty)
                                 Flexible(
                                   child: Text(
                                     cleanModel,
-                                    style: TextStyle(fontSize: 10.5, color: mutedColor),
+                                    style: TextStyle(fontSize: 11.5, color: mutedColor),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -462,11 +470,21 @@ class MessageCard extends StatelessWidget {
 
   Widget _buildCompactToolCallsBar(BuildContext context, int stepIndex, List<ToolCallItem> toolCalls) {
     final primary = Theme.of(context).colorScheme.primary;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Wrap(
-        spacing: 6,
-        runSpacing: 4,
+    final lineBorder = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(left: 12),
+      decoration: BoxDecoration(
+        border: Border(
+          left: BorderSide(color: lineBorder, width: 2),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: toolCalls.map((tool) {
           final name = tool.name;
           final args = tool.args;
@@ -485,82 +503,88 @@ class MessageCard extends StatelessWidget {
               (name.toLowerCase().contains(trimmedQuery) ||
                   label.toLowerCase().contains(trimmedQuery) ||
                   args.values.any((v) => v.toString().toLowerCase().contains(trimmedQuery)));
-          final chipTextStyle = TextStyle(
-            fontSize: 10.5,
-            fontFamily: 'monospace',
-            color: isInteractive
-                ? (isDark ? Colors.white : Colors.black87)
-                : (isDark ? Colors.white60 : Colors.black54),
+
+          final rowTextStyle = TextStyle(
+            fontSize: 12.5,
+            fontFamily: AppFonts.codeFontFamily,
+            fontFamilyFallback: AppFonts.codeFallbacks,
+            color: isInteractive ? textPrimary : textSecondary,
           );
-          final chip = Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-            decoration: BoxDecoration(
-              color: toolMatchesSearch
-                  ? SearchHighlightColors.cardTint(isDark: isDark)
-                  : (highlightAccent
-                      ? primary.withValues(alpha: isDark ? 0.10 : 0.08)
-                      : (isDark ? const Color(0xFF18181B) : const Color(0xFFF4F4F5))),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: toolMatchesSearch
-                    ? SearchHighlightColors.cardBorder(isDark: isDark)
-                    : (highlightAccent
-                        ? primary.withValues(alpha: 0.35)
-                        : (isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7))),
-              ),
-            ),
+
+          final rowContent = Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            decoration: toolMatchesSearch
+                ? BoxDecoration(
+                    color: SearchHighlightColors.cardTint(isDark: isDark),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: SearchHighlightColors.cardBorder(isDark: isDark)),
+                  )
+                : null,
             child: Row(
-              mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
                   icon,
-                  size: 11,
+                  size: 13,
                   color: highlightAccent
                       ? primary
-                      : (canOpenDetail ? (isDark ? Colors.white60 : Colors.black54) : (isDark ? Colors.white38 : Colors.black38)),
+                      : (canOpenDetail ? textSecondary : textTertiary),
                 ),
-                const SizedBox(width: 4),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 220),
+                const SizedBox(width: 8),
+                Expanded(
                   child: toolMatchesSearch
                       ? Text.rich(
                           buildHighlightedTextSpan(
                             text: label,
                             query: searchQuery,
-                            baseStyle: chipTextStyle,
+                            baseStyle: rowTextStyle,
                             isDark: isDark,
                             isFocused: isFocusedSearchMatch,
                           ),
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         )
                       : Text(
                           label,
-                          style: chipTextStyle,
+                          style: rowTextStyle,
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                 ),
                 if (canOpenDiff) ...[
-                  const SizedBox(width: 4),
-                  Icon(Icons.difference_outlined, size: 11, color: primary),
+                  const SizedBox(width: 8),
+                  Icon(Icons.difference_outlined, size: 13, color: primary),
                 ] else if (canOpenDetail) ...[
-                  const SizedBox(width: 4),
-                  Icon(Icons.open_in_new_rounded, size: 10, color: isDark ? Colors.white38 : Colors.black38),
+                  const SizedBox(width: 8),
+                  Icon(Icons.open_in_new_rounded, size: 12, color: textTertiary),
                 ],
               ],
             ),
           );
 
-          if (!isInteractive) return chip;
-          return InkWell(
-            onTap: () {
-              if (canOpenDiff) {
-                onOpenEditDiff!(editTargetPath, stepIndex);
-              } else if (canOpenDetail) {
-                onOpenToolDetail!(stepIndex, tool);
-              }
-            },
-            borderRadius: BorderRadius.circular(4),
-            child: chip,
+          if (!isInteractive) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 1),
+              child: rowContent,
+            );
+          }
+
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 1),
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () {
+                  if (canOpenDiff) {
+                    onOpenEditDiff!(editTargetPath, stepIndex);
+                  } else if (canOpenDetail) {
+                    onOpenToolDetail!(stepIndex, tool);
+                  }
+                },
+                child: rowContent,
+              ),
+            ),
           );
         }).toList(),
       ),
@@ -764,6 +788,12 @@ class MessageCard extends StatelessWidget {
             FileUtils.isPdfFile(cleanPath) ||
             FileUtils.isOfficePreviewableFile(cleanPath) ||
             FileUtils.isHtmlFile(cleanPath));
+    final primary = Theme.of(context).colorScheme.primary;
+    final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
 
     return InkWell(
       onTap: canPreview
@@ -771,21 +801,21 @@ class MessageCard extends StatelessWidget {
           : () => onDownloadFile(cleanPath, filename: fileName),
       borderRadius: BorderRadius.circular(10),
       child: Container(
-        margin: const EdgeInsets.only(top: 10),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF18181B) : const Color(0xFFF8F8F9),
+          color: surfaceBg,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7)),
+          border: Border.all(color: border, width: 0.8),
         ),
         child: Row(
           children: [
             Icon(
               FileUtils.getFileIconData(fileName, false),
-              size: 20,
+              size: 18,
               color: FileUtils.getFileIconColor(fileName, false, context),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 9),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -793,17 +823,18 @@ class MessageCard extends StatelessWidget {
                   Text(
                     fileName,
                     style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.bold,
-                      color: isDark ? Colors.white : Colors.black87,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: textPrimary,
                     ),
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
                     cleanPath,
                     style: TextStyle(
-                      fontSize: 10,
-                      color: isDark ? Colors.white38 : Colors.black38,
+                      fontSize: 11,
+                      fontFamily: 'monospace',
+                      color: textTertiary,
                     ),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -812,42 +843,62 @@ class MessageCard extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             if (canPreview) ...[
-              FilledButton.tonalIcon(
-                onPressed: () => onOpenFile!(filePath, filename: fileName),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  minimumSize: const Size(0, 32),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+              InkWell(
+                onTap: () => onOpenFile!(filePath, filename: fileName),
+                borderRadius: BorderRadius.circular(7),
+                child: Container(
+                  height: 28,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: primary.withValues(alpha: isDark ? 0.12 : 0.08),
+                    borderRadius: BorderRadius.circular(7),
+                    border: Border.all(
+                      color: primary.withValues(alpha: isDark ? 0.34 : 0.28),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.visibility_outlined, size: 13.5, color: primary),
+                      const SizedBox(width: 4),
+                      Text(
+                        '预览',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: primary,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                icon: const Icon(Icons.visibility_outlined, size: 14),
-                label: const Text('预览', style: TextStyle(fontSize: 12)),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
               IconButton(
                 tooltip: '下载文件',
                 visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                 padding: EdgeInsets.zero,
                 onPressed: () => onDownloadFile(cleanPath, filename: fileName),
                 icon: Icon(
                   Icons.download_rounded,
-                  size: 18,
-                  color: isDark ? Colors.white60 : Colors.black54,
+                  size: 17,
+                  color: textSecondary,
                 ),
               ),
             ] else
-              ElevatedButton.icon(
+              OutlinedButton.icon(
                 onPressed: () => onDownloadFile(cleanPath, filename: fileName),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.primary,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  minimumSize: const Size(0, 32),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                  elevation: 0,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: primary,
+                  side: BorderSide(color: primary.withValues(alpha: 0.35), width: 0.8),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  minimumSize: const Size(0, 28),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
                 ),
-                icon: const Icon(Icons.download_rounded, size: 14),
-                label: const Text('下载', style: TextStyle(fontSize: 12)),
+                icon: const Icon(Icons.download_rounded, size: 13.5),
+                label: const Text('下载', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
               ),
           ],
         ),

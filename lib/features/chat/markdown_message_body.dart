@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_fonts.dart';
 import '../../core/utils/latex_math_converter.dart';
 import '../../core/utils/search_highlight_utils.dart';
 import 'code_block_builder.dart';
@@ -125,65 +127,101 @@ class MarkdownMessageBody extends StatelessWidget {
       },
       styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
         p: TextStyle(
-          color: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF18181B),
-          fontSize: 15,
-          height: 1.68,
+          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+          fontSize: 14.5,
+          height: 1.70,
+          letterSpacing: 0.0,
         ),
         h1: TextStyle(
-          color: isDark ? const Color(0xFFFAFAFA) : const Color(0xFF09090B),
-          fontSize: 19,
+          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+          fontSize: 18,
           fontWeight: FontWeight.w700,
           height: 1.4,
+          letterSpacing: -0.2,
         ),
         h2: TextStyle(
-          color: isDark ? const Color(0xFFFAFAFA) : const Color(0xFF09090B),
-          fontSize: 17,
+          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+          fontSize: 16,
           fontWeight: FontWeight.w600,
           height: 1.4,
+          letterSpacing: -0.15,
         ),
         h3: TextStyle(
-          color: isDark ? const Color(0xFFF4F4F5) : const Color(0xFF18181B),
-          fontSize: 15.5,
+          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+          fontSize: 15,
           fontWeight: FontWeight.w600,
           height: 1.4,
+          letterSpacing: -0.1,
         ),
         strong: TextStyle(
-          color: isDark ? const Color(0xFFFAFAFA) : const Color(0xFF09090B),
+          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
           fontWeight: FontWeight.w600,
+          letterSpacing: 0.0,
         ),
         em: TextStyle(
-          color: isDark ? const Color(0xFFA1A1AA) : const Color(0xFF52525B),
+          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
           fontStyle: FontStyle.italic,
+          letterSpacing: 0.0,
         ),
         a: TextStyle(
           color: primary,
           decoration: TextDecoration.underline,
+          letterSpacing: 0.0,
         ),
         listBullet: TextStyle(
-          color: isDark ? const Color(0xFFA1A1AA) : const Color(0xFF52525B),
-          fontSize: 15,
+          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+          fontSize: 14.5,
+          letterSpacing: 0.0,
         ),
         blockquote: TextStyle(
-          color: isDark ? const Color(0xFFD4D4D8) : const Color(0xFF3F3F46),
+          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
           fontSize: 14,
           height: 1.6,
+          letterSpacing: 0.0,
         ),
         blockquotePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         blockquoteDecoration: BoxDecoration(
-          color: isDark ? const Color(0xFF18181B) : const Color(0xFFF4F4F5),
+          color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
           borderRadius: BorderRadius.circular(8),
           border: Border(
             left: BorderSide(
-              color: isDark ? const Color(0xFF52525B) : const Color(0xFFA1A1AA),
+              color: isDark ? AppColors.darkBorderStrong : AppColors.lightBorderStrong,
               width: 3,
             ),
           ),
         ),
+        tableBorder: TableBorder.all(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+          width: 0.8,
+        ),
+        tableHead: TextStyle(
+          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.0,
+        ),
+        tableBody: TextStyle(
+          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+          fontSize: 13.5,
+          height: 1.55,
+          letterSpacing: 0.0,
+        ),
+        tableCellsPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        horizontalRuleDecoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(
+              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+              width: 0.8,
+            ),
+          ),
+        ),
         code: TextStyle(
-          backgroundColor: isDark ? const Color(0xFF222226) : const Color(0xFFF1F1F3),
-          color: isDark ? const Color(0xFFF4F4F5) : const Color(0xFF18181B),
-          fontFamily: 'monospace',
+          backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+          fontFamily: AppFonts.codeFontFamily,
+          fontFamilyFallback: AppFonts.codeFallbacks,
           fontSize: 13,
+          letterSpacing: 0.0,
         ),
       ),
     );

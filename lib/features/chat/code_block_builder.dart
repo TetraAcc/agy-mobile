@@ -6,6 +6,8 @@ import 'package:flutter_highlight/themes/atom-one-light.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_fonts.dart';
 import '../../core/utils/search_highlight_utils.dart';
 
 class CodeBlockWidget extends StatefulWidget {
@@ -55,16 +57,17 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
   @override
   Widget build(BuildContext context) {
     final displayLang = widget.language.isEmpty ? 'CODE' : widget.language.toUpperCase();
-    final headerBg = widget.isDark ? const Color(0xFF1D1D21) : const Color(0xFFF1F1F3);
-    final bodyBg = widget.isDark ? const Color(0xFF141417) : const Color(0xFFF8F8F9);
-    final borderColor = widget.isDark ? const Color(0xFF2A2A30) : const Color(0xFFE4E4E7);
-    final dividerColor = widget.isDark ? const Color(0xFF26262C) : const Color(0xFFE4E4E7);
+    final headerBg = widget.isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final bodyBg = widget.isDark ? AppColors.darkCodeBg : AppColors.lightCodeBg;
+    final borderColor = widget.isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final mutedText = widget.isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final statusOk = AppColors.statusGreen(widget.isDark);
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(
         color: bodyBg,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: borderColor, width: 1),
       ),
       clipBehavior: Clip.antiAlias,
@@ -72,10 +75,11 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
             decoration: BoxDecoration(
               color: headerBg,
-              border: Border(bottom: BorderSide(color: dividerColor, width: 1)),
+              border: Border(bottom: BorderSide(color: borderColor, width: 0.9)),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -83,48 +87,34 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
                 Text(
                   displayLang,
                   style: TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.6,
-                    color: widget.isDark ? const Color(0xFFA1A1AA) : const Color(0xFF71717A),
+                    fontFamily: AppFonts.codeFontFamily,
+                    fontFamilyFallback: AppFonts.codeFallbacks,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.0,
+                    color: mutedText,
                   ),
                 ),
                 InkWell(
                   onTap: _handleCopy,
                   borderRadius: BorderRadius.circular(6),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: _copied
-                          ? (widget.isDark
-                              ? Colors.greenAccent.withValues(alpha: 0.18)
-                              : const Color(0xFFDCFCE7))
-                          : (widget.isDark
-                              ? Colors.white.withValues(alpha: 0.07)
-                              : Colors.black.withValues(alpha: 0.05)),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
                           _copied ? Icons.check_rounded : Icons.copy_rounded,
                           size: 13,
-                          color: _copied
-                              ? (widget.isDark ? Colors.greenAccent : Colors.green.shade700)
-                              : (widget.isDark ? Colors.white70 : Colors.black54),
+                          color: _copied ? statusOk : mutedText,
                         ),
                         const SizedBox(width: 4),
                         Text(
                           _copied ? '已复制' : '复制',
                           style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: _copied
-                                ? (widget.isDark ? Colors.greenAccent : Colors.green.shade700)
-                                : (widget.isDark ? Colors.white70 : Colors.black54),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: _copied ? statusOk : mutedText,
                           ),
                         ),
                       ],
@@ -140,10 +130,10 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
               final hasCodeMatch = trimmedQuery.isNotEmpty &&
                   widget.code.toLowerCase().contains(trimmedQuery.toLowerCase());
               const codeTextStyle = TextStyle(
-                fontFamily: 'monospace',
-                fontFamilyFallback: ['Consolas', 'Fira Code', 'JetBrains Mono', 'Courier New', 'monospace'],
-                fontSize: 12.5,
-                height: 1.55,
+                fontFamily: AppFonts.codeFontFamily,
+                fontFamilyFallback: AppFonts.codeFallbacks,
+                fontSize: 13,
+                height: 1.6,
               );
               return SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
@@ -208,8 +198,8 @@ class CodeElementBuilder extends MarkdownElementBuilder {
           textContent.toLowerCase().contains(trimmedQuery.toLowerCase())) {
         final baseStyle = preferredStyle ??
             TextStyle(
-              backgroundColor: isDark ? const Color(0xFF222226) : const Color(0xFFF1F1F3),
-              color: isDark ? const Color(0xFFF4F4F5) : const Color(0xFF18181B),
+              backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+              color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
               fontFamily: 'monospace',
               fontSize: 13,
             );

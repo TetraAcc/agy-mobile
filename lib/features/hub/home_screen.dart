@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -86,11 +87,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   bool _drainingShares = false;
   bool _isSidebarCollapsed = false;
   bool _rightPanelOpen = false;
-  int _rightPanelTab = 0; // 0: 文件预览, 1: 远程终端
+  int _rightPanelTab = 0; // 0: 文件与预览, 1: 评审, 2: 远程终端
   double _rightPanelWidth = 480.0;
   bool _terminalMounted = false;
   bool _terminalLive = false;
   bool _mobileTerminalOpen = false;
+  bool _sideReviewMounted = false;
+  int _sideReviewReqId = 0;
+  ({
+    String? initialFilePath,
+    int? initialStepIndex,
+    int? initialTurnId,
+    SessionChangesData? initialSessionChangesOverride,
+    int initialTabIndex,
+    String initialScope,
+  }) _sideReviewParams = (
+    initialFilePath: null,
+    initialStepIndex: null,
+    initialTurnId: null,
+    initialSessionChangesOverride: null,
+    initialTabIndex: 0,
+    initialScope: 'latest_turn',
+  );
   final GlobalKey _terminalPanelKey = GlobalKey(debugLabel: 'persistent_terminal_key');
   ({
     FileContentData data,
@@ -1016,6 +1034,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         _rightPanelTab = 0;
         _loadingSidePreview = true;
         _sidePreviewError = null;
+        _collapseSidebarIfTightForRightPanel();
       });
       try {
         final data = await hub.readFileContent(rootId, relPath);
@@ -1130,6 +1149,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         _rightPanelTab = 0;
         _loadingSidePreview = true;
         _sidePreviewError = null;
+        _collapseSidebarIfTightForRightPanel();
       });
       try {
         final data = await hub.previewOfficeFile(rootId, relPath);
@@ -1241,6 +1261,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         _rightPanelTab = 0;
         _loadingSidePreview = false;
         _sidePreviewError = null;
+        _collapseSidebarIfTightForRightPanel();
         _sidePreviewFile = (
           data: data,
           canWrite: false,
@@ -1285,14 +1306,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     }
     if (ResponsiveLayout.useSideWorkspacePanel(context)) {
       setState(() {
-        if (_rightPanelOpen && _rightPanelTab == 1) {
+        if (_rightPanelOpen && _rightPanelTab == 2) {
           // 收起但保持后台 PTY 会话运行，不销毁终端
           _rightPanelOpen = false;
         } else {
           _rightPanelOpen = true;
-          _rightPanelTab = 1;
+          _rightPanelTab = 2;
           _terminalMounted = true;
           _mobileTerminalOpen = false;
+          _collapseSidebarIfTightForRightPanel();
         }
       });
       return;
@@ -1594,6 +1616,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       canWrite: hubState.canWrite,
       onLoadArtifacts: () => hub.fetchSessionArtifacts(),
       onPreviewText: (item) async {
+        if (mounted && ResponsiveLayout.useSideWorkspacePanel(context)) {
+          Navigator.of(context).pop();
+        }
         if (FileUtils.isPdfFile(item.relPath) || FileUtils.isOfficePreviewableFile(item.relPath)) {
           await _openChatFile(item.relPath, rootId: item.rootId, filename: item.name);
           return;
@@ -1650,6 +1675,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final hubState = ref.read(hubControllerProvider);
     final hubNotifier = ref.read(hubControllerProvider.notifier);
     final sid = hubState.activeSessionId;
+
+    if (ResponsiveLayout.useSideWorkspacePanel(context)) {
+      setState(() {
+        _rightPanelOpen = true;
+        _rightPanelTab = 1;
+        _sideReviewMounted = true;
+        _sideReviewReqId++;
+        _sideReviewParams = (
+          initialFilePath: initialFilePath,
+          initialStepIndex: initialStepIndex,
+          initialTurnId: initialTurnId,
+          initialSessionChangesOverride: initialSessionChangesOverride ??
+              (initialScope == 'latest_turn' ? hubState.sessionChanges : null),
+          initialTabIndex: initialTabIndex,
+          initialScope: initialScope,
+        );
+        _collapseSidebarIfTightForRightPanel();
+      });
+      return;
+    }
 
     ChangeReviewSheet.show(
       context,
@@ -2358,6 +2403,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     );
   }
 
+  void _collapseSidebarIfTightForRightPanel() {
+    if (!mounted) return;
+    final screenW = MediaQuery.sizeOf(context).width;
+    if (screenW < 1180.0 && !_isSidebarCollapsed) {
+      _isSidebarCollapsed = true;
+    }
+  }
+
+  double _computeMaxRightPanelWidth(double screenW, {required bool sidebarVisible}) {
+    final sidebarW = sidebarVisible ? ResponsiveLayout.permanentSidebarWidth : 0.0;
+    final byRatio = screenW * 0.50;
+    final byCenterMin = screenW - sidebarW - 400.0;
+    return math.max(280.0, math.min(720.0, math.min(byRatio, byCenterMin)));
+  }
+
   String _resolveActiveProjectName(HubState hubState) {
     final sid = hubState.activeSessionId;
     if (sid.isEmpty) return '';
@@ -2381,9 +2441,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
     final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final projectName = _showAutomationsView ? '' : _resolveActiveProjectName(hubState);
-    final hasWorkspaceContent =
-        useSideWorkspacePanel && (canUseTerminal || _sidePreviewFile != null);
-    final terminalBgActive = _terminalMounted && !(_rightPanelOpen && _rightPanelTab == 1);
+    final hasWorkspaceContent = useSideWorkspacePanel &&
+        (canUseTerminal ||
+            _sidePreviewFile != null ||
+            hubState.sessionChanges.totalFiles > 0 ||
+            _sideReviewMounted ||
+            hubState.selectedNodeId.isNotEmpty);
+    final terminalBgActive = _terminalMounted && !(_rightPanelOpen && _rightPanelTab == 2);
 
     return AnimatedContainer(
       key: const ValueKey('desktop_session_header'),
@@ -2411,7 +2475,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
               padding: EdgeInsets.zero,
               icon: Icon(Icons.menu_rounded, size: 20, color: textSecondary),
-              onPressed: () => setState(() => _isSidebarCollapsed = false),
+              onPressed: () {
+                final screenW = MediaQuery.sizeOf(context).width;
+                setState(() {
+                  _isSidebarCollapsed = false;
+                  if (screenW < 1180.0 && _rightPanelOpen) {
+                    _rightPanelOpen = false;
+                  }
+                });
+              },
             ),
             const SizedBox(width: 8),
           ],
@@ -2500,21 +2572,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           if (hasWorkspaceContent) ...[
             const SizedBox(width: 4),
             Tooltip(
-              message: _rightPanelOpen ? '收起右侧工作区' : '展开右侧工作区（文件预览 / 远程终端）',
+              message: _rightPanelOpen ? '收起右侧工作区' : '展开右侧工作区（文件与预览 / 评审 / 远程终端）',
               child: InkWell(
                 key: const ValueKey('desktop_workspace_toggle_btn'),
                 borderRadius: BorderRadius.circular(8),
                 onTap: () {
                   if (_rightPanelOpen) {
                     setState(() => _rightPanelOpen = false);
+                  } else if (_rightPanelTab == 1) {
+                    setState(() {
+                      _rightPanelOpen = true;
+                      _sideReviewMounted = true;
+                      _collapseSidebarIfTightForRightPanel();
+                    });
                   } else if (_sidePreviewFile != null && _rightPanelTab == 0) {
-                    setState(() => _rightPanelOpen = true);
+                    setState(() {
+                      _rightPanelOpen = true;
+                      _collapseSidebarIfTightForRightPanel();
+                    });
+                  } else if (hubState.sessionChanges.totalFiles > 0) {
+                    _openChangeReview(initialScope: 'latest_turn');
                   } else if (canUseTerminal) {
                     _openTerminalPanel(hubState);
                   } else {
                     setState(() {
                       _rightPanelOpen = true;
                       _rightPanelTab = 0;
+                      _collapseSidebarIfTightForRightPanel();
                     });
                   }
                 },
@@ -2606,6 +2690,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             _terminalMounted = false;
             _terminalLive = false;
             _mobileTerminalOpen = false;
+            _sideReviewMounted = false;
             _showAutomationsView = false;
             if (next.selectedNodeId.isEmpty) {
               _rightPanelOpen = false;
@@ -2651,16 +2736,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             _terminalMounted = false;
             _terminalLive = false;
             _mobileTerminalOpen = false;
-            _rightPanelOpen = false;
+            if (_rightPanelTab == 2) {
+              _rightPanelTab = 0;
+              _rightPanelOpen = false;
+            }
           } else if (!curSide && _rightPanelOpen) {
-            if (_rightPanelTab == 1 && _terminalMounted) {
+            if (_rightPanelTab == 2 && _terminalMounted) {
               _mobileTerminalOpen = true;
             }
             _rightPanelOpen = false;
           } else if (curSide && _mobileTerminalOpen) {
             if (_terminalMounted) {
               _rightPanelOpen = true;
-              _rightPanelTab = 1;
+              _rightPanelTab = 2;
             }
             _mobileTerminalOpen = false;
           }
@@ -2804,7 +2892,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 ],
               ),
               actions: [
-                _buildNodeSwitchButton(context, hubState, isDark),
                 if (!_showAutomationsView && hubState.activeSessionId.isNotEmpty) ...[
                   IconButton(
                     visualDensity: VisualDensity.compact,
@@ -3216,23 +3303,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                             ),
                             if (_showScrollToBottom || _hasUnreadNewMessages)
                               Positioned(
-                                bottom: 14,
-                                right: 18,
+                                bottom: 20,
+                                right: 22,
                                 child: InkWell(
                                   key: const ValueKey('chat_scroll_floating_btn'),
                                   onTap: _handleFloatingScrollButtonTap,
-                                  borderRadius: BorderRadius.circular(20),
+                                  borderRadius: BorderRadius.circular(999),
                                   child: AnimatedContainer(
                                     duration: const Duration(milliseconds: 200),
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                    height: 34,
+                                    padding: const EdgeInsets.symmetric(horizontal: 14),
                                     decoration: BoxDecoration(
-                                      color: Theme.of(context).colorScheme.primary,
-                                      borderRadius: BorderRadius.circular(20),
+                                      color: isDark ? AppColors.darkCard : AppColors.lightBg,
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: _hasUnreadNewMessages
+                                            ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.45)
+                                            : (isDark ? AppColors.darkBorderStrong : AppColors.lightBorderStrong),
+                                      ),
                                       boxShadow: [
                                         BoxShadow(
-                                          color: Colors.black.withValues(alpha: 0.3),
-                                          blurRadius: 8,
-                                          offset: const Offset(0, 3),
+                                          color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.12),
+                                          blurRadius: 18,
+                                          offset: const Offset(0, 6),
                                         ),
                                       ],
                                     ),
@@ -3243,25 +3336,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                           Container(
                                             width: 6,
                                             height: 6,
-                                            decoration: const BoxDecoration(
-                                              color: Colors.white,
+                                            decoration: BoxDecoration(
+                                              color: Theme.of(context).colorScheme.primary,
                                               shape: BoxShape.circle,
                                             ),
                                           ),
-                                          const SizedBox(width: 5),
+                                          const SizedBox(width: 6),
                                         ],
-                                        const Icon(
+                                        Icon(
                                           Icons.arrow_downward_rounded,
                                           size: 14,
-                                          color: Colors.white,
+                                          color: isDark
+                                              ? AppColors.darkTextPrimary
+                                              : AppColors.lightTextPrimary,
                                         ),
-                                        const SizedBox(width: 4),
+                                        const SizedBox(width: 5),
                                         Text(
                                           _hasUnreadNewMessages ? '有新消息' : '回到底部',
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.bold,
+                                          style: TextStyle(
+                                            color: isDark
+                                                ? AppColors.darkTextPrimary
+                                                : AppColors.lightTextPrimary,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
                                           ),
                                         ),
                                       ],
@@ -3309,6 +3406,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     changes: hubState.sessionChanges,
                     pendingCommentCount: _commentsForSession(hubState.activeSessionId).length,
                     isDark: isDark,
+                    embeddedInComposer: true,
                     onOpenReview: () => _openChangeReview(initialScope: 'latest_turn'),
                     onOpenFile: (f) => _openChangeReview(
                       initialFilePath: f.filePath,
@@ -3410,9 +3508,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 behavior: HitTestBehavior.translucent,
                 onHorizontalDragUpdate: (details) {
                   final screenW = MediaQuery.sizeOf(context).width;
-                  final maxW = (screenW * 0.54).clamp(360.0, 760.0);
+                  final maxW = _computeMaxRightPanelWidth(
+                    screenW,
+                    sidebarVisible: showPermanentSidebar,
+                  );
                   setState(() {
-                    _rightPanelWidth = (_rightPanelWidth - details.delta.dx).clamp(320.0, maxW);
+                    _rightPanelWidth = (_rightPanelWidth - details.delta.dx).clamp(280.0, maxW);
                   });
                 },
                 child: Container(
@@ -3434,8 +3535,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 enabled: _rightPanelOpen,
                 child: SizedBox(
                   width: _rightPanelWidth.clamp(
-                    320.0,
-                    (MediaQuery.sizeOf(context).width * 0.54).clamp(360.0, 760.0),
+                    280.0,
+                    _computeMaxRightPanelWidth(
+                      MediaQuery.sizeOf(context).width,
+                      sidebarVisible: showPermanentSidebar,
+                    ),
                   ),
                   child: _buildRightWorkspacePanel(
                     hubState: hubState,
@@ -3462,12 +3566,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required bool isDark,
     required bool canUseTerminal,
   }) {
-    final effectiveTab = (!canUseTerminal && _rightPanelTab == 1) ? 0 : _rightPanelTab;
-    final primary = Theme.of(context).colorScheme.primary;
+    final effectiveTab = (!canUseTerminal && _rightPanelTab == 2) ? 0 : _rightPanelTab.clamp(0, canUseTerminal ? 2 : 1);
     final bgColor = isDark ? AppColors.darkSurface : AppColors.lightSurface;
     final headerBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final previewFileName = _sidePreviewFile?.data.name ?? '';
+    final primary = Theme.of(context).colorScheme.primary;
+    final commentCount = _commentsForSession(hubState.activeSessionId).length;
+    final hasPendingDiffs = hubState.sessionChanges.totalFiles > 0 || commentCount > 0;
 
     Widget buildTabChip({
       required int tabIndex,
@@ -3475,28 +3580,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       required String label,
       bool showStatusDot = false,
       bool statusLive = false,
+      Color? customDotColor,
+      int badgeCount = 0,
     }) {
       final active = effectiveTab == tabIndex;
       return InkWell(
+        key: ValueKey('workspace_tab_$tabIndex'),
         onTap: () {
           setState(() {
             _rightPanelTab = tabIndex;
-            if (tabIndex == 1 && canUseTerminal) {
+            if (tabIndex == 1) {
+              _sideReviewMounted = true;
+            } else if (tabIndex == 2 && canUseTerminal) {
               _terminalMounted = true;
             }
           });
         },
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        borderRadius: BorderRadius.circular(6),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          height: 28,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
             color: active
-                ? primary.withValues(alpha: isDark ? 0.18 : 0.12)
+                ? (isDark ? Colors.white.withValues(alpha: 0.09) : AppColors.lightCard)
                 : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: active ? primary.withValues(alpha: 0.45) : Colors.transparent,
-            ),
+            borderRadius: BorderRadius.circular(6),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -3505,28 +3614,40 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 icon,
                 size: 14,
                 color: active
-                    ? primary
+                    ? (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary)
                     : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
               ),
               const SizedBox(width: 5),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: 12.5,
                   fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                   color: active
                       ? (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary)
                       : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
                 ),
               ),
-              if (showStatusDot) ...[
+              if (badgeCount > 0) ...[
+                const SizedBox(width: 4),
+                Text(
+                  '$badgeCount',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: primary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ] else if (showStatusDot) ...[
                 const SizedBox(width: 5),
                 Container(
                   width: 6,
                   height: 6,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: statusLive ? Colors.greenAccent : AppColors.statusAmber(isDark),
+                    color: customDotColor ??
+                        (statusLive ? AppColors.statusGreen(isDark) : AppColors.statusAmber(isDark)),
                   ),
                 ),
               ],
@@ -3552,40 +3673,54 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             ),
             child: Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.all(2),
-                  decoration: BoxDecoration(
-                    color: isDark ? AppColors.darkBg : AppColors.lightBg,
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(color: borderColor, width: 0.8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      buildTabChip(
-                        tabIndex: 0,
-                        icon: Icons.description_outlined,
-                        label: previewFileName.isEmpty
-                            ? '文件预览'
-                            : '预览 · ${previewFileName.length > 14 ? '${previewFileName.substring(0, 13)}…' : previewFileName}',
+                Flexible(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Container(
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        color: isDark ? AppColors.darkBg : AppColors.lightBg,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: borderColor, width: 0.8),
                       ),
-                      if (canUseTerminal) ...[
-                        const SizedBox(width: 2),
-                        buildTabChip(
-                          tabIndex: 1,
-                          icon: Icons.terminal_rounded,
-                          label: '远程终端',
-                          showStatusDot: _terminalMounted,
-                          statusLive: _terminalLive,
-                        ),
-                      ],
-                    ],
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          buildTabChip(
+                            tabIndex: 0,
+                            icon: Icons.description_outlined,
+                            label: '文件与预览',
+                          ),
+                          const SizedBox(width: 2),
+                          buildTabChip(
+                            tabIndex: 1,
+                            icon: Icons.rate_review_outlined,
+                            label: '评审',
+                            badgeCount: commentCount > 0 ? commentCount : 0,
+                            showStatusDot: commentCount == 0 && hasPendingDiffs,
+                            customDotColor: primary,
+                          ),
+                          if (canUseTerminal) ...[
+                            const SizedBox(width: 2),
+                            buildTabChip(
+                              tabIndex: 2,
+                              icon: Icons.terminal_rounded,
+                              label: '远程终端',
+                              showStatusDot: _terminalMounted,
+                              statusLive: _terminalLive,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 4),
                 if (_terminalMounted && canUseTerminal)
                   IconButton(
                     visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    padding: EdgeInsets.zero,
                     tooltip: '结束终端会话并释放',
                     icon: Icon(
                       Icons.power_settings_new_rounded,
@@ -3596,7 +3731,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       setState(() {
                         _terminalMounted = false;
                         _terminalLive = false;
-                        if (_rightPanelTab == 1 || _sidePreviewFile == null) {
+                        if (_rightPanelTab == 2 || (_sidePreviewFile == null && !_sideReviewMounted)) {
                           _rightPanelOpen = false;
                         }
                       });
@@ -3604,10 +3739,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  padding: EdgeInsets.zero,
                   tooltip: _terminalMounted
                       ? (_terminalLive ? '收起右侧栏（终端后台保持运行）' : '收起右侧栏')
                       : '收起右侧栏',
-                  icon: const Icon(Icons.keyboard_double_arrow_right_rounded, size: 19),
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 18,
+                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                  ),
                   onPressed: () {
                     setState(() {
                       _rightPanelOpen = false;
@@ -3622,6 +3763,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               index: effectiveTab,
               children: [
                 _buildSideFilePreviewPane(hubNotifier, isDark),
+                _buildSideReviewPane(hubState, hubNotifier),
                 if (canUseTerminal)
                   _buildSideTerminalPane(hubState, hubNotifier),
               ],
@@ -3629,6 +3771,53 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildSideReviewPane(HubState hubState, HubController hubNotifier) {
+    if (!_sideReviewMounted) {
+      return const SizedBox.shrink();
+    }
+    final sid = hubState.activeSessionId;
+    return ChangeReviewSheet(
+      key: ValueKey('side-review-${hubState.selectedNodeId}:$sid:$_sideReviewReqId'),
+      isEmbedded: true,
+      initialSessionChanges: _sideReviewParams.initialSessionChangesOverride ??
+          (_sideReviewParams.initialScope == 'latest_turn' ? hubState.sessionChanges : null),
+      initialFilePath: _sideReviewParams.initialFilePath,
+      initialStepIndex: _sideReviewParams.initialStepIndex,
+      initialTurnId: _sideReviewParams.initialTurnId,
+      initialTabIndex: _sideReviewParams.initialTabIndex,
+      initialScope: _sideReviewParams.initialScope,
+      preferredRootId: hubState.activeRootId,
+      canWrite: hubState.canWrite,
+      initialComments: _commentsForSession(sid),
+      onCommentsChanged: (next) {
+        if (!mounted) return;
+        setState(() {
+          _commentSessionId = sid;
+          _draftComments = List<ReviewCommentItem>.from(next);
+        });
+      },
+      onLoadSessionChangesScoped: sid.isEmpty
+          ? null
+          : ({String scope = 'all', int? stepIndex, int? turnId}) =>
+              hubNotifier.fetchSessionChangesDetail(
+                scope: scope,
+                stepIndex: stepIndex,
+                turnId: turnId,
+              ),
+      onLoadGitRepos: () => hubNotifier.fetchGitRepos(),
+      onLoadGitDiff: (rid, sub, scope) =>
+          hubNotifier.fetchGitDiff(rootId: rid, subPath: sub, scope: scope),
+      onFillPrompt: _insertText,
+      onSendPrompt: (prompt) async {
+        final err = await hubNotifier.sendMessage(prompt);
+        if (err == null && mounted) {
+          _scrollToBottom(nextFrame: true);
+        }
+        return err;
+      },
     );
   }
 
@@ -3765,7 +3954,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     return _buildPersistentTerminal(
       hubState,
       hubNotifier,
-      isActive: _rightPanelOpen && _rightPanelTab == 1,
+      isActive: _rightPanelOpen && _rightPanelTab == 2,
       withMobileControls: false,
     );
   }

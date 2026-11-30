@@ -393,6 +393,9 @@ class SessionArtifactItem(BaseModel):
     updated_at: float = 0.0
     is_image: bool = False
     is_markdown: bool = False
+    summary: str = ""
+    user_facing: bool = True
+    artifact_type: str = ""
 
 
 class SessionArtifactsResponse(BaseModel):

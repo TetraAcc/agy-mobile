@@ -32,16 +32,24 @@ class AppColors {
   static const Color darkSurface = Color(0xFF181D25);
   static const Color darkCard = Color(0xFF1E242E);
   static const Color darkBorder = Color(0xFF28303D);
+  static const Color darkBorderStrong = Color(0xFF333D4D);
+  static const Color darkUserBubble = Color(0xFF202733);
+  static const Color darkCodeBg = Color(0xFF0F1318);
   static const Color darkTextPrimary = Color(0xFFF1F5F9);
   static const Color darkTextSecondary = Color(0xFF9AA5B4);
+  static const Color darkTextTertiary = Color(0xFF7B8696);
 
   static const Color lightRail = Color(0xFFF2F4F7);
   static const Color lightBg = Color(0xFFFFFFFF);
   static const Color lightSurface = Color(0xFFF7F9FB);
   static const Color lightCard = Color(0xFFEEF2F6);
   static const Color lightBorder = Color(0xFFE3E8EF);
+  static const Color lightBorderStrong = Color(0xFFCDD5DF);
+  static const Color lightUserBubble = Color(0xFFEEF2F6);
+  static const Color lightCodeBg = Color(0xFFF5F7FA);
   static const Color lightTextPrimary = Color(0xFF111827);
   static const Color lightTextSecondary = Color(0xFF4B5565);
+  static const Color lightTextTertiary = Color(0xFF697586);
 
   static const Color primarySky = Color(0xFF89B4FA);
   static const Color primaryBlue = Color(0xFF88C0D0);
@@ -55,6 +63,9 @@ class AppColors {
   static Color statusGreen(bool isDark) => isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0F766E);
   static Color statusAmber(bool isDark) => isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
   static Color statusRed(bool isDark) => isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
+  static Color diffAddFg(bool isDark) => isDark ? const Color(0xFF6EE7B7) : const Color(0xFF047857);
+  static Color diffDelFg(bool isDark) => isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C);
+  static Color accentForeground(bool isDark) => isDark ? const Color(0xFF06281C) : Colors.white;
 
   static const List<AccentThemeOption> accentThemes = [
     AccentThemeOption(

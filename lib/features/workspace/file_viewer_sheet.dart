@@ -4,6 +4,8 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../../core/network/api_client.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_fonts.dart';
 import '../../core/utils/file_utils.dart';
 import '../../models/models.dart';
 import 'web_embed_frame.dart';
@@ -274,11 +276,409 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
       }
     }
 
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final codeBg = isDark ? AppColors.darkCodeBg : AppColors.lightCodeBg;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final pathWithLine = hlStart != null
+        ? '${widget.path}  ·  L$hlStart${(hlEnd != null && hlEnd != hlStart) ? "-L$hlEnd" : ""}'
+        : widget.path;
+
+    List<Widget> buildToolbarActions({required bool compact}) {
+      return [
+        if (!_isEditing && _isHtmlFile) ...[
+          IconButton(
+            key: const ValueKey('file_viewer_html_toggle'),
+            tooltip: _htmlPreview ? '查看 HTML 源码' : '切换交互预览',
+            visualDensity: VisualDensity.compact,
+            constraints: compact ? const BoxConstraints(minWidth: 30, minHeight: 30) : null,
+            padding: compact ? EdgeInsets.zero : null,
+            icon: Icon(
+              _htmlPreview ? Icons.code_rounded : Icons.web_asset_rounded,
+              size: compact ? 16.5 : 18,
+              color: _htmlPreview ? primary : textSecondary,
+            ),
+            onPressed: () => setState(() => _htmlPreview = !_htmlPreview),
+          ),
+          if (_htmlPreview)
+            IconButton(
+              tooltip: '刷新预览',
+              visualDensity: VisualDensity.compact,
+              constraints: compact ? const BoxConstraints(minWidth: 30, minHeight: 30) : null,
+              padding: compact ? EdgeInsets.zero : null,
+              icon: Icon(Icons.refresh_rounded, size: compact ? 16.5 : 18, color: textSecondary),
+              onPressed: () => setState(() => _embedReloadNonce += 1),
+            ),
+        ],
+        if (!_isEditing && _isMarkdownFile)
+          IconButton(
+            tooltip: _markdownPreview ? '切换源码视图' : '切换 Markdown 预览',
+            visualDensity: VisualDensity.compact,
+            constraints: compact ? const BoxConstraints(minWidth: 30, minHeight: 30) : null,
+            padding: compact ? EdgeInsets.zero : null,
+            icon: Icon(
+              _markdownPreview ? Icons.code_rounded : Icons.article_outlined,
+              size: compact ? 16.5 : 18,
+              color: _markdownPreview ? primary : textSecondary,
+            ),
+            onPressed: () => setState(() => _markdownPreview = !_markdownPreview),
+          ),
+        if (!_isEditing && widget.onOpenExternal != null && (_isHtmlFile || _isPdfMode))
+          IconButton(
+            tooltip: '在新窗口打开',
+            visualDensity: VisualDensity.compact,
+            constraints: compact ? const BoxConstraints(minWidth: 30, minHeight: 30) : null,
+            padding: compact ? EdgeInsets.zero : null,
+            icon: Icon(Icons.open_in_new_rounded, size: compact ? 16 : 18, color: textSecondary),
+            onPressed: widget.onOpenExternal,
+          ),
+        if (!_isEditing && widget.onInsertReference != null)
+          compact
+              ? IconButton(
+                  tooltip: '引用路径到输入框',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                  padding: EdgeInsets.zero,
+                  icon: Icon(Icons.alternate_email_rounded, size: 16, color: textSecondary),
+                  onPressed: () => widget.onInsertReference!('`${widget.path}` '),
+                )
+              : TextButton.icon(
+                  onPressed: () {
+                    widget.onInsertReference!('`${widget.path}` ');
+                    Navigator.pop(context);
+                  },
+                  icon: const Icon(Icons.alternate_email_rounded, size: 15),
+                  label: const Text('引用', style: TextStyle(fontSize: 12)),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  ),
+                ),
+        if (!_isEditing && _canEditNow)
+          compact
+              ? IconButton(
+                  tooltip: '编辑文件',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                  padding: EdgeInsets.zero,
+                  icon: Icon(Icons.edit_outlined, size: 16, color: textSecondary),
+                  onPressed: _enterEditMode,
+                )
+              : TextButton.icon(
+                  onPressed: _enterEditMode,
+                  icon: const Icon(Icons.edit_outlined, size: 15),
+                  label: const Text('编辑', style: TextStyle(fontSize: 12)),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  ),
+                ),
+        if (_isEditing) ...[
+          TextButton(
+            onPressed: _isSaving ? null : _cancelEdit,
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            ),
+            child: Text('取消', style: TextStyle(fontSize: 12, color: textSecondary)),
+          ),
+          const SizedBox(width: 4),
+          ElevatedButton.icon(
+            onPressed: _isSaving ? null : _saveChanges,
+            icon: _isSaving
+                ? const SizedBox(
+                    width: 13,
+                    height: 13,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : const Icon(Icons.save_rounded, size: 14),
+            label: Text(_isSaving ? '保存中' : '保存', style: const TextStyle(fontSize: 12)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: primary,
+              foregroundColor: AppColors.accentForeground(isDark),
+              elevation: 0,
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            ),
+          ),
+        ] else ...[
+          if (widget.onDownload != null)
+            IconButton(
+              icon: Icon(Icons.download_rounded, size: compact ? 16.5 : 18, color: textSecondary),
+              tooltip: '下载文件',
+              visualDensity: VisualDensity.compact,
+              constraints: compact ? const BoxConstraints(minWidth: 30, minHeight: 30) : null,
+              padding: compact ? EdgeInsets.zero : null,
+              onPressed: widget.onDownload,
+            ),
+          if (!_isPdfMode)
+            IconButton(
+              icon: Icon(Icons.copy_rounded, size: compact ? 15.5 : 17, color: textSecondary),
+              tooltip: '复制全文',
+              visualDensity: VisualDensity.compact,
+              constraints: compact ? const BoxConstraints(minWidth: 30, minHeight: 30) : null,
+              padding: compact ? EdgeInsets.zero : null,
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: _content));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('已复制到剪贴板')),
+                );
+              },
+            ),
+          if (!widget.isEmbedded || widget.onClose != null)
+            IconButton(
+              icon: const Icon(Icons.close_rounded, size: 19),
+              tooltip: '关闭预览',
+              visualDensity: VisualDensity.compact,
+              onPressed: handleClose,
+            ),
+        ],
+      ];
+    }
+
+    Widget buildBodyViewport() {
+      return Container(
+        width: double.infinity,
+        clipBehavior: Clip.antiAlias,
+        decoration: widget.isEmbedded
+            ? BoxDecoration(
+                color: (_isMarkdownMode || _isPdfMode || (_isHtmlFile && _htmlPreview))
+                    ? surfaceBg
+                    : codeBg,
+              )
+            : BoxDecoration(
+                color: codeBg,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: _isEditing ? primary.withValues(alpha: 0.6) : borderColor,
+                ),
+              ),
+        child: _isPdfMode
+            ? WebEmbedFrame.url(
+                url: widget.pdfEmbedUrl!,
+                isDark: isDark,
+                reloadNonce: _embedReloadNonce,
+                onOpenExternal: widget.onOpenExternal,
+                onDownload: widget.onDownload,
+              )
+            : (_isEditing
+                ? TextField(
+                    controller: _editController,
+                    maxLines: null,
+                    expands: true,
+                    keyboardType: TextInputType.multiline,
+                    style: TextStyle(
+                      fontFamily: AppFonts.codeFontFamily,
+                    fontFamilyFallback: AppFonts.codeFallbacks,
+                      fontSize: 12.5,
+                      color: textPrimary,
+                      height: 1.5,
+                    ),
+                    decoration: const InputDecoration(
+                      border: InputBorder.none,
+                      contentPadding: EdgeInsets.all(14),
+                    ),
+                  )
+                : (_isHtmlFile && _htmlPreview
+                    ? WebEmbedFrame.html(
+                        htmlContent: _content,
+                        isDark: isDark,
+                        primaryColor: primary,
+                        reloadNonce: _embedReloadNonce,
+                        onOpenExternal: widget.onOpenExternal,
+                        onSwitchToSource: () => setState(() => _htmlPreview = false),
+                      )
+                    : (_isMarkdownMode
+                        ? SingleChildScrollView(
+                            padding: const EdgeInsets.all(16),
+                            child: MarkdownBody(
+                              data: _content,
+                              selectable: true,
+                              extensionSet: md.ExtensionSet.gitHubWeb,
+                              styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+                                p: TextStyle(
+                                  fontSize: 13.5,
+                                  height: 1.68,
+                                  color: textPrimary,
+                                ),
+                                code: TextStyle(
+                                  fontFamily: AppFonts.codeFontFamily,
+                    fontFamilyFallback: AppFonts.codeFallbacks,
+                                  fontSize: 12.5,
+                                  backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
+                                ),
+                                tableHead: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                  color: textPrimary,
+                                ),
+                                tableBody: TextStyle(
+                                  fontSize: 12.5,
+                                  color: textSecondary,
+                                ),
+                                tableBorder: TableBorder.all(
+                                  color: borderColor,
+                                  width: 0.8,
+                                ),
+                                tableCellsPadding:
+                                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              ),
+                            ),
+                          )
+                        : SingleChildScrollView(
+                            controller: _verticalScroll,
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                                child: (hlStart != null)
+                                    ? Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          for (int i = 0; i < lines.length; i++)
+                                            Builder(
+                                              builder: (_) {
+                                                final lineNo = i + 1;
+                                                final isHl =
+                                                    lineNo >= hlStart && lineNo <= (hlEnd ?? hlStart);
+                                                return Container(
+                                                  color: isHl
+                                                      ? primary.withValues(alpha: isDark ? 0.20 : 0.12)
+                                                      : Colors.transparent,
+                                                  padding: const EdgeInsets.symmetric(
+                                                      horizontal: 4, vertical: 0.5),
+                                                  child: Row(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    children: [
+                                                      SizedBox(
+                                                        width: 40,
+                                                        child: Text(
+                                                          '$lineNo',
+                                                          textAlign: TextAlign.right,
+                                                          style: TextStyle(
+                                                            fontFamily: AppFonts.codeFontFamily,
+                    fontFamilyFallback: AppFonts.codeFallbacks,
+                                                            fontSize: 12,
+                                                            fontWeight: isHl
+                                                                ? FontWeight.bold
+                                                                : FontWeight.normal,
+                                                            color: isHl ? primary : textTertiary,
+                                                            height: 1.5,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 12),
+                                                      SelectableText(
+                                                        lines[i].isEmpty ? ' ' : lines[i],
+                                                        style: TextStyle(
+                                                          fontFamily: AppFonts.codeFontFamily,
+                    fontFamilyFallback: AppFonts.codeFallbacks,
+                                                          fontSize: 12.5,
+                                                          color: textPrimary,
+                                                          height: 1.5,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                        ],
+                                      )
+                                    : Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Column(
+                                            crossAxisAlignment: CrossAxisAlignment.end,
+                                            children: [
+                                              for (int i = 1; i <= lines.length; i++)
+                                                Text(
+                                                  '$i  ',
+                                                  style: TextStyle(
+                                                    fontFamily: AppFonts.codeFontFamily,
+                    fontFamilyFallback: AppFonts.codeFallbacks,
+                                                    fontSize: 12,
+                                                    color: textTertiary,
+                                                    height: 1.5,
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                          const SizedBox(width: 6),
+                                          SelectableText(
+                                            _content,
+                                            style: TextStyle(
+                                              fontFamily: AppFonts.codeFontFamily,
+                    fontFamilyFallback: AppFonts.codeFallbacks,
+                                              fontSize: 12.5,
+                                              color: textPrimary,
+                                              height: 1.5,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                              ),
+                            ),
+                          )))),
+      );
+    }
+
+    if (widget.isEmbedded) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: surfaceBg,
+              border: Border(bottom: BorderSide(color: borderColor, width: 0.8)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Tooltip(
+                    message: pathWithLine,
+                    child: Text(
+                      pathWithLine,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontFamily: AppFonts.codeFontFamily,
+                    fontFamilyFallback: AppFonts.codeFallbacks,
+                        color: textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                ...buildToolbarActions(compact: true),
+              ],
+            ),
+          ),
+          if (_saveError != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              color: Colors.redAccent.withValues(alpha: 0.14),
+              child: Text(
+                _saveError!,
+                style: TextStyle(fontSize: 11.5, color: Colors.redAccent.shade100),
+              ),
+            ),
+          Expanded(child: buildBodyViewport()),
+        ],
+      );
+    }
+
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
       child: Container(
-        height: widget.isEmbedded ? double.infinity : MediaQuery.of(context).size.height * 0.88,
-        padding: EdgeInsets.all(widget.isEmbedded ? 10 : 14),
+        height: MediaQuery.of(context).size.height * 0.88,
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -301,9 +701,9 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
                             child: Text(
                               _isEditing ? '${widget.name}（编辑中）' : widget.name,
                               style: TextStyle(
-                                fontSize: widget.isEmbedded ? 14 : 16,
+                                fontSize: 16,
                                 fontWeight: FontWeight.bold,
-                                color: isDark ? Colors.white : Colors.black87,
+                                color: textPrimary,
                               ),
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -312,13 +712,12 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        hlStart != null
-                            ? '${widget.path}  ·  L$hlStart${(hlEnd != null && hlEnd != hlStart) ? "-L$hlEnd" : ""}'
-                            : widget.path,
+                        pathWithLine,
                         style: TextStyle(
-                          fontSize: 10,
-                          color: isDark ? Colors.white38 : Colors.black38,
-                          fontFamily: 'monospace',
+                          fontSize: 10.5,
+                          color: textTertiary,
+                          fontFamily: AppFonts.codeFontFamily,
+                    fontFamilyFallback: AppFonts.codeFallbacks,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -328,121 +727,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
                 ),
                 Row(
                   mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (!_isEditing && _isHtmlFile) ...[
-                      IconButton(
-                        key: const ValueKey('file_viewer_html_toggle'),
-                        tooltip: _htmlPreview ? '查看 HTML 源码' : '切换交互预览',
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(
-                          _htmlPreview ? Icons.code_rounded : Icons.web_asset_rounded,
-                          size: 18,
-                          color: _htmlPreview ? primary : null,
-                        ),
-                        onPressed: () => setState(() => _htmlPreview = !_htmlPreview),
-                      ),
-                      if (_htmlPreview)
-                        IconButton(
-                          tooltip: '刷新预览',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.refresh_rounded, size: 18),
-                          onPressed: () => setState(() => _embedReloadNonce += 1),
-                        ),
-                    ],
-                    if (!_isEditing && _isMarkdownFile)
-                      IconButton(
-                        tooltip: _markdownPreview ? '切换源码视图' : '切换 Markdown 预览',
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(
-                          _markdownPreview ? Icons.code_rounded : Icons.article_outlined,
-                          size: 18,
-                          color: _markdownPreview ? primary : null,
-                        ),
-                        onPressed: () => setState(() => _markdownPreview = !_markdownPreview),
-                      ),
-                    if (!_isEditing && widget.onOpenExternal != null && (_isHtmlFile || _isPdfMode))
-                      IconButton(
-                        tooltip: '在新窗口打开',
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                        onPressed: widget.onOpenExternal,
-                      ),
-                    if (!_isEditing && widget.onInsertReference != null)
-                      TextButton.icon(
-                        onPressed: () {
-                          widget.onInsertReference!('`${widget.path}` ');
-                          if (!widget.isEmbedded) Navigator.pop(context);
-                        },
-                        icon: const Icon(Icons.alternate_email_rounded, size: 15),
-                        label: const Text('引用', style: TextStyle(fontSize: 12)),
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        ),
-                      ),
-                    if (!_isEditing && _canEditNow)
-                      TextButton.icon(
-                        onPressed: _enterEditMode,
-                        icon: const Icon(Icons.edit_outlined, size: 15),
-                        label: const Text('编辑', style: TextStyle(fontSize: 12)),
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        ),
-                      ),
-                    if (_isEditing) ...[
-                      TextButton(
-                        onPressed: _isSaving ? null : _cancelEdit,
-                        child: const Text('取消', style: TextStyle(fontSize: 12)),
-                      ),
-                      const SizedBox(width: 4),
-                      ElevatedButton.icon(
-                        onPressed: _isSaving ? null : _saveChanges,
-                        icon: _isSaving
-                            ? const SizedBox(
-                                width: 13,
-                                height: 13,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                              )
-                            : const Icon(Icons.save_rounded, size: 15),
-                        label: Text(_isSaving ? '保存中' : '保存', style: const TextStyle(fontSize: 12)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: primary,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        ),
-                      ),
-                    ] else ...[
-                      if (widget.onDownload != null)
-                        IconButton(
-                          icon: const Icon(Icons.download_rounded, size: 18),
-                          tooltip: '下载文件',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: widget.onDownload,
-                        ),
-                      if (!_isPdfMode)
-                        IconButton(
-                          icon: const Icon(Icons.copy_rounded, size: 17),
-                          tooltip: '复制全文',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () {
-                            Clipboard.setData(ClipboardData(text: _content));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('已复制到剪贴板')),
-                            );
-                          },
-                        ),
-                      if (!widget.isEmbedded || widget.onClose != null)
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 19),
-                          tooltip: '关闭预览',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: handleClose,
-                        ),
-                    ],
-                  ],
+                  children: buildToolbarActions(compact: false),
                 ),
               ],
             ),
@@ -483,7 +768,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
                               : (widget.truncated
                                   ? '共 $_totalLines 行 (已显示前 2000 行，暂不可编辑)'
                                   : '共 $_totalLines 行')),
-                      style: TextStyle(fontSize: 11, color: isDark ? Colors.white60 : Colors.black54),
+                      style: TextStyle(fontSize: 11, color: textSecondary),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -491,190 +776,13 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
                     const SizedBox(width: 8),
                     Text(
                       '${(_size / 1024).toStringAsFixed(1)} KB',
-                      style: TextStyle(fontSize: 11, color: isDark ? Colors.white38 : Colors.black38),
+                      style: TextStyle(fontSize: 11, color: textTertiary),
                     ),
                   ],
                 ],
               ),
             ),
-            Expanded(
-              child: Container(
-                width: double.infinity,
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF090D16) : const Color(0xFFF8F8F9),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: _isEditing
-                        ? primary.withValues(alpha: 0.6)
-                        : (isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7)),
-                  ),
-                ),
-                child: _isPdfMode
-                    ? WebEmbedFrame.url(
-                        url: widget.pdfEmbedUrl!,
-                        isDark: isDark,
-                        reloadNonce: _embedReloadNonce,
-                        onOpenExternal: widget.onOpenExternal,
-                        onDownload: widget.onDownload,
-                      )
-                    : (_isEditing
-                        ? TextField(
-                            controller: _editController,
-                            maxLines: null,
-                            expands: true,
-                            keyboardType: TextInputType.multiline,
-                            style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 12.5,
-                              color: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF222226),
-                              height: 1.5,
-                            ),
-                            decoration: const InputDecoration(
-                              border: InputBorder.none,
-                              contentPadding: EdgeInsets.all(12),
-                            ),
-                          )
-                        : (_isHtmlFile && _htmlPreview
-                            ? WebEmbedFrame.html(
-                                htmlContent: _content,
-                                isDark: isDark,
-                                primaryColor: primary,
-                                reloadNonce: _embedReloadNonce,
-                                onOpenExternal: widget.onOpenExternal,
-                                onSwitchToSource: () => setState(() => _htmlPreview = false),
-                              )
-                            : (_isMarkdownMode
-                                ? SingleChildScrollView(
-                                    padding: const EdgeInsets.all(14),
-                                    child: MarkdownBody(
-                                      data: _content,
-                                      selectable: true,
-                                      extensionSet: md.ExtensionSet.gitHubWeb,
-                                      styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-                                        p: TextStyle(
-                                          fontSize: 13.5,
-                                          height: 1.65,
-                                          color: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF18181B),
-                                        ),
-                                        code: TextStyle(
-                                          fontFamily: 'monospace',
-                                          fontSize: 12,
-                                          backgroundColor:
-                                              isDark ? const Color(0xFF222226) : const Color(0xFFE4E4E7),
-                                        ),
-                                        tableHead: TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 12.5,
-                                          color: isDark ? Colors.white : const Color(0xFF18181B),
-                                        ),
-                                        tableBody: TextStyle(
-                                          fontSize: 12.5,
-                                          color: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF27272A),
-                                        ),
-                                        tableBorder: TableBorder.all(
-                                          color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFD4D4D8),
-                                          width: 0.8,
-                                        ),
-                                        tableCellsPadding:
-                                            const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                      ),
-                                    ),
-                                  )
-                                : SingleChildScrollView(
-                            controller: _verticalScroll,
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Padding(
-                                padding: const EdgeInsets.all(10),
-                                child: (hlStart != null)
-                                    ? Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          for (int i = 0; i < lines.length; i++)
-                                            Builder(
-                                              builder: (_) {
-                                                final lineNo = i + 1;
-                                                final isHl = lineNo >= hlStart && lineNo <= (hlEnd ?? hlStart);
-                                                return Container(
-                                                  color: isHl
-                                                      ? primary.withValues(alpha: isDark ? 0.22 : 0.14)
-                                                      : Colors.transparent,
-                                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0.5),
-                                                  child: Row(
-                                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                                    children: [
-                                                      SizedBox(
-                                                        width: 40,
-                                                        child: Text(
-                                                          '$lineNo',
-                                                          textAlign: TextAlign.right,
-                                                          style: TextStyle(
-                                                            fontFamily: 'monospace',
-                                                            fontSize: 12,
-                                                            fontWeight: isHl ? FontWeight.bold : FontWeight.normal,
-                                                            color: isHl
-                                                                ? primary
-                                                                : (isDark ? Colors.white24 : Colors.black26),
-                                                            height: 1.45,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                      const SizedBox(width: 10),
-                                                      SelectableText(
-                                                        lines[i].isEmpty ? ' ' : lines[i],
-                                                        style: TextStyle(
-                                                          fontFamily: 'monospace',
-                                                          fontSize: 12,
-                                                          color: isDark
-                                                              ? const Color(0xFFE4E4E7)
-                                                              : const Color(0xFF222226),
-                                                          height: 1.45,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                        ],
-                                      )
-                                    : Row(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Column(
-                                            crossAxisAlignment: CrossAxisAlignment.end,
-                                            children: [
-                                              for (int i = 1; i <= lines.length; i++)
-                                                Text(
-                                                  '$i  ',
-                                                  style: TextStyle(
-                                                    fontFamily: 'monospace',
-                                                    fontSize: 12,
-                                                    color: isDark ? Colors.white24 : Colors.black26,
-                                                    height: 1.45,
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                          SelectableText(
-                                            _content,
-                                            style: TextStyle(
-                                              fontFamily: 'monospace',
-                                              fontSize: 12,
-                                              color: isDark
-                                                  ? const Color(0xFFE4E4E7)
-                                                  : const Color(0xFF222226),
-                                              height: 1.45,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                              ),
-                            ),
-                          )))),
-              ),
-            ),
+            Expanded(child: buildBodyViewport()),
           ],
         ),
       ),

@@ -32,6 +32,7 @@ import 'package:agy_remote/features/sessions/quota_drawer.dart';
 import 'package:agy_remote/features/settings/settings_view.dart';
 import 'package:agy_remote/features/workspace/change_review_sheet.dart';
 import 'package:agy_remote/features/workspace/file_viewer_sheet.dart';
+import 'package:agy_remote/features/workspace/session_artifacts_sheet.dart';
 import 'package:agy_remote/features/workspace/session_changes_bar.dart';
 import 'package:agy_remote/features/workspace/terminal_panel.dart';
 import 'package:agy_remote/features/workspace/workspace_file_picker_dialog.dart';
@@ -1994,8 +1995,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 指定行号高亮时应默认停留在源码视图并在路径栏显示行号区间
+    // 指定行号高亮时应默认停留在源码视图，嵌入式模式收敛为单行路径条且不重复显示元信息块
     expect(find.textContaining('L3-L4'), findsOneWidget);
+    expect(find.textContaining('共 4 行'), findsNothing);
     expect(find.text('第三行重点'), findsOneWidget);
     expect(find.byTooltip('切换 Markdown 预览'), findsOneWidget);
 
@@ -2897,12 +2899,19 @@ void main() {
 
     final newBtn = find.text('新建会话');
     final autoBtn = find.byKey(const ValueKey('sidebar_automations_entry'));
+    final searchToggleBtn = find.byKey(const ValueKey('sidebar_search_toggle_btn'));
     final searchHint = find.text('搜索会话标题、所属工程...');
     expect(newBtn, findsOneWidget);
     expect(autoBtn, findsOneWidget);
-    expect(searchHint, findsOneWidget);
+    expect(searchToggleBtn, findsOneWidget);
+    // 搜索框默认收起，点击左上角全局搜索按钮后按需展开
+    expect(searchHint, findsNothing);
     expect(find.descendant(of: autoBtn, matching: find.text('自动化')), findsOneWidget);
     expect(find.descendant(of: autoBtn, matching: find.text('2')), findsOneWidget);
+
+    await tester.tap(searchToggleBtn);
+    await tester.pumpAndSettle();
+    expect(searchHint, findsOneWidget);
 
     final newRect = tester.getRect(newBtn);
     final autoRect = tester.getRect(autoBtn);
@@ -3607,15 +3616,181 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('sidebar_collapse_btn')));
     expect(collapsed, isTrue);
 
-    // 默认折叠态显示摘要徽章，点击展开完整多模型详细配额
-    expect(find.text('额度'), findsOneWidget);
-    await tester.tap(find.text('额度'));
+    // 默认折叠态显示节点名与最低剩余配额摘要百分比（64%），点击展开完整多模型详细配额
+    expect(find.text('Windows PC'), findsOneWidget);
+    expect(find.text('64%'), findsOneWidget);
+    expect(
+      tester.widget<AnimatedCrossFade>(find.byType(AnimatedCrossFade)).crossFadeState,
+      CrossFadeState.showFirst,
+    );
+    await tester.tap(find.byKey(const ValueKey('sidebar_quota_toggle')));
     await tester.pumpAndSettle();
-    expect(find.text('模型实时额度'), findsOneWidget);
+    expect(
+      tester.widget<AnimatedCrossFade>(find.byType(AnimatedCrossFade)).crossFadeState,
+      CrossFadeState.showSecond,
+    );
     expect(find.text('Gemini 系列'), findsOneWidget);
     expect(find.text('Claude & GPT'), findsOneWidget);
     expect(find.text('5小时滑动'), findsNWidgets(2));
     expect(find.text('周额度'), findsOneWidget);
+  });
+
+  testWidgets('SessionChangesBar 嵌入输入坞模式展示紧凑单行与审查变更入口', (tester) async {
+    var reviewTapped = false;
+    const changes = SessionChangesData(
+      sessionId: 's1',
+      totalFiles: 2,
+      totalAdded: 182,
+      totalRemoved: 110,
+      files: [
+        SessionFileChange(
+          filePath: 'lib/a.dart',
+          fileName: 'a.dart',
+          directory: 'lib',
+          addedLines: 148,
+          removedLines: 92,
+          editCount: 1,
+          lastStepIndex: 1,
+        ),
+        SessionFileChange(
+          filePath: 'lib/b.dart',
+          fileName: 'b.dart',
+          directory: 'lib',
+          addedLines: 34,
+          removedLines: 18,
+          editCount: 1,
+          lastStepIndex: 2,
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SessionChangesBar(
+            changes: changes,
+            isDark: true,
+            embeddedInComposer: true,
+            onOpenReview: () => reviewTapped = true,
+            onOpenFile: (_) {},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byKey(const ValueKey('composer_changes_strip')), findsOneWidget);
+    expect(find.text('本轮变更 2 个文件'), findsOneWidget);
+    expect(find.text('+182'), findsOneWidget);
+    expect(find.text('-110'), findsOneWidget);
+    final reviewBtn = find.byKey(const ValueKey('composer_open_review_btn'));
+    expect(reviewBtn, findsOneWidget);
+
+    final stripRect = tester.getRect(find.byKey(const ValueKey('composer_changes_strip')));
+    final summaryRect = tester.getRect(find.text('本轮变更 2 个文件'));
+    final reviewRect = tester.getRect(reviewBtn);
+    expect(reviewRect.left, greaterThan(summaryRect.right));
+    expect(stripRect.right - reviewRect.right, lessThanOrEqualTo(20.0));
+
+    await tester.tap(reviewBtn);
+    await tester.pump();
+    expect(reviewTapped, isTrue);
+  });
+
+  testWidgets('ChangeReviewSheet 嵌入右侧工作区模式省略弹窗标题并自动展开唯一变更文件', (tester) async {
+    const singleFileChanges = SessionChangesData(
+      sessionId: 's1',
+      totalFiles: 1,
+      totalAdded: 1,
+      totalRemoved: 1,
+      files: [
+        SessionFileChange(
+          filePath: 'lib/features/hub/home_screen.dart',
+          fileName: 'home_screen.dart',
+          directory: 'lib/features/hub',
+          addedLines: 1,
+          removedLines: 1,
+          editCount: 1,
+          lastStepIndex: 3,
+          hunks: [
+            SessionEditHunk(
+              hunkId: 's3_h1',
+              stepIndex: 3,
+              toolName: 'edit_file',
+              startLine: 11,
+              endLine: 11,
+              addedLines: 1,
+              removedLines: 1,
+              beforeText: '  return const SizedBox();',
+              afterText: '  return const Scaffold();',
+              unifiedDiff: '--- a/home_screen.dart\n+++ b/home_screen.dart\n@@ -10,2 +10,2 @@\n-  return const SizedBox();\n+  return const Scaffold();',
+            ),
+          ],
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: SizedBox(
+            width: 520,
+            height: 760,
+            child: ChangeReviewSheet(
+              initialSessionChanges: singleFileChanges,
+              isEmbedded: true,
+              onFillPrompt: (_) {},
+              onSendPrompt: (_) async => null,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('变更评审 (Diff)'), findsNothing);
+    expect(find.text('lib/features/hub/home_screen.dart'), findsOneWidget);
+    expect(find.textContaining('return const Scaffold();'), findsOneWidget);
+  });
+
+  testWidgets('SessionArtifactsSheet 展示交付物类型徽章与摘要', (tester) async {
+    const items = [
+      SessionArtifactItem(
+        name: 'implementation_plan.md',
+        relPath: 'implementation_plan.md',
+        size: 2048,
+        isMarkdown: true,
+        summary: '重构桌面端三栏工作台并实现中英日字体隔离方案。',
+        userFacing: true,
+        artifactType: 'implementation_plan',
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: SizedBox(
+            width: 560,
+            height: 680,
+            child: SessionArtifactsSheet(
+              sessionTitle: '重构桌面端工作台',
+              isDark: true,
+              onLoadArtifacts: () async => items,
+              onPreviewText: (_) async {},
+              onPreviewImage: (_) {},
+              onDownload: (_) async {},
+              onSendPrompt: (_) async => null,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('implementation_plan.md'), findsOneWidget);
+    expect(find.text('方案文档'), findsOneWidget);
+    expect(find.text('重构桌面端三栏工作台并实现中英日字体隔离方案。'), findsOneWidget);
   });
 }
 

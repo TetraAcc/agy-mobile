@@ -121,7 +121,9 @@ typedef _DrawerSessionEntry = ({
 
 class _QuotaDrawerState extends State<QuotaDrawer> {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   String _searchQuery = '';
+  bool _isSearchExpanded = false;
   bool _isQuotaExpanded = false;
   late SidebarGroupBy _groupBy;
   final Map<String, bool> _activitySectionExpanded = {};
@@ -143,7 +145,26 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
+  }
+
+  void _toggleSearch() {
+    final next = !_isSearchExpanded;
+    setState(() {
+      _isSearchExpanded = next;
+      if (!next) {
+        _searchController.clear();
+        _searchQuery = '';
+      }
+    });
+    if (next) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _searchFocusNode.requestFocus();
+      });
+    } else {
+      _searchFocusNode.unfocus();
+    }
   }
 
   bool get isDark => widget.isDark;
@@ -301,11 +322,13 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
 
   Widget _buildAutomationsEntryButton(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final green = AppColors.statusGreen(isDark);
     final selected = widget.isAutomationsOpen;
+    final fg = selected
+        ? (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary)
+        : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary);
     return Material(
       color: selected
-          ? primary.withValues(alpha: isDark ? 0.16 : 0.10)
+          ? (isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.06))
           : Colors.transparent,
       borderRadius: BorderRadius.circular(8),
       clipBehavior: Clip.antiAlias,
@@ -315,56 +338,42 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
           _closeIfDrawer(context);
           widget.onOpenAutomations?.call();
         },
-        child: Container(
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: selected ? primary.withValues(alpha: 0.45) : Colors.transparent,
-              width: 0.9,
-            ),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.schedule_rounded,
-                size: 16,
-                color: selected ? primary : (isDark ? Colors.white60 : Colors.black54),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '自动化',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-                    color: selected
-                        ? (isDark ? Colors.white : primary)
-                        : (isDark ? Colors.white70 : Colors.black87),
-                  ),
+        child: SizedBox(
+          height: 34,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.schedule_rounded,
+                  size: 16,
+                  color: selected ? primary : fg,
                 ),
-              ),
-              if (widget.enabledAutomationsCount > 0)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: green.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+                const SizedBox(width: 8),
+                Expanded(
                   child: Text(
-                    '${widget.enabledAutomationsCount}',
+                    '自动化',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      color: green,
-                      height: 1.2,
+                      fontSize: 13,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: fg,
                     ),
                   ),
                 ),
-            ],
+                if (widget.enabledAutomationsCount > 0)
+                  Text(
+                    '${widget.enabledAutomationsCount}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -374,7 +383,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
   Widget _buildGroupBySwitcher(BuildContext context) {
     final runningCount = _collectAllEntries().where((e) => _isSessionRunning(e.session)).length;
     return Container(
-      height: 30,
+      height: 34,
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurface : AppColors.lightBg,
@@ -390,14 +399,12 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
             context,
             key: const ValueKey('sidebar_group_by_project'),
             mode: SidebarGroupBy.project,
-            icon: Icons.folder_outlined,
             label: '按项目',
           ),
           _buildGroupBySegment(
             context,
             key: const ValueKey('sidebar_group_by_activity'),
             mode: SidebarGroupBy.activity,
-            icon: Icons.bolt_rounded,
             label: '按活跃',
             badgeCount: runningCount,
           ),
@@ -410,12 +417,10 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     BuildContext context, {
     required Key key,
     required SidebarGroupBy mode,
-    required IconData icon,
     required String label,
     int badgeCount = 0,
   }) {
     final selected = _groupBy == mode;
-    final primary = Theme.of(context).colorScheme.primary;
     final statusGreen = AppColors.statusGreen(isDark);
     return Expanded(
       child: InkWell(
@@ -427,35 +432,25 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: selected
-                ? primary.withValues(alpha: isDark ? 0.18 : 0.12)
+                ? (isDark ? AppColors.darkCard : AppColors.lightCard)
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: selected ? primary.withValues(alpha: 0.4) : Colors.transparent,
-              width: 0.8,
-            ),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                icon,
-                size: 13,
-                color: selected ? primary : (isDark ? Colors.white54 : Colors.black54),
-              ),
-              const SizedBox(width: 4),
               Flexible(
                 child: Text(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                    fontSize: 12.5,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                     color: selected
-                        ? (isDark ? Colors.white : primary)
-                        : (isDark ? Colors.white60 : Colors.black54),
+                        ? (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary)
+                        : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
                   ),
                 ),
               ),
@@ -515,17 +510,17 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
               isIndented: false,
               projectTag: item.projectName,
             ),
-          Divider(color: isDark ? Colors.white10 : Colors.black12, height: 16),
+          const SizedBox(height: 6),
         ],
         if (widget.projects.isNotEmpty) ...[
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
             child: Text(
               '项目列表',
               style: TextStyle(
-                color: isDark ? Colors.white38 : Colors.black38,
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
+                color: isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
@@ -538,11 +533,6 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                   child: ExpansionTile(
                     initiallyExpanded: entry.value.any((s) => s.id == widget.activeSessionId),
                     tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 0),
-                    leading: Icon(
-                      Icons.folder_outlined,
-                      color: Theme.of(context).colorScheme.primary,
-                      size: 18,
-                    ),
                     title: Row(
                       children: [
                         Flexible(
@@ -550,9 +540,9 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                             entry.key,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: isDark ? Colors.white : Colors.black87,
+                              color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
                               fontSize: 13,
-                              fontWeight: FontWeight.bold,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
@@ -571,11 +561,11 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       children: [
                         if (widget.canWrite && entry.value.isNotEmpty)
                           IconButton(
-                            icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
-                            color: Theme.of(context).colorScheme.primary,
+                            icon: const Icon(Icons.add_rounded, size: 17),
+                            color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
                             tooltip: '在此项目内新建会话',
-                            splashRadius: 16,
-                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                            splashRadius: 15,
+                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
                             padding: EdgeInsets.zero,
                             onPressed: () {
                               final firstWithWs = entry.value.firstWhere(
@@ -593,8 +583,8 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                         const SizedBox(width: 2),
                         Icon(
                           Icons.expand_more_rounded,
-                          size: 18,
-                          color: isDark ? Colors.white54 : Colors.black45,
+                          size: 17,
+                          color: isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary,
                         ),
                       ],
                     ),
@@ -606,17 +596,17 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
               },
             ),
           ],
-          Divider(color: isDark ? Colors.white10 : Colors.black12, height: 16),
+          const SizedBox(height: 6),
         ],
         if (sortedGeneral.isNotEmpty) ...[
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
             child: Text(
               '会话列表',
               style: TextStyle(
-                color: isDark ? Colors.white38 : Colors.black38,
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
+                color: isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
@@ -737,10 +727,10 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     ];
 
     return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       children: [
         for (var i = 0; i < sections.length; i++) ...[
-          if (i > 0) Divider(color: isDark ? Colors.white10 : Colors.black12, height: 14),
+          if (i > 0) const SizedBox(height: 6),
           Builder(
             builder: (context) {
               final sec = sections[i];
@@ -817,28 +807,49 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     );
   }
 
-  Widget _buildDesktopBrandHeader(BuildContext context) {
+  Widget _buildBrandHeader(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
+    final searchActive = _isSearchExpanded || _searchQuery.isNotEmpty;
+    final secondaryText = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     return SizedBox(
-      height: ResponsiveLayout.desktopHeaderHeight,
+      height: widget.isPermanentSidebar ? ResponsiveLayout.desktopHeaderHeight : 48.0,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 0, 8, 0),
+        padding: const EdgeInsets.fromLTRB(12, 0, 10, 0),
         child: Row(
           children: [
-            Container(
-              width: 26,
-              height: 26,
-              decoration: BoxDecoration(
-                color: primary.withValues(alpha: isDark ? 0.14 : 0.10),
-                borderRadius: BorderRadius.circular(7),
-                border: Border.all(
-                  color: primary.withValues(alpha: isDark ? 0.36 : 0.30),
-                  width: 0.9,
+            Tooltip(
+              message: searchActive ? '收起会话搜索' : '全局搜索会话与工程',
+              child: InkWell(
+                key: const ValueKey('sidebar_search_toggle_btn'),
+                onTap: _toggleSearch,
+                borderRadius: BorderRadius.circular(8),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: searchActive
+                        ? primary.withValues(alpha: isDark ? 0.16 : 0.12)
+                        : (isDark
+                            ? Colors.white.withValues(alpha: 0.05)
+                            : Colors.black.withValues(alpha: 0.04)),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: searchActive
+                          ? primary.withValues(alpha: 0.42)
+                          : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                      width: 0.9,
+                    ),
+                  ),
+                  child: Icon(
+                    searchActive ? Icons.search_off_rounded : Icons.search_rounded,
+                    size: 16,
+                    color: searchActive ? primary : secondaryText,
+                  ),
                 ),
               ),
-              child: Icon(Icons.change_history_rounded, size: 15, color: primary),
             ),
-            const SizedBox(width: 9),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 'AGY Remote',
@@ -860,9 +871,9 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 padding: EdgeInsets.zero,
                 icon: Icon(
-                  Icons.menu_open_rounded,
-                  size: 19,
-                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                  Icons.view_sidebar_outlined,
+                  size: 18,
+                  color: secondaryText,
                 ),
                 onPressed: widget.onCollapseSidebar,
               ),
@@ -872,216 +883,90 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     );
   }
 
+  Widget _buildFooterAvatar(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final cleanName = widget.currentDisplayName.trim();
+    final initial = cleanName.isNotEmpty ? cleanName.substring(0, 1).toUpperCase() : '';
+    return Container(
+      width: 28,
+      height: 28,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: primary.withValues(alpha: isDark ? 0.14 : 0.10),
+        border: Border.all(
+          color: primary.withValues(alpha: isDark ? 0.36 : 0.32),
+          width: 0.9,
+        ),
+      ),
+      alignment: Alignment.center,
+      child: initial.isNotEmpty
+          ? Text(
+              initial,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: primary,
+                height: 1.0,
+              ),
+            )
+          : Icon(Icons.person_rounded, size: 14, color: primary),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
     final railBg = isDark ? AppColors.darkRail : AppColors.lightRail;
     final railBorder = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final ctaFg = isDark ? const Color(0xFF06281C) : Colors.white;
+    final ctaFg = AppColors.accentForeground(isDark);
+    final secondaryText = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final tertiaryText = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
 
     final content = SafeArea(
       right: !widget.isPermanentSidebar,
       child: Column(
         children: [
-          if (widget.isPermanentSidebar) _buildDesktopBrandHeader(context),
-          _buildNodeSelector(context),
-          _buildQuotaCard(context),
-          Container(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: railBorder.withValues(alpha: 0.8), width: 0.6)),
-            ),
+          _buildBrandHeader(context),
+          _buildNodeAndQuotaCard(context),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
             child: Column(
               children: [
-                ElevatedButton.icon(
-                  onPressed: widget.canWrite
-                      ? () {
-                          _closeIfDrawer(context);
-                          widget.onNewSession();
-                        }
-                      : null,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: widget.canWrite
-                          ? primary
-                          : (isDark ? AppColors.darkCard : AppColors.lightCard),
-                      foregroundColor: widget.canWrite
-                          ? ctaFg
-                          : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
-                      elevation: 0,
-                      minimumSize: const Size(double.infinity, 36),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-                    ),
-                    icon: const Icon(Icons.add_rounded, size: 17),
-                    label: Text(
-                      widget.canWrite ? '新建会话' : '只读权限 (不可新建)',
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  if (widget.onOpenAutomations != null) ...[
-                    const SizedBox(height: 6),
-                    _buildAutomationsEntryButton(context),
-                  ],
-                  const SizedBox(height: 6),
-                  Container(
-                    height: 33,
-                    decoration: BoxDecoration(
-                      color: isDark ? AppColors.darkSurface : AppColors.lightBg,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: railBorder,
-                        width: 0.9,
-                      ),
-                    ),
-                    child: TextField(
-                      controller: _searchController,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                      ),
-                      decoration: InputDecoration(
-                        hintText: '搜索会话标题、所属工程...',
-                        hintStyle: TextStyle(
-                          fontSize: 12,
-                          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                        ),
-                        prefixIcon: Icon(
-                          Icons.search_rounded,
-                          size: 16,
-                          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                        ),
-                        suffixIcon: _searchQuery.isNotEmpty
-                            ? InkWell(
-                                onTap: () {
-                                  _searchController.clear();
-                                  setState(() => _searchQuery = '');
-                                },
-                                child: Icon(
-                                  Icons.clear_rounded,
-                                  size: 15,
-                                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                                ),
-                              )
-                            : null,
-                        border: InputBorder.none,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                      ),
-                      onChanged: (val) => setState(() => _searchQuery = val.trim()),
-                    ),
-                  ),
-                  const SizedBox(height: 7),
-                  _buildGroupBySwitcher(context),
-                ],
-              ),
-            ),
-            Expanded(
-              child: _searchQuery.isNotEmpty
-                  ? _buildSearchResults(context)
-                  : (_groupBy == SidebarGroupBy.activity
-                      ? _buildActivityGroupedList(context)
-                      : _buildProjectGroupedList(context)),
-            ),
-            if (widget.onOpenArchivedSessions != null)
-              Container(
-                decoration: BoxDecoration(
-                  border: Border(top: BorderSide(color: isDark ? Colors.white10 : Colors.black12)),
-                ),
-                child: InkWell(
-                  key: const ValueKey('sidebar_archived_entry'),
-                  onTap: () {
-                    _closeIfDrawer(context);
-                    widget.onOpenArchivedSessions!();
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.archive_outlined,
-                          size: 15,
-                          color: isDark ? Colors.white54 : Colors.black54,
-                        ),
-                        const SizedBox(width: 7),
-                        Expanded(
-                          child: Text(
-                            '已归档',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: isDark ? Colors.white70 : Colors.black87,
-                            ),
-                          ),
-                        ),
-                        if (widget.archivedSessionsCount > 0) ...[
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.06),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              '${widget.archivedSessionsCount}',
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                color: isDark ? Colors.white60 : Colors.black54,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 2),
-                        ],
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          size: 16,
-                          color: isDark ? Colors.white38 : Colors.black38,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: isDark ? Colors.white10 : Colors.black12)),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: InkWell(
-                      key: const ValueKey('sidebar_footer_account'),
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () {
-                        _closeIfDrawer(context);
-                        final cb = widget.onOpenAccountSettings ?? widget.onOpenSettings ?? widget.onLogout;
-                        cb?.call();
-                      },
+                Material(
+                  color: widget.canWrite
+                      ? primary
+                      : (isDark ? AppColors.darkCard : AppColors.lightCard),
+                  borderRadius: BorderRadius.circular(9),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: widget.canWrite
+                        ? () {
+                            _closeIfDrawer(context);
+                            widget.onNewSession();
+                          }
+                        : null,
+                    child: SizedBox(
+                      height: 36,
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
                         child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            CircleAvatar(
-                              radius: 12,
-                              backgroundColor:
-                                  Theme.of(context).colorScheme.primary.withValues(alpha: 0.18),
-                              child: Icon(
-                                Icons.person_rounded,
-                                size: 14,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
+                            Icon(
+                              Icons.add_rounded,
+                              size: 18,
+                              color: widget.canWrite ? ctaFg : secondaryText,
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
+                            const SizedBox(width: 6),
+                            Flexible(
                               child: Text(
-                                widget.currentDisplayName.trim().isNotEmpty
-                                    ? widget.currentDisplayName.trim()
-                                    : '账号',
+                                widget.canWrite ? '新建会话' : '只读权限 (不可新建)',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 12.5,
+                                  fontSize: 13.5,
                                   fontWeight: FontWeight.w600,
-                                  color: isDark ? Colors.white : Colors.black87,
+                                  color: widget.canWrite ? ctaFg : secondaryText,
                                 ),
                               ),
                             ),
@@ -1090,59 +975,228 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       ),
                     ),
                   ),
-                  IconButton(
-                    key: const ValueKey('sidebar_footer_theme_toggle'),
-                    visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                    padding: EdgeInsets.zero,
-                    tooltip: isDark ? '切换为日间模式' : '切换为夜间模式',
-                    icon: Icon(
-                      isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-                      size: 18,
-                      color: isDark ? Colors.white70 : Colors.black54,
+                ),
+                if (widget.onOpenAutomations != null) ...[
+                  const SizedBox(height: 5),
+                  _buildAutomationsEntryButton(context),
+                ],
+                if (_isSearchExpanded || _searchQuery.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Container(
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.04)
+                          : AppColors.lightBg,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: primary.withValues(alpha: 0.4),
+                        width: 0.9,
+                      ),
                     ),
-                    onPressed: () => widget.onToggleTheme(!isDark),
-                  ),
-                  IconButton(
-                    key: const ValueKey('sidebar_footer_settings'),
-                    visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                    padding: EdgeInsets.zero,
-                    tooltip: widget.hasAppUpdate ? '设置（有新版本可用）' : '设置',
-                    icon: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Icon(
-                          Icons.settings_outlined,
-                          size: 18,
-                          color: isDark ? Colors.white70 : Colors.black54,
+                    child: TextField(
+                      focusNode: _searchFocusNode,
+                      controller: _searchController,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: '搜索会话标题、所属工程...',
+                        hintStyle: TextStyle(
+                          fontSize: 12.5,
+                          color: tertiaryText,
                         ),
-                        if (widget.hasAppUpdate)
-                          Positioned(
-                            right: -2,
-                            top: -2,
-                            child: Container(
-                              width: 7,
-                              height: 7,
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.redAccent,
-                              ),
-                            ),
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          size: 15,
+                          color: tertiaryText,
+                        ),
+                        suffixIcon: InkWell(
+                          onTap: () {
+                            _searchController.clear();
+                            setState(() {
+                              _searchQuery = '';
+                              _isSearchExpanded = false;
+                            });
+                            _searchFocusNode.unfocus();
+                          },
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 15,
+                            color: secondaryText,
                           ),
-                      ],
+                        ),
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 7.5),
+                      ),
+                      onChanged: (val) => setState(() => _searchQuery = val.trim()),
                     ),
-                    onPressed: () {
-                      _closeIfDrawer(context);
-                      widget.onOpenSettings?.call();
-                    },
                   ),
                 ],
-              ),
+                const SizedBox(height: 7),
+                _buildGroupBySwitcher(context),
+              ],
             ),
-          ],
-        ),
-      );
+          ),
+          Expanded(
+            child: _searchQuery.isNotEmpty
+                ? _buildSearchResults(context)
+                : (_groupBy == SidebarGroupBy.activity
+                    ? _buildActivityGroupedList(context)
+                    : _buildProjectGroupedList(context)),
+          ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: railBorder, width: 0.9)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.onOpenArchivedSessions != null) ...[
+                  Material(
+                    color: Colors.transparent,
+                    borderRadius: BorderRadius.circular(8),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      key: const ValueKey('sidebar_archived_entry'),
+                      onTap: () {
+                        _closeIfDrawer(context);
+                        widget.onOpenArchivedSessions!();
+                      },
+                      child: SizedBox(
+                        height: 32,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.archive_outlined,
+                                size: 15,
+                                color: secondaryText,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '已归档',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: secondaryText,
+                                  ),
+                                ),
+                              ),
+                              if (widget.archivedSessionsCount > 0)
+                                Text(
+                                  '${widget.archivedSessionsCount}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                    color: tertiaryText,
+                                    fontFeatures: const [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                ],
+                Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        key: const ValueKey('sidebar_footer_account'),
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () {
+                          _closeIfDrawer(context);
+                          final cb = widget.onOpenAccountSettings ?? widget.onOpenSettings ?? widget.onLogout;
+                          cb?.call();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                          child: Row(
+                            children: [
+                              _buildFooterAvatar(context),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  widget.currentDisplayName.trim().isNotEmpty
+                                      ? widget.currentDisplayName.trim()
+                                      : '账号',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      key: const ValueKey('sidebar_footer_theme_toggle'),
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                      padding: EdgeInsets.zero,
+                      tooltip: isDark ? '切换为日间模式' : '切换为夜间模式',
+                      icon: Icon(
+                        isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                        size: 18,
+                        color: secondaryText,
+                      ),
+                      onPressed: () => widget.onToggleTheme(!isDark),
+                    ),
+                    IconButton(
+                      key: const ValueKey('sidebar_footer_settings'),
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                      padding: EdgeInsets.zero,
+                      tooltip: widget.hasAppUpdate ? '设置（有新版本可用）' : '设置',
+                      icon: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Icon(
+                            Icons.settings_outlined,
+                            size: 18,
+                            color: secondaryText,
+                          ),
+                          if (widget.hasAppUpdate)
+                            Positioned(
+                              right: -2,
+                              top: -2,
+                              child: Container(
+                                width: 7,
+                                height: 7,
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Colors.redAccent,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      onPressed: () {
+                        _closeIfDrawer(context);
+                        widget.onOpenSettings?.call();
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
 
     if (widget.isPermanentSidebar) {
       return SizedBox(
@@ -1170,15 +1224,149 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     );
   }
 
-  Widget _buildNodeSelector(BuildContext context) {
-    final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightBg;
+  Widget _buildNodeAndQuotaCard(BuildContext context) {
+    final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final primary = Theme.of(context).colorScheme.primary;
+
+    final groups = widget.quotaData?.groups ?? const <QuotaGroup>[];
+    final activeNode = widget.nodes.isEmpty
+        ? null
+        : widget.nodes.firstWhere(
+            (n) => n.id == widget.selectedNode,
+            orElse: () => widget.nodes.first,
+          );
+
+    var overallFraction = 0.0;
+    var hasQuotaBucket = false;
+    if (groups.isNotEmpty) {
+      var minVal = 1.0;
+      for (final g in groups) {
+        for (final b in g.buckets) {
+          hasQuotaBucket = true;
+          final f = b.remainingFraction.clamp(0.0, 1.0);
+          if (f < minVal) minVal = f;
+        }
+      }
+      if (hasQuotaBucket) overallFraction = minVal;
+    }
+
+    final barColor = !hasQuotaBucket
+        ? border
+        : (overallFraction >= 0.5
+            ? primary
+            : (overallFraction >= 0.2 ? AppColors.warningAmber : AppColors.offlineRed));
+    final pctSummary = hasQuotaBucket ? '${(overallFraction * 100).round()}%' : '--';
+
+    Color dotColorFor(HostNode node) {
+      if (!node.isOnline) return textTertiary.withValues(alpha: 0.45);
+      return node.engineAlive ? AppColors.statusGreen(isDark) : AppColors.statusAmber(isDark);
+    }
+
+    Widget buildNodeDropdownTrigger() {
+      if (activeNode == null) {
+        return Text(
+          '暂无可用节点',
+          style: TextStyle(fontSize: 13, color: textTertiary),
+        );
+      }
+
+      final triggerRow = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: dotColorFor(activeNode),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              activeNode.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: textPrimary,
+              ),
+            ),
+          ),
+          if (widget.nodes.length > 1) ...[
+            const SizedBox(width: 2),
+            Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: textSecondary),
+          ],
+        ],
+      );
+
+      if (widget.nodes.length <= 1) {
+        return triggerRow;
+      }
+
+      return PopupMenuButton<String>(
+        key: const ValueKey('sidebar_node_dropdown'),
+        tooltip: '切换控制主机',
+        padding: EdgeInsets.zero,
+        color: isDark ? AppColors.darkCard : AppColors.lightBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: border),
+        ),
+        onSelected: (nodeId) => widget.onSwitchNode(nodeId),
+        itemBuilder: (_) {
+          return widget.nodes.map((node) {
+            final selected = node.id == widget.selectedNode;
+            return PopupMenuItem<String>(
+              value: node.id,
+              height: 36,
+              child: Row(
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: dotColorFor(node),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      node.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                        color: selected ? textPrimary : textSecondary,
+                      ),
+                    ),
+                  ),
+                  if (selected) Icon(Icons.check_rounded, size: 15, color: primary),
+                ],
+              ),
+            );
+          }).toList();
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: triggerRow,
+        ),
+      );
+    }
+
     return Container(
-      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      margin: const EdgeInsets.fromLTRB(12, 2, 12, 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
       decoration: BoxDecoration(
         color: surfaceBg,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: border, width: 0.9),
       ),
       child: Column(
@@ -1186,226 +1374,122 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
         children: [
           Row(
             children: [
-              Icon(Icons.hub_rounded, size: 13, color: isDark ? Colors.white54 : Colors.black45),
-              const SizedBox(width: 5),
-              Text(
-                '目标控制主机',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.bold,
-                  color: isDark ? Colors.white54 : Colors.black45,
-                ),
-              ),
-              if (widget.onRefreshNodes != null) ...[
-                const Spacer(),
+              Expanded(child: buildNodeDropdownTrigger()),
+              if (widget.onRefreshNodes != null)
                 Tooltip(
                   message: '刷新节点状态',
                   child: InkWell(
                     onTap: widget.onRefreshNodes,
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(6),
                     child: Padding(
-                      padding: const EdgeInsets.all(2),
-                      child: Icon(
-                        Icons.refresh_rounded,
-                        size: 13,
-                        color: isDark ? Colors.white54 : Colors.black45,
-                      ),
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(Icons.sync_rounded, size: 14, color: textTertiary),
                     ),
                   ),
                 ),
-              ],
+              Tooltip(
+                message: '刷新模型实时额度',
+                child: InkWell(
+                  onTap: widget.isLoadingQuota ? null : widget.onRequestQuota,
+                  borderRadius: BorderRadius.circular(6),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: widget.isLoadingQuota
+                        ? SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(strokeWidth: 1.5, color: primary),
+                          )
+                        : Icon(Icons.refresh_rounded, size: 14, color: textTertiary),
+                  ),
+                ),
+              ),
             ],
           ),
-          const SizedBox(height: 4),
-          if (widget.nodes.isEmpty)
-            Text(
-              '暂无可用节点',
-              style: TextStyle(fontSize: 11, color: isDark ? Colors.white38 : Colors.black38),
-            )
-          else
-            Row(
-              children: widget.nodes.map((node) {
-                final isSelected = node.id == widget.selectedNode;
-                final isDeck = node.id == 'deck';
-                return Expanded(
-                  child: InkWell(
-                    onTap: () => widget.onSwitchNode(node.id),
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
-                      margin: const EdgeInsets.symmetric(horizontal: 2),
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? Theme.of(context).colorScheme.primary.withValues(alpha: isDark ? 0.16 : 0.10)
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: isSelected
-                              ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.45)
-                              : Colors.transparent,
-                          width: 1,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            isDeck ? Icons.videogame_asset_rounded : Icons.desktop_windows_rounded,
-                            size: 13,
-                            color: isSelected
-                                ? Theme.of(context).colorScheme.primary
-                                : (isDark ? Colors.white60 : Colors.black54),
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              node.name,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                                color: isSelected
-                                    ? (isDark ? Colors.white : Theme.of(context).colorScheme.primary)
-                                    : (isDark ? Colors.white70 : Colors.black87),
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Container(
-                            width: 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: !node.isOnline
-                                  ? (isDark ? Colors.white24 : Colors.black26)
-                                  : (node.engineAlive ? Colors.greenAccent : Colors.amberAccent),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildQuotaCard(BuildContext context) {
-    final groups = widget.quotaData?.groups ?? const <QuotaGroup>[];
-    final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightBg;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-      decoration: BoxDecoration(
-        color: surfaceBg,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: border, width: 0.9),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          InkWell(
-            onTap: () => setState(() => _isQuotaExpanded = !_isQuotaExpanded),
-            borderRadius: BorderRadius.circular(10),
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: 10, vertical: _isQuotaExpanded ? 8 : 6),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.speed_rounded,
-                    size: 14,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    _isQuotaExpanded ? '模型实时额度' : '额度',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: isDark ? Colors.white70 : Colors.black87,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  if (!_isQuotaExpanded)
+          const SizedBox(height: 8),
+          Tooltip(
+            message: _isQuotaExpanded ? '收起多模型详细配额' : '点击展开多模型详细配额',
+            child: InkWell(
+              key: const ValueKey('sidebar_quota_toggle'),
+              onTap: () => setState(() => _isQuotaExpanded = !_isQuotaExpanded),
+              borderRadius: BorderRadius.circular(6),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: [
                     Expanded(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        physics: const BouncingScrollPhysics(),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: _buildCompactQuotaBadges(groups),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: hasQuotaBucket ? overallFraction : 0.0,
+                          minHeight: 4,
+                          backgroundColor: isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : AppColors.lightBorder,
+                          valueColor: AlwaysStoppedAnimation<Color>(barColor),
                         ),
                       ),
-                    )
-                  else
-                    const Spacer(),
-                  InkWell(
-                    onTap: widget.isLoadingQuota ? null : widget.onRequestQuota,
-                    borderRadius: BorderRadius.circular(12),
-                    child: Padding(
-                      padding: const EdgeInsets.all(2.5),
-                      child: widget.isLoadingQuota
-                          ? SizedBox(
-                              width: 11,
-                              height: 11,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 1.5,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                            )
-                          : Icon(
-                              Icons.refresh_rounded,
-                              size: 13,
-                              color: isDark ? Colors.white54 : Colors.black45,
-                            ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    _isQuotaExpanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
-                    size: 16,
-                    color: isDark ? Colors.white38 : Colors.black38,
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Text(
+                      widget.isLoadingQuota && !hasQuotaBucket ? '...' : pctSummary,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: textSecondary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      _isQuotaExpanded
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      size: 16,
+                      color: textTertiary,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
           AnimatedCrossFade(
             firstChild: const SizedBox.shrink(),
             secondChild: Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-              child: groups.isEmpty
-                  ? Center(
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Divider(color: border, height: 1),
+                  const SizedBox(height: 8),
+                  if (groups.isEmpty)
+                    Center(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 4),
                         child: InkWell(
                           onTap: widget.onRequestQuota,
                           child: Text(
                             widget.isLoadingQuota ? '正在拉取配额...' : '点击同步官方实时配额',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: isDark ? Colors.white38 : Colors.black38,
-                            ),
+                            style: TextStyle(fontSize: 11.5, color: textTertiary),
                           ),
                         ),
                       ),
                     )
-                  : Column(
+                  else
+                    Column(
                       children: [
                         for (int i = 0; i < groups.length; i++) ...[
                           if (i > 0)
                             Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Divider(color: isDark ? Colors.white10 : Colors.black12, height: 1),
+                              padding: const EdgeInsets.symmetric(vertical: 5),
+                              child: Divider(color: border.withValues(alpha: 0.7), height: 1),
                             ),
                           _buildQuotaGroup(groups[i]),
                         ],
                       ],
                     ),
+                ],
+              ),
             ),
             crossFadeState: _isQuotaExpanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
             duration: const Duration(milliseconds: 200),
@@ -1413,72 +1497,6 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
         ],
       ),
     );
-  }
-
-  List<Widget> _buildCompactQuotaBadges(List<QuotaGroup> groups) {
-    if (groups.isEmpty) {
-      return [
-        Text(
-          widget.isLoadingQuota ? '拉取中...' : '点击展开/同步',
-          style: TextStyle(fontSize: 10, color: isDark ? Colors.white38 : Colors.black38),
-        ),
-      ];
-    }
-
-    final List<Widget> badges = [];
-    for (final group in groups) {
-      final rawName = group.displayName;
-      var name = rawName;
-      if (rawName.toLowerCase().contains('gemini')) {
-        name = 'Gemini';
-      } else if (rawName.toLowerCase().contains('claude')) {
-        name = 'Claude';
-      }
-
-      var minFraction = 1.0;
-      var foundBucket = false;
-      for (final b in group.buckets) {
-        foundBucket = true;
-        final f = b.remainingFraction.clamp(0.0, 1.0);
-        if (f < minFraction) minFraction = f;
-      }
-
-      final pctText = foundBucket ? '${(minFraction * 100).toStringAsFixed(1)}%' : '--';
-      final badgeColor = minFraction >= 0.5
-          ? Theme.of(context).colorScheme.primary
-          : (minFraction >= 0.2 ? const Color(0xFFFBBF24) : const Color(0xFFF87171));
-
-      badges.add(
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-          margin: const EdgeInsets.only(right: 5),
-          decoration: BoxDecoration(
-            color: badgeColor.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(4),
-            border: Border.all(color: badgeColor.withValues(alpha: 0.3), width: 0.8),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                name,
-                style: TextStyle(
-                  fontSize: 9.5,
-                  fontWeight: FontWeight.bold,
-                  color: isDark ? Colors.white70 : Colors.black87,
-                ),
-              ),
-              const SizedBox(width: 3),
-              Text(
-                pctText,
-                style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: badgeColor),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    return badges;
   }
 
   Widget _buildQuotaGroup(QuotaGroup group) {
@@ -1495,9 +1513,9 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
         Text(
           groupTitle,
           style: TextStyle(
-            fontSize: 10.5,
-            fontWeight: FontWeight.bold,
-            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
           ),
         ),
         const SizedBox(height: 3),
@@ -1524,7 +1542,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
 
     final barColor = fraction >= 0.5
         ? Theme.of(context).colorScheme.primary
-        : (fraction >= 0.2 ? const Color(0xFFFBBF24) : const Color(0xFFF87171));
+        : (fraction >= 0.2 ? AppColors.warningAmber : AppColors.offlineRed);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2.5),
@@ -1536,20 +1554,31 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
             children: [
               Text(
                 bucketLabel,
-                style: TextStyle(fontSize: 10, color: isDark ? Colors.white60 : Colors.black54),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                ),
               ),
               Row(
                 children: [
                   if (resetText.isNotEmpty) ...[
                     Text(
                       resetText,
-                      style: TextStyle(fontSize: 9, color: isDark ? Colors.white30 : Colors.black26),
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary,
+                      ),
                     ),
                     const SizedBox(width: 5),
                   ],
                   Text(
                     pctText,
-                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: barColor),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: barColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ],
               ),
@@ -1561,7 +1590,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
             child: LinearProgressIndicator(
               value: fraction,
               minHeight: 4,
-              backgroundColor: isDark ? const Color(0xFF111113) : const Color(0xFFE4E4E7),
+              backgroundColor: isDark ? AppColors.darkRail : AppColors.lightBorder,
               valueColor: AlwaysStoppedAnimation<Color>(barColor),
             ),
           ),
@@ -1591,16 +1620,19 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     final isCurrent = s.id == widget.activeSessionId;
     final isRunning = widget.runningSessionIds.contains(s.id) || s.isRunning;
     final primary = Theme.of(context).colorScheme.primary;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final activeBg = isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.06);
+
     final showTimestamp = s.updatedAt.isNotEmpty && !isRunning;
     final hasProjectTag = projectTag != null && projectTag.isNotEmpty;
-    final showMetaRow = hasProjectTag || showTimestamp;
+    final showMetaRow = isRunning || hasProjectTag || showTimestamp;
 
     return Padding(
       padding: EdgeInsets.only(left: isIndented ? 18 : 8, right: 8, bottom: 2),
       child: Material(
-        color: isCurrent
-            ? (isDark ? AppColors.darkCard : AppColors.lightCard)
-            : Colors.transparent,
+        color: isCurrent ? activeBg : Colors.transparent,
         borderRadius: BorderRadius.circular(8),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -1609,116 +1641,115 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
             widget.onSwitchSession(s);
           },
           onLongPress: () => _showSessionActionSheet(context, s),
-          child: Container(
-            decoration: isCurrent
-                ? BoxDecoration(
-                    border: Border(
-                      left: BorderSide(color: primary, width: 2.5),
+          child: Stack(
+            children: [
+              if (isCurrent)
+                Positioned(
+                  left: 0,
+                  top: 7,
+                  bottom: 7,
+                  child: Container(
+                    width: 2.5,
+                    decoration: BoxDecoration(
+                      color: primary,
+                      borderRadius: BorderRadius.circular(999),
                     ),
-                  )
-                : null,
-            padding: EdgeInsets.fromLTRB(isCurrent ? 6.5 : 9, 7, widget.isPermanentSidebar ? 4 : 9, 7),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
+                  ),
+                ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(10, 7.5, widget.isPermanentSidebar ? 4 : 10, 7.5),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          isRunning
-                              ? SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    valueColor: AlwaysStoppedAnimation<Color>(primary),
+                          Row(
+                            children: [
+                              if (isRunning) ...[
+                                Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: primary,
                                   ),
-                                )
-                              : Icon(
-                                  s.isPinned ? Icons.push_pin_rounded : Icons.chat_bubble_outline_rounded,
-                                  size: 14,
-                                  color: s.isPinned
-                                      ? primary
-                                      : (isCurrent
-                                          ? primary
-                                          : (isDark ? Colors.white38 : Colors.black38)),
                                 ),
-                          const SizedBox(width: 7),
-                          Expanded(
-                            child: Text(
-                              s.title,
-                              style: TextStyle(
-                                color: isCurrent
-                                    ? primary
-                                    : (isDark ? Colors.white70 : Colors.black87),
-                                fontSize: 12.5,
-                                fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (isRunning) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: Colors.redAccent.withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(3),
-                                border: Border.all(color: Colors.redAccent.withValues(alpha: 0.4), width: 0.8),
-                              ),
-                              child: const Text(
-                                '运行中',
-                                style: TextStyle(color: Colors.redAccent, fontSize: 9, fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      if (showMetaRow) ...[
-                        const SizedBox(height: 3),
-                        Row(
-                          children: [
-                            const SizedBox(width: 21),
-                            if (hasProjectTag) ...[
-                              Icon(Icons.folder_outlined, size: 10.5, color: isDark ? Colors.white38 : Colors.black45),
-                              const SizedBox(width: 3),
-                              Flexible(
+                                const SizedBox(width: 7),
+                              ] else if (s.isPinned) ...[
+                                Icon(
+                                  Icons.push_pin_rounded,
+                                  size: 12,
+                                  color: primary,
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              Expanded(
                                 child: Text(
-                                  projectTag,
-                                  style: TextStyle(fontSize: 10, color: isDark ? Colors.white38 : Colors.black45),
+                                  s.title,
+                                  style: TextStyle(
+                                    color: isCurrent ? textPrimary : textSecondary,
+                                    fontSize: 13,
+                                    fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w500,
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                             ],
-                            if (hasProjectTag && showTimestamp)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 4),
-                                child: Text(
-                                  '·',
-                                  style: TextStyle(fontSize: 10, color: isDark ? Colors.white24 : Colors.black26),
-                                ),
-                              ),
-                            if (showTimestamp)
-                              Text(
-                                s.updatedAt,
-                                style: TextStyle(color: isDark ? Colors.white30 : Colors.black38, fontSize: 10),
-                                maxLines: 1,
-                              ),
+                          ),
+                          if (showMetaRow) ...[
+                            const SizedBox(height: 2),
+                            Row(
+                              children: [
+                                if (isRunning)
+                                  Text(
+                                    '刚刚 · 运行中',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: primary,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  )
+                                else ...[
+                                  if (hasProjectTag)
+                                    Flexible(
+                                      child: Text(
+                                        projectTag,
+                                        style: TextStyle(fontSize: 11.5, color: textTertiary),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  if (hasProjectTag && showTimestamp)
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                                      child: Text(
+                                        '·',
+                                        style: TextStyle(fontSize: 11.5, color: textTertiary),
+                                      ),
+                                    ),
+                                  if (showTimestamp)
+                                    Text(
+                                      s.updatedAt,
+                                      style: TextStyle(color: textTertiary, fontSize: 11.5),
+                                      maxLines: 1,
+                                    ),
+                                ],
+                              ],
+                            ),
                           ],
-                        ),
-                      ],
-                    ],
-                  ),
+                        ],
+                      ),
+                    ),
+                    if (widget.isPermanentSidebar)
+                      _buildSessionPopupMenuButton(context, s),
+                  ],
                 ),
-                if (widget.isPermanentSidebar)
-                  _buildSessionPopupMenuButton(context, s),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

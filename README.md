@@ -1,17 +1,18 @@
-# AGY Remote Hub (v2.4.0)
+# AGY Remote Hub (v2.4.1)
 
 > **Google Antigravity 跨平台多节点远程协同控制中心**  
-> 分离式 **Edge Gateway + 无状态 Node Agent** 后端架构与 **v2.4.0 全新重构的 Flutter 三端（Web 桌面工作台 / iOS PWA / Android 原生）** 客户端，支持多用户长期共存、细粒度节点权限隔离、实时按需事件订阅、四维 Diff 审查、受控文件沙箱、原生 Automations 调度与多渠道状态推送。
+> 分离式 **Edge Gateway + 无状态 Node Agent** 后端架构与 **v2.4.x 全新重构的 Flutter 三端（Web 桌面工作台 / iOS PWA / Android 原生）** 客户端，支持多用户长期共存、细粒度节点权限隔离、实时按需事件订阅、四维 Diff 审查、受控文件沙箱、原生 Automations 调度与多渠道状态推送。
 
 ---
 
-## v2.4.0 亮点：前端完全重构
+## v2.4.x 亮点：前端完全重构与工作台精细打磨
 
-在 `v2.4.0` 中，我们对前端桌面工作台与视觉系统进行了全面重构：
+在 `v2.4.0` – `v2.4.1` 中，我们对前端桌面工作台与视觉系统进行了全面重构：
 - **三层视觉色阶体系**：深色模式升级为 **Graphite Ink**（`#0D1014` 侧栏轨 / `#13171D` 主画布 / `#181D25` 浮层表面 / `#1E242E` 卡片），浅色模式升级为 **Crisp Gallery Stone**（`#F2F4F7` / `#FFFFFF` / `#F7F9FB`），Web 启动过渡页背景色与工作台无缝衔接；
-- **全高三栏桌面工作台**：宽屏（`>= 900px`）移除冗余全局 AppBar，左侧会话轨（`280px`）、中央对话流（`780px` 专注阅读列）与右侧工作区（文件预览 / 远程终端分段切换）从顶部 `y = 0` 全高贯通，顶栏统一 `54px` 高度并随滚动浮现细分隔线；
-- **清晰信息层级与零冗余控件**：桌面侧栏新增品牌顶栏与一键收起/展开按钮，「新建会话」提升为强调色主按钮，选中会话带左侧强调条；底部配额区保持精简同时完整保留**点击展开查看多模型详细配额**（5h / 周额度、重置倒计时与刷新）；顶栏收敛重复入口，仅保留当前会话上下文、搜索、产物与统一工作区开关；
-- **聚焦态悬浮输入坞**：重构 `BottomInputBar` 为圆角悬浮输入坞，提供聚焦强调边框反馈与轻量阴影；移动端（`< 900px`）保留原单手友好的抽屉、长按菜单与响应式两级设置体验。
+- **全高三栏桌面工作台与三选项卡工作区**：宽屏（`>= 900px`）移除冗余全局 AppBar，左侧会话轨（`280px`）、中央对话流（`780px` 专注阅读列）与右侧工作区（`文件与预览` / `评审` / `远程终端` 三选项卡）从顶部 `y = 0` 全高贯通，顶栏统一 `54px` 高度并随滚动浮现细分隔线，Diff 评审直达右栏；
+- **中/日-英字体隔离与交付物过滤**：支持主语言（中/日）与次语言（`Inter` / `AgyMono`）独立配字并在连接节点后静默预加载；`Artifacts` 自动过滤临时构建与隐藏目录，仅展示真实用户交付物、类型徽章与摘要；
+- **清晰信息层级与移动端精简**：桌面侧栏支持按需展开全局搜索、「新建会话」提升为强调色主按钮，保留可点击展开的多模型详细配额；移动端移除顶栏多余节点按钮，保持单手友好的抽屉、长按菜单与响应式两级设置体验；
+- **聚焦态悬浮输入坞**：重构 `BottomInputBar` 为圆角悬浮输入坞，提供聚焦强调边框反馈与轻量阴影，并与嵌入式「审查变更」横幅自然贴合。
 
 ---
 
@@ -80,7 +81,7 @@ agy_mobile_app/
 │   └── main.dart                  # 应用入口（edgeToEdge 与主题注入）
 ├── server/
 │   ├── agy_hub/
-│   │   ├── __init__.py            # 统一后端版本号（2.4.0）
+│   │   ├── __init__.py            # 统一后端版本号（2.4.1）
 │   │   ├── common/                # Schemas、scrypt/HMAC/Ticket、RootRegistry 沙箱、Office 预览、按轮次 Diff、Transcript 解析
 │   │   ├── gateway/               # Edge Gateway App、hub.db、AuthService、NodeRegistry、Discord/ntfy 通知、反代、CLI
 │   │   └── agent/                 # Node Agent App、HMAC 验签、SessionEventHub、PTY 终端、Automations、Windows/Deck Provider
@@ -92,7 +93,7 @@ agy_mobile_app/
 │   └── server.py                  # 统一 CLI 入口（gateway / agent / user）
 ├── test/                          # Flutter 单元与组件测试套件（110+ 测试用例）
 ├── web/                           # Web / iOS PWA 入口（apple-touch-icon、Graphite/Stone 自适应启动页、manifest.json）
-├── pubspec.yaml                   # Flutter 工程配置（v2.4.0+5022）
+├── pubspec.yaml                   # Flutter 工程配置（v2.4.1+5023）
 ├── README.md
 ├── CHANGELOG.md
 └── HANDOVER.md
@@ -151,12 +152,12 @@ flutter test
 .\server\.venv\Scripts\python.exe -m pytest server\tests -q
 
 # 构建 Web / PWA 生产产物（Gateway 自动优先挂载 ../build/web）
-flutter build web --release --dart-define=APP_VERSION=v2.4.0+5022
+flutter build web --release --dart-define=APP_VERSION=v2.4.1+5023
 ```
 
 ### 4. Android APK 云端构建（GitHub Actions）
 
-- 工作流位置：[build-android.yml](.github/workflows/build-android.yml)，支持在 GitHub Actions 页面一键触发（`workflow_dispatch`）或推送 `v*` 标签自动发布 Release，仅编译现代设备适用的单一 **`android-arm64`** 正式 APK（输出 `agy-remote-v2.4.0-bXXXX.apk` 与 `SHA256SUMS.txt`），构建号按 `5000 + GITHUB_RUN_NUMBER` 自动递增以确保可无损覆盖升级。
+- 工作流位置：[build-android.yml](.github/workflows/build-android.yml)，支持在 GitHub Actions 页面一键触发（`workflow_dispatch`）或推送 `v*` 标签自动发布 Release，仅编译现代设备适用的单一 **`android-arm64`** 正式 APK（输出 `agy-remote-v2.4.1-bXXXX.apk` 与 `SHA256SUMS.txt`），构建号按 `5000 + GITHUB_RUN_NUMBER` 自动递增以确保可无损覆盖升级。
 - 仓库 `Settings -> Secrets and variables -> Actions` 可选配置：
   - `ANDROID_KEYSTORE_BASE64`：`.jks` / `.keystore` 文件的 Base64 编码字符串
   - `ANDROID_KEYSTORE_PASSWORD`：Keystore 密码

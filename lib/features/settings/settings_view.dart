@@ -519,7 +519,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         final modeLabel = isDark ? '夜间' : '日间';
         final accentLabel = themeState.accent.name.split(' ').first;
         final scalePct = '${(themeState.fontScale * 100).round()}%';
-        return '$modeLabel · $accentLabel · ${themeState.font.name} · $scalePct';
+        return '$modeLabel · $accentLabel · ${themeState.cjkFont.name}/${themeState.latinFont.name} · $scalePct';
       case SettingsCategory.input:
         final queueLabel = prefs.queueMode == ComposerPrefs.queueModeImmediate ? '立即发送' : '排队入列';
         final sendLabel = prefs.isCtrlEnterToSend ? 'Ctrl+Enter 发送' : 'Enter 发送';
@@ -1001,101 +1001,38 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
         const SizedBox(height: 14),
         Text(
-          '界面字体',
+          '主语言字体（中文 / 日文）',
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
         ),
         const SizedBox(height: 8),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            const spacing = 8.0;
-            final maxWidth = constraints.maxWidth.isFinite ? constraints.maxWidth : 440.0;
-            final itemWidth = ((maxWidth - spacing) / 2).floorToDouble();
-            return Wrap(
-              spacing: spacing,
-              runSpacing: spacing,
-              children: AppFonts.options.map((opt) {
-                final isSelected = themeState.font.id == opt.id;
-                final isLoading = themeState.loadingFontId == opt.id;
-                return InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: themeState.loadingFontId != null
-                      ? null
-                      : () async {
-                          final ok = await themeNotifier.setFont(
-                            opt,
-                            baseUrl: widget.currentUrl,
-                          );
-                          if (!ok && context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('字体文件暂不可用，已切换为系统相近字体 (${opt.name})'),
-                                duration: const Duration(seconds: 2),
-                              ),
-                            );
-                          }
-                        },
-                  child: Container(
-                    width: itemWidth > 0 ? itemWidth : null,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? primary.withValues(alpha: isDark ? 0.14 : 0.08)
-                          : (isDark ? const Color(0xFF111113) : const Color(0xFFF4F4F5)),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: isSelected
-                            ? primary.withValues(alpha: 0.7)
-                            : (isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7)),
-                        width: isSelected ? 1.2 : 1,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                opt.name,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                                  color: isSelected
-                                      ? primary
-                                      : (isDark ? Colors.white : Colors.black87),
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                opt.description,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: isDark ? Colors.white54 : Colors.black54,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (isLoading)
-                          SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 1.8, color: primary),
-                          )
-                        else if (isSelected)
-                          Icon(Icons.check_rounded, size: 15, color: primary),
-                      ],
-                    ),
-                  ),
-                );
-              }).toList(),
-            );
-          },
+        _buildFontGrid(
+          context: context,
+          options: AppFonts.cjkOptions,
+          selectedId: themeState.cjkFont.id,
+          loadingFontId: themeState.loadingFontId,
+          isDark: isDark,
+          primary: primary,
+          onSelect: (opt) => themeNotifier.setCjkFont(opt, baseUrl: widget.currentUrl),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          '次语言字体（英文 / 数字）',
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '纯英文与数字字符优先使用该字体，中/日文字自动回退到主语言字体',
+          style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black45),
+        ),
+        const SizedBox(height: 8),
+        _buildFontGrid(
+          context: context,
+          options: AppFonts.latinOptions,
+          selectedId: themeState.latinFont.id,
+          loadingFontId: themeState.loadingFontId,
+          isDark: isDark,
+          primary: primary,
+          onSelect: (opt) => themeNotifier.setLatinFont(opt, baseUrl: widget.currentUrl),
         ),
         const SizedBox(height: 18),
         Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
@@ -1213,6 +1150,106 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ),
         ],
       ],
+    );
+  }
+
+  Widget _buildFontGrid({
+    required BuildContext context,
+    required List<AppFontOption> options,
+    required String selectedId,
+    required String? loadingFontId,
+    required bool isDark,
+    required Color primary,
+    required Future<bool> Function(AppFontOption option) onSelect,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const spacing = 8.0;
+        final maxWidth = constraints.maxWidth.isFinite ? constraints.maxWidth : 440.0;
+        final itemWidth = ((maxWidth - spacing) / 2).floorToDouble();
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: options.map((opt) {
+            final isSelected = selectedId == opt.id;
+            final isLoading = loadingFontId == opt.id;
+            return InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: loadingFontId != null
+                  ? null
+                  : () async {
+                      final ok = await onSelect(opt);
+                      if (!ok && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('字体文件暂不可用，已切换为系统相近字体 (${opt.name})'),
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
+                      }
+                    },
+              child: Container(
+                width: itemWidth > 0 ? itemWidth : null,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? primary.withValues(alpha: isDark ? 0.14 : 0.08)
+                      : (isDark ? AppColors.darkBg : AppColors.lightSurface),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: isSelected
+                        ? primary.withValues(alpha: 0.7)
+                        : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                    width: isSelected ? 1.2 : 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            opt.name,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                              color: isSelected
+                                  ? primary
+                                  : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            opt.description,
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (isLoading)
+                      SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 1.8, color: primary),
+                      )
+                    else if (isSelected)
+                      Icon(Icons.check_rounded, size: 15, color: primary),
+                  ],
+                ),
+              ),
+            );
+          }).toList(),
+        );
+      },
     );
   }
 

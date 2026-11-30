@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,35 @@ from agy_hub.common.transcript import _normalize_tool_args
 
 _ARTIFACT_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"}
 _ARTIFACT_MD_EXTS = {".md", ".markdown"}
+_ARTIFACT_IGNORED_DIRS = {"scratch", "browser_sandbox"}
+_ARTIFACT_TEMP_EXTS = {".tar.gz", ".tgz", ".tar", ".tmp", ".bak", ".pyc", ".log"}
+_RESOLVED_SNAPSHOT_RE = re.compile(r"\.resolved(?:\.\d+)?$", re.IGNORECASE)
+
+
+def _read_artifact_metadata(fpath: Path) -> tuple[bool | None, str, str]:
+    """Read sibling `<name>.metadata.json` returning (user_facing, summary, artifact_type)."""
+    meta_path = fpath.parent / f"{fpath.name}.metadata.json"
+    if not meta_path.is_file() or meta_path.is_symlink():
+        return None, "", ""
+    try:
+        raw = json.loads(meta_path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return None, "", ""
+    if not isinstance(raw, dict):
+        return None, "", ""
+
+    uf_raw = raw.get("userFacing")
+    if uf_raw is None:
+        uf_raw = raw.get("UserFacing")
+    user_facing = uf_raw if isinstance(uf_raw, bool) else None
+
+    summary_raw = raw.get("summary") or raw.get("Summary") or ""
+    summary = " ".join(str(summary_raw).split())
+    if len(summary) > 260:
+        summary = summary[:257].rstrip() + "..."
+
+    art_type = str(raw.get("artifactType") or "").strip()
+    return user_facing, summary, art_type
 _PATH_ARG_KEYS = {"path", "targetfile", "target_file", "scriptpath", "cwd"}
 _MAX_ARG_STR_CHARS = 8000
 
@@ -167,7 +197,7 @@ def list_session_artifacts(
     session_id: str,
     limit: int = 100,
 ) -> SessionArtifactsResponse:
-    """List non-hidden, non-sensitive artifact files inside a session brain folder."""
+    """List user-facing deliverable artifact files inside a session brain folder."""
     session_dir = brain_dir / session_id
     if not session_dir.exists() or not session_dir.is_dir():
         return SessionArtifactsResponse(session_id=session_id, items=[])
@@ -178,7 +208,7 @@ def list_session_artifacts(
     except OSError:
         return SessionArtifactsResponse(session_id=session_id, items=[])
 
-    collected: list[SessionArtifactItem] = []
+    collected: list[tuple[bool, SessionArtifactItem]] = []
     for dirpath, dirnames, filenames in os.walk(session_dir, followlinks=False):
         current_path = Path(dirpath)
         try:
@@ -192,7 +222,7 @@ def list_session_artifacts(
         else:
             filtered_dirs: list[str] = []
             for dname in dirnames:
-                if dname.startswith(".") or dname == "browser_sandbox":
+                if dname.startswith(".") or dname in _ARTIFACT_IGNORED_DIRS:
                     continue
                 candidate_dir = current_path / dname
                 if candidate_dir.is_symlink() or is_sensitive_path(candidate_dir):
@@ -201,8 +231,12 @@ def list_session_artifacts(
             dirnames[:] = filtered_dirs
 
         for fname in filenames:
-            if fname.startswith("."):
+            lower_name = fname.lower()
+            if fname.startswith(".") or lower_name.endswith(".metadata.json"):
                 continue
+            if _RESOLVED_SNAPSHOT_RE.search(fname):
+                continue
+
             fpath = current_path / fname
             if fpath.is_symlink():
                 continue
@@ -216,6 +250,14 @@ def list_session_artifacts(
             if is_sensitive_path(resolved_file):
                 continue
 
+            user_facing_meta, summary, artifact_type = _read_artifact_metadata(resolved_file)
+            if user_facing_meta is False:
+                continue
+
+            has_temp_ext = any(lower_name.endswith(ext) for ext in _ARTIFACT_TEMP_EXTS)
+            if has_temp_ext and user_facing_meta is not True:
+                continue
+
             try:
                 stat = resolved_file.stat()
             except OSError:
@@ -223,16 +265,25 @@ def list_session_artifacts(
 
             ext = resolved_file.suffix.lower()
             collected.append(
-                SessionArtifactItem(
-                    name=fname,
-                    rel_path=rel_brain,
-                    root_id="brain",
-                    size=stat.st_size,
-                    updated_at=stat.st_mtime,
-                    is_image=ext in _ARTIFACT_IMAGE_EXTS,
-                    is_markdown=ext in _ARTIFACT_MD_EXTS,
+                (
+                    user_facing_meta is True,
+                    SessionArtifactItem(
+                        name=fname,
+                        rel_path=rel_brain,
+                        root_id="brain",
+                        size=stat.st_size,
+                        updated_at=stat.st_mtime,
+                        is_image=ext in _ARTIFACT_IMAGE_EXTS,
+                        is_markdown=ext in _ARTIFACT_MD_EXTS,
+                        summary=summary,
+                        user_facing=True if user_facing_meta is None else user_facing_meta,
+                        artifact_type=artifact_type,
+                    ),
                 )
             )
 
-    collected.sort(key=lambda item: item.updated_at, reverse=True)
-    return SessionArtifactsResponse(session_id=session_id, items=collected[:limit])
+    collected.sort(key=lambda pair: (pair[0], pair[1].updated_at), reverse=True)
+    return SessionArtifactsResponse(
+        session_id=session_id,
+        items=[item for _, item in collected[:limit]],
+    )

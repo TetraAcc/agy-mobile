@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_fonts.dart';
 import '../../core/utils/file_utils.dart';
 import '../../models/models.dart';
 
@@ -8,6 +10,7 @@ class SessionChangesBar extends StatefulWidget {
   final int pendingCommentCount;
   final bool isDark;
   final String badgeText;
+  final bool embeddedInComposer;
   final VoidCallback onOpenReview;
   final ValueChanged<SessionFileChange> onOpenFile;
 
@@ -17,6 +20,7 @@ class SessionChangesBar extends StatefulWidget {
     this.pendingCommentCount = 0,
     required this.isDark,
     this.badgeText = '最新修改',
+    this.embeddedInComposer = false,
     required this.onOpenReview,
     required this.onOpenFile,
   });
@@ -37,9 +41,191 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
 
     final isDark = widget.isDark;
     final primary = Theme.of(context).colorScheme.primary;
-    final borderColor = isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7);
-    final bgColor = isDark ? const Color(0xFF111113) : const Color(0xFFF8F8F9);
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final bgColor = widget.embeddedInComposer
+        ? (isDark ? AppColors.darkCard : AppColors.lightCard)
+        : (isDark ? AppColors.darkSurface : AppColors.lightSurface);
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final addFg = AppColors.diffAddFg(isDark);
+    final delFg = AppColors.diffDelFg(isDark);
     final fileNoun = changes.totalFiles == 1 ? 'file changed' : 'files changed';
+
+    Widget buildExpandedFileList() {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 175),
+        child: ListView.builder(
+          shrinkWrap: true,
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          itemCount: changes.files.length,
+          itemBuilder: (ctx, idx) {
+            final f = changes.files[idx];
+            return InkWell(
+              onTap: () => widget.onOpenFile(f),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(
+                      FileUtils.getFileIconData(f.fileName, false),
+                      size: 15,
+                      color: FileUtils.getFileIconColor(f.fileName, false, context),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      f.fileName,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: textPrimary,
+                      ),
+                    ),
+                    if (f.directory.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          f.directory,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontFamily: 'monospace',
+                            color: textTertiary,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ] else
+                      const Spacer(),
+                    const SizedBox(width: 8),
+                    Text(
+                      '+${f.addedLines}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w600,
+                        color: addFg,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '-${f.removedLines}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w600,
+                        color: delFg,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    if (widget.embeddedInComposer) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Material(
+            color: bgColor,
+            child: InkWell(
+              key: const ValueKey('composer_changes_strip'),
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: borderColor, width: 0.9)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Icon(Icons.code_rounded, size: 15, color: textSecondary),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              '本轮变更 ${changes.totalFiles} 个文件',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                color: textSecondary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '+${changes.totalAdded}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontFamily: AppFonts.codeFontFamily,
+                              fontFamilyFallback: AppFonts.codeFallbacks,
+                              fontWeight: FontWeight.w600,
+                              color: addFg,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '-${changes.totalRemoved}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontFamily: AppFonts.codeFontFamily,
+                              fontFamilyFallback: AppFonts.codeFallbacks,
+                              fontWeight: FontWeight.w600,
+                              color: delFg,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            _expanded
+                                ? Icons.keyboard_arrow_up_rounded
+                                : Icons.keyboard_arrow_down_rounded,
+                            size: 16,
+                            color: textTertiary,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    InkWell(
+                      key: const ValueKey('composer_open_review_btn'),
+                      onTap: widget.onOpenReview,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        child: Text(
+                          widget.pendingCommentCount > 0
+                              ? '审查变更 (${widget.pendingCommentCount})'
+                              : '审查变更',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: widget.pendingCommentCount > 0 ? primary : textSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (_expanded) ...[
+            Container(
+              color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+              child: buildExpandedFileList(),
+            ),
+            Divider(height: 1, color: borderColor),
+          ],
+        ],
+      );
+    }
 
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
@@ -85,35 +271,35 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: isDark ? Colors.white70 : Colors.black87,
+                        color: textPrimary,
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Text(
                     '+${changes.totalAdded}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       fontFamily: 'monospace',
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF4ADE80),
+                      color: addFg,
                     ),
                   ),
                   const SizedBox(width: 4),
                   Text(
                     '-${changes.totalRemoved}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       fontFamily: 'monospace',
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFFF87171),
+                      color: delFg,
                     ),
                   ),
                   const SizedBox(width: 4),
                   Icon(
                     _expanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
                     size: 16,
-                    color: isDark ? Colors.white54 : Colors.black45,
+                    color: textSecondary,
                   ),
                   const Spacer(),
                   OutlinedButton.icon(
@@ -127,24 +313,20 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                       ),
                       backgroundColor: widget.pendingCommentCount > 0
                           ? primary.withValues(alpha: 0.14)
-                          : (isDark ? const Color(0xFF18181B) : Colors.white),
+                          : (isDark ? AppColors.darkCard : Colors.white),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                     ),
                     icon: Icon(
                       Icons.rate_review_outlined,
                       size: 14,
-                      color: widget.pendingCommentCount > 0
-                          ? primary
-                          : (isDark ? Colors.white70 : Colors.black87),
+                      color: widget.pendingCommentCount > 0 ? primary : textSecondary,
                     ),
                     label: Text(
                       widget.pendingCommentCount > 0 ? '评审 (${widget.pendingCommentCount})' : '评审',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: widget.pendingCommentCount > 0
-                            ? primary
-                            : (isDark ? Colors.white : Colors.black87),
+                        color: widget.pendingCommentCount > 0 ? primary : textPrimary,
                       ),
                     ),
                   ),
@@ -154,76 +336,7 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
           ),
           if (_expanded) ...[
             Divider(height: 1, color: borderColor),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 175),
-              child: ListView.builder(
-                shrinkWrap: true,
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                itemCount: changes.files.length,
-                itemBuilder: (ctx, idx) {
-                  final f = changes.files[idx];
-                  return InkWell(
-                    onTap: () => widget.onOpenFile(f),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      child: Row(
-                        children: [
-                          Icon(
-                            FileUtils.getFileIconData(f.fileName, false),
-                            size: 15,
-                            color: FileUtils.getFileIconColor(f.fileName, false, context),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            f.fileName,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: isDark ? Colors.white : Colors.black87,
-                            ),
-                          ),
-                          if (f.directory.isNotEmpty) ...[
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                f.directory,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontFamily: 'monospace',
-                                  color: isDark ? Colors.white38 : Colors.black38,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ] else
-                            const Spacer(),
-                          const SizedBox(width: 8),
-                          Text(
-                            '+${f.addedLines}',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontFamily: 'monospace',
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF4ADE80),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '-${f.removedLines}',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontFamily: 'monospace',
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFFF87171),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
+            buildExpandedFileList(),
           ],
         ],
       ),

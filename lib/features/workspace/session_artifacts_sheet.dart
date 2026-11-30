@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/config/responsive_layout.dart';
+import '../../core/theme/app_colors.dart';
 import '../../models/models.dart';
 
 class SessionArtifactsSheet extends StatefulWidget {
@@ -40,7 +41,7 @@ class SessionArtifactsSheet extends StatefulWidget {
       context: context,
       isScrollControlled: true,
       constraints: ResponsiveLayout.workspaceSheetConstraints(context),
-      backgroundColor: isDark ? const Color(0xFF111113) : Colors.white,
+      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -215,17 +216,38 @@ class _SessionArtifactsSheetState extends State<SessionArtifactsSheet> {
     );
   }
 
+  String _resolveBadgeLabel(SessionArtifactItem item) {
+    final t = item.artifactType.toLowerCase();
+    final lower = item.name.toLowerCase();
+    if (lower.endsWith('.html') || lower.endsWith('.htm')) return '交互预览';
+    if (t.contains('plan') || lower.contains('plan')) return '方案文档';
+    if (t.contains('walkthrough') || lower.contains('walkthrough')) return '验收总结';
+    if (t.contains('task') || lower == 'task.md') return '任务清单';
+    if (item.isImage) return '配图';
+    if (item.isMarkdown) return '交付文档';
+    return '附件';
+  }
+
   Widget _buildArtifactCard(SessionArtifactItem item, bool isDark, Color primary) {
+    final isHtml = item.name.toLowerCase().endsWith('.html') || item.name.toLowerCase().endsWith('.htm');
     final IconData icon = item.isImage
         ? Icons.image_outlined
-        : (item.isMarkdown ? Icons.article_outlined : Icons.description_outlined);
+        : (isHtml
+            ? Icons.web_asset_rounded
+            : (item.isMarkdown ? Icons.article_outlined : Icons.description_outlined));
+    final badgeLabel = _resolveBadgeLabel(item);
+    final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
 
     return Container(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF18181B) : const Color(0xFFF8F8F9),
+        color: surfaceBg,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7)),
+        border: Border.all(color: borderColor, width: 0.9),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -239,33 +261,73 @@ class _SessionArtifactsSheetState extends State<SessionArtifactsSheet> {
               }
             },
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(icon, size: 20, color: primary),
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(icon, size: 19, color: primary),
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        item.name,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: isDark ? Colors.white : Colors.black87,
-                        ),
-                        overflow: TextOverflow.ellipsis,
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              item.name,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: textPrimary,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 7),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: primary.withValues(alpha: isDark ? 0.14 : 0.09),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              badgeLabel,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: primary,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
+                      if (item.summary.trim().isNotEmpty) ...[
+                        const SizedBox(height: 5),
+                        Text(
+                          item.summary.trim(),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.48,
+                            color: textSecondary,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 4),
                       Text(
-                        '${_formatSize(item.size)} · ${item.relPath}',
-                        style: TextStyle(fontSize: 10.5, color: isDark ? Colors.white38 : Colors.black45),
-                        overflow: TextOverflow.ellipsis,
+                        _formatSize(item.size),
+                        style: TextStyle(fontSize: 11, color: textTertiary),
                       ),
                     ],
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.download_rounded, size: 18),
+                  icon: Icon(Icons.download_rounded, size: 18, color: textSecondary),
                   tooltip: '下载',
+                  visualDensity: VisualDensity.compact,
                   onPressed: () => widget.onDownload(item),
                 ),
               ],
@@ -279,17 +341,17 @@ class _SessionArtifactsSheetState extends State<SessionArtifactsSheet> {
                 TextButton.icon(
                   onPressed: () => _sendArtifactReview(item),
                   icon: const Icon(Icons.rate_review_outlined, size: 14),
-                  label: const Text('修改意见', style: TextStyle(fontSize: 11.5)),
+                  label: const Text('修改意见', style: TextStyle(fontSize: 12)),
                   style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                 ),
                 const SizedBox(width: 6),
                 ElevatedButton.icon(
                   onPressed: () => _approvePlan(item),
                   icon: const Icon(Icons.play_arrow_rounded, size: 15),
-                  label: const Text('批准执行', style: TextStyle(fontSize: 11.5)),
+                  label: const Text('批准执行', style: TextStyle(fontSize: 12)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: primary,
-                    foregroundColor: Colors.white,
+                    foregroundColor: AppColors.accentForeground(isDark),
                     elevation: 0,
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

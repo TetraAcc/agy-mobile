@@ -134,6 +134,8 @@ class _BottomInputBarState extends State<BottomInputBar> {
     final isQueueMode = widget.queueMode != ComposerPrefs.queueModeImmediate;
     final primary = Theme.of(context).colorScheme.primary;
 
+    final isWide = ResponsiveLayout.useDesktopWorkbench(context);
+
     final String hintText;
     if (!widget.isConnected) {
       hintText = '请先连接到节点...';
@@ -143,16 +145,22 @@ class _BottomInputBarState extends State<BottomInputBar> {
       hintText = isQueueMode ? '执行中，输入后将排队入列...' : '执行中，输入后将立即发送...';
     } else if (_isCtrlEnter && !_isTouchMobile) {
       hintText = '向 Agent 发送指令... (Ctrl+Enter 发送)';
+    } else if (isWide && !_isTouchMobile) {
+      hintText = '输入指令，回车发送，Shift + Enter 换行';
     } else {
       hintText = '向 Agent 发送指令...';
     }
 
     final composerBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
     final composerBorder = _isFocused
-        ? primary.withValues(alpha: isDark ? 0.55 : 0.45)
-        : (isDark ? AppColors.darkBorder : AppColors.lightBorder);
+        ? primary.withValues(alpha: isDark ? 0.50 : 0.45)
+        : (isDark ? AppColors.darkBorderStrong : AppColors.lightBorderStrong);
     final isCompactKeyboard = ResponsiveLayout.isCompactHeightKeyboardOpen(context);
-    final isWide = ResponsiveLayout.useDesktopWorkbench(context);
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final hairlineBorder = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final ctaFg = AppColors.accentForeground(isDark);
 
     return Container(
       color: isDark ? AppColors.darkBg : AppColors.lightBg,
@@ -170,7 +178,6 @@ class _BottomInputBarState extends State<BottomInputBar> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (widget.approvalBar != null) widget.approvalBar!,
-                if (widget.changesBar != null) widget.changesBar!,
                 if (widget.queueBar != null) widget.queueBar!,
                 if (widget.outboxBar != null) widget.outboxBar!,
                 if (widget.pendingAttachments.isNotEmpty)
@@ -182,6 +189,7 @@ class _BottomInputBarState extends State<BottomInputBar> {
                 AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
                   curve: Curves.easeOutCubic,
+                  clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
                     color: composerBg,
                     borderRadius: BorderRadius.circular(16),
@@ -189,281 +197,297 @@ class _BottomInputBarState extends State<BottomInputBar> {
                     boxShadow: isWide
                         ? [
                             BoxShadow(
-                              color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
-                              blurRadius: 22,
-                              offset: const Offset(0, 8),
+                              color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+                              blurRadius: 28,
+                              offset: const Offset(0, 10),
                             ),
                           ]
                         : null,
                   ),
-                  padding: isCompactKeyboard
-                      ? const EdgeInsets.fromLTRB(14, 7, 10, 6)
-                      : const EdgeInsets.fromLTRB(16, 12, 12, 10),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      TextField(
-                        focusNode: _focusNode,
-                        controller: widget.inputController,
-                        enabled: inputEnabled,
-                        minLines: 1,
-                        maxLines: isCompactKeyboard ? 3 : 6,
-                        keyboardType: TextInputType.multiline,
-                        textInputAction: (_isTouchMobile || _isCtrlEnter)
-                            ? TextInputAction.newline
-                            : TextInputAction.send,
-                        contentInsertionConfiguration:
-                            (widget.onInsertRichContent != null && inputEnabled)
-                                ? ContentInsertionConfiguration(
-                                    allowedMimeTypes: const <String>[
-                                      'image/png',
-                                      'image/jpeg',
-                                      'image/webp',
-                                      'image/gif',
-                                    ],
-                                    onContentInserted: (KeyboardInsertedContent content) {
-                                      final data = content.data;
-                                      if (data == null || data.isEmpty) return;
-                                      final ext = _extFromMime(content.mimeType);
-                                      widget.onInsertRichContent!(
-                                        PickedLocalFile(
-                                          filename:
-                                              'ime_image_${DateTime.now().millisecondsSinceEpoch}.$ext',
-                                          bytes: data,
-                                          isImage: true,
-                                        ),
-                                      );
-                                    },
-                                  )
-                                : null,
-                        style: TextStyle(
-                          color: isDark ? const Color(0xFFF4F4F5) : const Color(0xFF18181B),
-                          fontSize: 14.5,
-                          height: 1.45,
-                        ),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          hintText: hintText,
-                          hintStyle: TextStyle(
-                            color: isDark ? const Color(0xFF71717A) : const Color(0xFFA1A1AA),
-                            fontSize: 14,
-                          ),
-                          filled: false,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          disabledBorder: InputBorder.none,
-                        ),
-                        onSubmitted: (_) {
-                          if (!_isTouchMobile && inputEnabled && !_isCtrlEnter && _hasDraft) {
-                            widget.onSendMessage();
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          InkWell(
-                            borderRadius: BorderRadius.circular(16),
-                            onTap: widget.isConnected ? widget.onShowAddContext : null,
-                            child: Container(
-                              width: 32,
-                              height: 32,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(16),
-                                color: isDark
-                                    ? Colors.white.withValues(alpha: 0.06)
-                                    : Colors.black.withValues(alpha: 0.05),
-                              ),
-                              child: Icon(
-                                Icons.add_rounded,
-                                color: widget.isConnected
-                                    ? (isDark ? const Color(0xFFD4D4D8) : const Color(0xFF3F3F46))
-                                    : (isDark ? Colors.white24 : Colors.black26),
-                                size: 20,
-                              ),
-                            ),
-                          ),
-                          if (widget.onPickModel != null && widget.isConnected) ...[
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: Tooltip(
-                                  message: widget.isModelSwitchPending
-                                      ? '下一条消息将切换为 ${widget.activeModelLabel}'
-                                      : (widget.activeModelLabel.isNotEmpty
-                                          ? '当前模型：${widget.activeModelLabel}（点击切换）'
-                                          : '选择或切换会话模型'),
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(14),
-                                    onTap: widget.onPickModel,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(14),
-                                        color: widget.isModelSwitchPending
-                                            ? primary.withValues(alpha: isDark ? 0.16 : 0.10)
-                                            : (isDark
-                                                ? Colors.white.withValues(alpha: 0.05)
-                                                : Colors.black.withValues(alpha: 0.04)),
-                                        border: Border.all(
-                                          color: widget.isModelSwitchPending
-                                              ? primary.withValues(alpha: 0.5)
-                                              : (isDark
-                                                  ? Colors.white.withValues(alpha: 0.10)
-                                                  : Colors.black.withValues(alpha: 0.09)),
-                                          width: 0.8,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            widget.isModelSwitchPending
-                                                ? Icons.swap_horiz_rounded
-                                                : Icons.auto_awesome_outlined,
-                                            size: 13,
-                                            color: widget.isModelSwitchPending
-                                                ? primary
-                                                : (isDark ? Colors.white60 : Colors.black54),
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Flexible(
-                                            child: Text(
-                                              widget.isModelSwitchPending
-                                                  ? '切换→ ${widget.activeModelLabel}'
-                                                  : (widget.activeModelLabel.isNotEmpty
-                                                      ? widget.activeModelLabel
-                                                      : '切换模型'),
-                                              style: TextStyle(
-                                                fontSize: 11.5,
-                                                fontWeight: widget.isModelSwitchPending
-                                                    ? FontWeight.w600
-                                                    : FontWeight.w500,
-                                                color: widget.isModelSwitchPending
-                                                    ? primary
-                                                    : (isDark
-                                                        ? const Color(0xFFD4D4D8)
-                                                        : const Color(0xFF3F3F46)),
+                      if (widget.changesBar != null) widget.changesBar!,
+                      Padding(
+                        padding: isCompactKeyboard
+                            ? const EdgeInsets.fromLTRB(14, 7, 10, 6)
+                            : const EdgeInsets.fromLTRB(16, 12, 12, 10),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TextField(
+                              focusNode: _focusNode,
+                              controller: widget.inputController,
+                              enabled: inputEnabled,
+                              minLines: 1,
+                              maxLines: isCompactKeyboard ? 3 : 6,
+                              keyboardType: TextInputType.multiline,
+                              textInputAction: (_isTouchMobile || _isCtrlEnter)
+                                  ? TextInputAction.newline
+                                  : TextInputAction.send,
+                              contentInsertionConfiguration:
+                                  (widget.onInsertRichContent != null && inputEnabled)
+                                      ? ContentInsertionConfiguration(
+                                          allowedMimeTypes: const <String>[
+                                            'image/png',
+                                            'image/jpeg',
+                                            'image/webp',
+                                            'image/gif',
+                                          ],
+                                          onContentInserted: (KeyboardInsertedContent content) {
+                                            final data = content.data;
+                                            if (data == null || data.isEmpty) return;
+                                            final ext = _extFromMime(content.mimeType);
+                                            widget.onInsertRichContent!(
+                                              PickedLocalFile(
+                                                filename:
+                                                    'ime_image_${DateTime.now().millisecondsSinceEpoch}.$ext',
+                                                bytes: data,
+                                                isImage: true,
                                               ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 2),
-                                          Icon(
-                                            Icons.keyboard_arrow_down_rounded,
-                                            size: 14,
-                                            color: widget.isModelSwitchPending
-                                                ? primary
-                                                : (isDark ? Colors.white38 : Colors.black38),
-                                          ),
-                                        ],
-                                      ),
+                                            );
+                                          },
+                                        )
+                                      : null,
+                              style: TextStyle(
+                                color: textPrimary,
+                                fontSize: 14.5,
+                                height: 1.5,
+                              ),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                hintText: hintText,
+                                hintStyle: TextStyle(
+                                  color: textTertiary,
+                                  fontSize: 14,
+                                ),
+                                filled: false,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                disabledBorder: InputBorder.none,
+                              ),
+                              onSubmitted: (_) {
+                                if (!_isTouchMobile && inputEnabled && !_isCtrlEnter && _hasDraft) {
+                                  widget.onSendMessage();
+                                }
+                              },
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(8),
+                                  onTap: widget.isConnected ? widget.onShowAddContext : null,
+                                  child: Container(
+                                    width: 32,
+                                    height: 32,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(8),
+                                      color: Colors.transparent,
+                                    ),
+                                    child: Icon(
+                                      Icons.add_rounded,
+                                      color: widget.isConnected
+                                          ? textSecondary
+                                          : textTertiary.withValues(alpha: 0.45),
+                                      size: 20,
                                     ),
                                   ),
                                 ),
-                              ),
+                                if (widget.onPickModel != null && widget.isConnected) ...[
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Tooltip(
+                                        message: widget.isModelSwitchPending
+                                            ? '下一条消息将切换为 ${widget.activeModelLabel}'
+                                            : (widget.activeModelLabel.isNotEmpty
+                                                ? '当前模型：${widget.activeModelLabel}（点击切换）'
+                                                : '选择或切换会话模型'),
+                                        child: InkWell(
+                                          borderRadius: BorderRadius.circular(8),
+                                          onTap: widget.onPickModel,
+                                          child: Container(
+                                            height: 30,
+                                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                                            decoration: BoxDecoration(
+                                              borderRadius: BorderRadius.circular(8),
+                                              color: widget.isModelSwitchPending
+                                                  ? primary.withValues(alpha: isDark ? 0.14 : 0.10)
+                                                  : (isDark ? AppColors.darkBg : AppColors.lightBg),
+                                              border: Border.all(
+                                                color: widget.isModelSwitchPending
+                                                    ? primary.withValues(alpha: 0.5)
+                                                    : hairlineBorder,
+                                                width: 0.9,
+                                              ),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                if (widget.isModelSwitchPending) ...[
+                                                  Icon(
+                                                    Icons.swap_horiz_rounded,
+                                                    size: 13,
+                                                    color: primary,
+                                                  ),
+                                                  const SizedBox(width: 5),
+                                                ],
+                                                Flexible(
+                                                  child: Text(
+                                                    widget.isModelSwitchPending
+                                                        ? '切换→ ${widget.activeModelLabel}'
+                                                        : (widget.activeModelLabel.isNotEmpty
+                                                            ? widget.activeModelLabel
+                                                            : '切换模型'),
+                                                    style: TextStyle(
+                                                      fontSize: 12.5,
+                                                      fontWeight: FontWeight.w500,
+                                                      color: widget.isModelSwitchPending
+                                                          ? primary
+                                                          : textSecondary,
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Icon(
+                                                  Icons.keyboard_arrow_down_rounded,
+                                                  size: 15,
+                                                  color: widget.isModelSwitchPending
+                                                      ? primary
+                                                      : textTertiary,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                ] else
+                                  const Spacer(),
+                                ValueListenableBuilder<TextEditingValue>(
+                                  valueListenable: widget.inputController,
+                                  builder: (_, val, __) {
+                                    final hasTextOrAttach =
+                                        val.text.trim().isNotEmpty || widget.pendingAttachments.isNotEmpty;
+                                    final canSendNow = inputEnabled && hasTextOrAttach;
+                                    if (!widget.isThinking) {
+                                      return Tooltip(
+                                        message: _isCtrlEnter ? '发送 (Ctrl+Enter)' : '发送',
+                                        child: InkWell(
+                                          borderRadius: BorderRadius.circular(8),
+                                          onTap: inputEnabled ? widget.onSendMessage : null,
+                                          child: AnimatedContainer(
+                                            duration: const Duration(milliseconds: 150),
+                                            height: 32,
+                                            padding: isWide
+                                                ? const EdgeInsets.symmetric(horizontal: 14)
+                                                : null,
+                                            width: isWide ? null : 34,
+                                            decoration: BoxDecoration(
+                                              borderRadius: BorderRadius.circular(8),
+                                              color: canSendNow
+                                                  ? primary
+                                                  : (isDark
+                                                      ? AppColors.darkCard
+                                                      : AppColors.lightCard),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              mainAxisAlignment: MainAxisAlignment.center,
+                                              children: [
+                                                if (isWide) ...[
+                                                  Text(
+                                                    '发送',
+                                                    style: TextStyle(
+                                                      fontSize: 13,
+                                                      fontWeight: FontWeight.w600,
+                                                      color: canSendNow ? ctaFg : textTertiary,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 5),
+                                                ],
+                                                Icon(
+                                                  Icons.arrow_upward_rounded,
+                                                  size: isWide ? 16 : 18,
+                                                  color: canSendNow ? ctaFg : textTertiary,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                    return Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (inputEnabled && hasTextOrAttach) ...[
+                                          Tooltip(
+                                            message: isQueueMode ? '排队入列' : '立即发送',
+                                            child: InkWell(
+                                              borderRadius: BorderRadius.circular(16),
+                                              onTap: widget.onSendMessage,
+                                              child: Container(
+                                                width: 32,
+                                                height: 32,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: primary.withValues(alpha: 0.16),
+                                                ),
+                                                child: Icon(
+                                                  isQueueMode
+                                                      ? Icons.playlist_add_rounded
+                                                      : Icons.send_rounded,
+                                                  size: 17,
+                                                  color: primary,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                        ],
+                                        Tooltip(
+                                          message: '停止当前任务',
+                                          child: InkWell(
+                                            borderRadius: BorderRadius.circular(10),
+                                            onTap: inputEnabled ? widget.onStopTask : null,
+                                            child: Container(
+                                              width: 32,
+                                              height: 32,
+                                              decoration: BoxDecoration(
+                                                color: Colors.redAccent.withValues(alpha: 0.12),
+                                                borderRadius: BorderRadius.circular(10),
+                                                border: Border.all(
+                                                  color: Colors.redAccent.withValues(alpha: 0.6),
+                                                  width: 1.2,
+                                                ),
+                                              ),
+                                              child: const Center(
+                                                child: Icon(
+                                                  Icons.stop_rounded,
+                                                  color: Colors.redAccent,
+                                                  size: 18,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 8),
-                          ] else
-                            const Spacer(),
-                          ValueListenableBuilder<TextEditingValue>(
-                            valueListenable: widget.inputController,
-                            builder: (_, val, __) {
-                              final hasTextOrAttach =
-                                  val.text.trim().isNotEmpty || widget.pendingAttachments.isNotEmpty;
-                              final canSendNow = inputEnabled && hasTextOrAttach;
-                              if (!widget.isThinking) {
-                                return Tooltip(
-                                  message: _isCtrlEnter ? '发送 (Ctrl+Enter)' : '发送',
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(10),
-                                    onTap: inputEnabled ? widget.onSendMessage : null,
-                                    child: AnimatedContainer(
-                                      duration: const Duration(milliseconds: 150),
-                                      width: 34,
-                                      height: 32,
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(10),
-                                        color: canSendNow
-                                            ? primary
-                                            : (isDark
-                                                ? Colors.white.withValues(alpha: 0.08)
-                                                : Colors.black.withValues(alpha: 0.07)),
-                                      ),
-                                      child: Icon(
-                                        Icons.arrow_upward_rounded,
-                                        size: 18,
-                                        color: canSendNow
-                                            ? (isDark ? const Color(0xFF06281C) : Colors.white)
-                                            : (isDark ? Colors.white30 : Colors.black26),
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              }
-                              return Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (inputEnabled && hasTextOrAttach) ...[
-                                    Tooltip(
-                                      message: isQueueMode ? '排队入列' : '立即发送',
-                                      child: InkWell(
-                                        borderRadius: BorderRadius.circular(16),
-                                        onTap: widget.onSendMessage,
-                                        child: Container(
-                                          width: 32,
-                                          height: 32,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: primary.withValues(alpha: 0.16),
-                                          ),
-                                          child: Icon(
-                                            isQueueMode
-                                                ? Icons.playlist_add_rounded
-                                                : Icons.send_rounded,
-                                            size: 17,
-                                            color: primary,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                  ],
-                                  Tooltip(
-                                    message: '停止当前任务',
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(10),
-                                      onTap: inputEnabled ? widget.onStopTask : null,
-                                      child: Container(
-                                        width: 32,
-                                        height: 32,
-                                        decoration: BoxDecoration(
-                                          color: Colors.redAccent.withValues(alpha: 0.12),
-                                          borderRadius: BorderRadius.circular(10),
-                                          border: Border.all(
-                                            color: Colors.redAccent.withValues(alpha: 0.6),
-                                            width: 1.2,
-                                          ),
-                                        ),
-                                        child: const Center(
-                                          child: Icon(
-                                            Icons.stop_rounded,
-                                            color: Colors.redAccent,
-                                            size: 18,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              );
-                            },
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ],
                   ),

@@ -172,14 +172,34 @@ def test_tool_output_and_artifacts_endpoints(tmp_agent_env: dict) -> None:
         encoding="utf-8",
     )
 
-    # Create artifacts & ignored files inside brain/<sid>
+    # Create deliverable artifacts & metadata inside brain/<sid>
     plan_file = session_dir / "plan.md"
     plan_file.write_text("# Plan\n", encoding="utf-8")
+    (session_dir / "plan.md.metadata.json").write_text(
+        json.dumps(
+            {
+                "summary": "Core architecture implementation plan",
+                "userFacing": True,
+                "artifactType": "implementation_plan",
+            }
+        ),
+        encoding="utf-8",
+    )
+    preview_img = session_dir / "preview.png"
+    preview_img.write_bytes(b"\x89PNG\r\n\x1a\n")
+    internal_note = session_dir / "internal_notes.md"
+    internal_note.write_text("hidden note\n", encoding="utf-8")
+    (session_dir / "internal_notes.md.metadata.json").write_text(
+        json.dumps({"summary": "Internal scratchpad", "userFacing": False}),
+        encoding="utf-8",
+    )
+    snapshot_file = session_dir / "plan.md.resolved.0"
+    snapshot_file.write_text("# Old snapshot\n", encoding="utf-8")
     scratch_py = session_dir / "scratch" / "helper.py"
     scratch_py.parent.mkdir(parents=True, exist_ok=True)
     scratch_py.write_text("print('ok')\n", encoding="utf-8")
-    preview_img = session_dir / "preview.png"
-    preview_img.write_bytes(b"\x89PNG\r\n\x1a\n")
+    archive_bundle = session_dir / "bundle.tar.gz"
+    archive_bundle.write_bytes(b"\x1f\x8b")
 
     # Files that must be excluded from artifacts listing
     uploaded_img = session_dir / ".user_uploaded" / "pic.png"
@@ -217,10 +237,13 @@ def test_tool_output_and_artifacts_endpoints(tmp_agent_env: dict) -> None:
         assert art_resp.status_code == 200
         items = art_resp.json()["items"]
         names = {item["name"]: item for item in items}
-        assert set(names.keys()) == {"plan.md", "helper.py", "preview.png"}
+        assert set(names.keys()) == {"plan.md", "preview.png"}
         assert names["plan.md"]["is_markdown"] is True
+        assert names["plan.md"]["summary"] == "Core architecture implementation plan"
+        assert names["plan.md"]["user_facing"] is True
+        assert names["plan.md"]["artifact_type"] == "implementation_plan"
         assert names["preview.png"]["is_image"] is True
-        assert names["helper.py"]["rel_path"] == f"{sid}/scratch/helper.py"
+        assert items[0]["name"] == "plan.md"
 
 
 def test_deck_cli_mode_flag_mapping(tmp_path: Path) -> None:

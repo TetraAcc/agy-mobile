@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_fonts.dart';
 import '../../core/utils/file_utils.dart';
 import '../../models/models.dart';
 
@@ -15,6 +16,7 @@ class ChangeReviewSheet extends StatefulWidget {
   final String initialScope;
   final String? preferredRootId;
   final bool canWrite;
+  final bool isEmbedded;
   final List<ReviewCommentItem> initialComments;
   final ValueChanged<List<ReviewCommentItem>>? onCommentsChanged;
   final Future<SessionChangesData> Function()? onLoadSessionChanges;
@@ -34,6 +36,7 @@ class ChangeReviewSheet extends StatefulWidget {
     this.initialScope = 'all',
     this.preferredRootId,
     this.canWrite = true,
+    this.isEmbedded = false,
     this.initialComments = const [],
     this.onCommentsChanged,
     this.onLoadSessionChanges,
@@ -131,7 +134,11 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
     _activeScope = widget.initialScope;
     _comments = List<ReviewCommentItem>.from(widget.initialComments);
     _sessionChanges = widget.initialSessionChanges ?? const SessionChangesData();
-    _selectedFilePath = _matchFilePath(_sessionChanges.files, widget.initialFilePath);
+    var matched = _matchFilePath(_sessionChanges.files, widget.initialFilePath);
+    if (matched == null && widget.isEmbedded && _sessionChanges.files.length == 1) {
+      matched = _sessionChanges.files.first.filePath;
+    }
+    _selectedFilePath = matched;
     if (_selectedFilePath != null) {
       _inlineWordMode = _defaultInlineMode(_selectedFilePath!);
     }
@@ -140,6 +147,41 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
     }
     if (_tabIndex == 1 && widget.onLoadGitRepos != null) {
       unawaited(_loadGitRepos());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ChangeReviewSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final triggerChanged = oldWidget.initialFilePath != widget.initialFilePath ||
+        oldWidget.initialStepIndex != widget.initialStepIndex ||
+        oldWidget.initialTurnId != widget.initialTurnId ||
+        oldWidget.initialScope != widget.initialScope ||
+        oldWidget.initialTabIndex != widget.initialTabIndex;
+
+    if (triggerChanged) {
+      _tabIndex = widget.initialTabIndex;
+      _activeScope = widget.initialScope;
+      if (widget.initialSessionChanges != null) {
+        _sessionChanges = widget.initialSessionChanges!;
+      }
+      var matched = _matchFilePath(_sessionChanges.files, widget.initialFilePath);
+      if (matched == null && widget.isEmbedded && _sessionChanges.files.length == 1) {
+        matched = _sessionChanges.files.first.filePath;
+      }
+      _selectedFilePath = matched;
+      if (matched != null) {
+        _inlineWordMode = _defaultInlineMode(matched);
+      }
+      if (widget.onLoadSessionChangesScoped != null || widget.onLoadSessionChanges != null) {
+        unawaited(_loadSessionChanges());
+      }
+      if (_tabIndex == 1 && !_gitLoadedOnce && widget.onLoadGitRepos != null) {
+        unawaited(_loadGitRepos());
+      }
+    } else if (oldWidget.initialComments != widget.initialComments &&
+        widget.initialComments.length != _comments.length) {
+      _comments = List<ReviewCommentItem>.from(widget.initialComments);
     }
   }
 
@@ -188,7 +230,10 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
         data = await legacyLoader!();
       }
       if (!mounted) return;
-      final matched = _matchFilePath(data.files, _selectedFilePath ?? widget.initialFilePath);
+      var matched = _matchFilePath(data.files, _selectedFilePath ?? widget.initialFilePath);
+      if (matched == null && widget.isEmbedded && data.files.length == 1) {
+        matched = data.files.first.filePath;
+      }
       setState(() {
         _sessionChanges = data;
         _selectedFilePath = matched;
@@ -332,7 +377,13 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
     final formatted = ReviewCommentItem.formatReviewPrompt(_comments);
     if (!sendImmediately) {
       widget.onFillPrompt(formatted);
-      Navigator.pop(context);
+      if (!widget.isEmbedded) {
+        Navigator.pop(context);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已将评审批注填入输入框'), duration: Duration(seconds: 2)),
+        );
+      }
       return;
     }
 
@@ -350,21 +401,26 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
       return;
     }
     _updateComments(const []);
-    Navigator.pop(context);
+    setState(() => _submitting = false);
+    if (!widget.isEmbedded) {
+      Navigator.pop(context);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已提交全部评审批注'), duration: Duration(seconds: 2)),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primary = Theme.of(context).colorScheme.primary;
-    final borderColor = isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7);
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
 
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.90,
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!widget.isEmbedded) ...[
           Row(
             children: [
               Icon(Icons.rate_review_outlined, color: primary, size: 20),
@@ -374,7 +430,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
-                  color: isDark ? Colors.white : Colors.black87,
+                  color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
                 ),
               ),
               const Spacer(),
@@ -385,22 +441,37 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
             ],
           ),
           const SizedBox(height: 6),
-          Row(
-            children: [
-              _buildTabButton(0, '本会话修改 (${_sessionChanges.totalFiles})', isDark, primary),
-              const SizedBox(width: 8),
-              _buildTabButton(1, '工程 Git 变更', isDark, primary),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Divider(height: 1, color: borderColor),
-          const SizedBox(height: 10),
-          Expanded(
-            child: _tabIndex == 0 ? _buildSessionTab(isDark, primary, borderColor) : _buildGitTab(isDark, primary, borderColor),
-          ),
-          if (_comments.isNotEmpty) _buildCommentFooter(isDark, primary, borderColor),
         ],
-      ),
+        Row(
+          children: [
+            _buildTabButton(0, '本会话修改 (${_sessionChanges.totalFiles})', isDark, primary),
+            const SizedBox(width: 8),
+            _buildTabButton(1, '工程 Git 变更', isDark, primary),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Divider(height: 1, color: borderColor),
+        const SizedBox(height: 10),
+        Expanded(
+          child: _tabIndex == 0
+              ? _buildSessionTab(isDark, primary, borderColor)
+              : _buildGitTab(isDark, primary, borderColor),
+        ),
+        if (_comments.isNotEmpty) _buildCommentFooter(isDark, primary, borderColor),
+      ],
+    );
+
+    if (widget.isEmbedded) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        child: body,
+      );
+    }
+
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.90,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      child: body,
     );
   }
 
@@ -726,7 +797,8 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                                   f.directory,
                                   style: TextStyle(
                                     fontSize: 11,
-                                    fontFamily: 'monospace',
+                                    fontFamily: AppFonts.codeFontFamily,
+            fontFamilyFallback: AppFonts.codeFallbacks,
                                     color: isDark ? Colors.white38 : Colors.black45,
                                   ),
                                   overflow: TextOverflow.ellipsis,
@@ -829,7 +901,8 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                 file.filePath,
                 style: TextStyle(
                   fontSize: 11.5,
-                  fontFamily: 'monospace',
+                  fontFamily: AppFonts.codeFontFamily,
+            fontFamilyFallback: AppFonts.codeFallbacks,
                   color: isDark ? Colors.white60 : Colors.black54,
                 ),
                 overflow: TextOverflow.ellipsis,
@@ -908,7 +981,8 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 11.5,
-                            fontFamily: 'monospace',
+                            fontFamily: AppFonts.codeFontFamily,
+            fontFamilyFallback: AppFonts.codeFallbacks,
                             fontWeight: FontWeight.w600,
                             color: isDark ? Colors.white70 : Colors.black87,
                           ),
@@ -1092,7 +1166,8 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
           line,
           softWrap: _wrapDiffLines,
           style: TextStyle(
-            fontFamily: 'monospace',
+            fontFamily: AppFonts.codeFontFamily,
+            fontFamilyFallback: AppFonts.codeFallbacks,
             fontSize: 11.5,
             color: textColor,
             fontWeight: fontWeight,
@@ -1503,7 +1578,8 @@ class _CommentEditorDialogState extends State<_CommentEditorDialog> {
                   widget.locationLabel,
                   style: TextStyle(
                     fontSize: 11,
-                    fontFamily: 'monospace',
+                    fontFamily: AppFonts.codeFontFamily,
+            fontFamilyFallback: AppFonts.codeFallbacks,
                     color: Theme.of(context).colorScheme.primary,
                   ),
                 ),
