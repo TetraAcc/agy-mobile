@@ -44,6 +44,7 @@ class DeckEngineProvider(BaseEngineProvider):
         self._settings_path = self._brain_dir.parent / "settings.json"
         self._running_procs: dict[str, asyncio.subprocess.Process] = {}
         self._anonymous_procs: set[asyncio.subprocess.Process] = set()
+        self._stopped_procs: set[asyncio.subprocess.Process] = set()
         self._recent_cli_errors: dict[str, tuple[str, str]] = {}
         self._cached_quota: QuotaResponse | None = None
         self._last_quota_sync: float = 0.0
@@ -80,19 +81,48 @@ class DeckEngineProvider(BaseEngineProvider):
             flags.append(f"--model={model}")
         return flags
 
-    async def _reap_managed_process(self, key: str | None, proc: asyncio.subprocess.Process) -> None:
+    @staticmethod
+    def _clean_cli_error_summary(raw_err: str, returncode: int | None) -> tuple[str, bool]:
+        """Strip non-fatal mode warnings and classify pure interruption exits."""
+        lines = [line.strip() for line in (raw_err or "").splitlines() if line.strip()]
+        non_warning = [
+            line
+            for line in lines
+            if not (line.lower().startswith("warning:") and "is not available for this account" in line.lower())
+        ]
+        effective_lines = non_warning or lines
+        joined = "\n".join(effective_lines)
+        summary = joined[-600:].strip() if joined else f"agy CLI exited with code {returncode}"
+        is_interrupted_only = bool(non_warning) and all(
+            line.lower() in ("error: interrupted", "interrupted") for line in non_warning
+        )
+        return summary, is_interrupted_only
+
+    async def _reap_managed_process(
+        self,
+        key_ref: list[str | None] | str | None,
+        proc: asyncio.subprocess.Process,
+    ) -> None:
         try:
             stdout_b, stderr_b = await proc.communicate()
+            key = key_ref[0] if isinstance(key_ref, list) else key_ref
+            if proc in self._stopped_procs:
+                return
             stopped_codes = {0, None}
-            if hasattr(signal, "SIGTERM"):
-                stopped_codes.add(-int(signal.SIGTERM))
-            if hasattr(signal, "SIGKILL"):
-                stopped_codes.add(-int(signal.SIGKILL))
+            for sig_name in ("SIGTERM", "SIGKILL", "SIGINT"):
+                sig_val = getattr(signal, sig_name, None)
+                if sig_val is not None:
+                    stopped_codes.add(-int(sig_val))
             if proc.returncode not in stopped_codes:
+                if key and self._running_procs.get(key) not in (None, proc):
+                    return
                 raw_err = (stderr_b or b"").decode("utf-8", errors="replace").strip() or (
                     stdout_b or b""
                 ).decode("utf-8", errors="replace").strip()
-                summary = raw_err[-600:].strip() if raw_err else f"agy CLI exited with code {proc.returncode}"
+                summary, is_interrupted_only = self._clean_cli_error_summary(raw_err, proc.returncode)
+                if is_interrupted_only and key and await self.is_session_running(key):
+                    logger.info("Ignoring interrupted Deck CLI exit while session %s remains active", key)
+                    return
                 logger.warning("Deck CLI exited abnormally (session=%s rc=%s): %s", key, proc.returncode, summary)
                 if key and summary:
                     if key in self._recent_cli_errors:
@@ -103,11 +133,14 @@ class DeckEngineProvider(BaseEngineProvider):
                     iso_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                     self._recent_cli_errors[key] = (iso_ts, summary)
         except Exception as exc:
+            key = key_ref[0] if isinstance(key_ref, list) else key_ref
             logger.debug("Error reaping Deck CLI process (session=%s): %s", key, exc)
         finally:
+            key = key_ref[0] if isinstance(key_ref, list) else key_ref
             if key and self._running_procs.get(key) is proc:
                 self._running_procs.pop(key, None)
             self._anonymous_procs.discard(proc)
+            self._stopped_procs.discard(proc)
 
     def get_synthetic_error_steps(
         self,
@@ -117,6 +150,8 @@ class DeckEngineProvider(BaseEngineProvider):
         existing_error_steps: set[int] | None = None,
     ) -> list[TranscriptStep]:
         sid = self.validate_session_id(session_id)
+        if self.is_managed_process_running(sid):
+            return []
         entry = self._recent_cli_errors.get(sid)
         if not entry:
             return []
@@ -164,8 +199,11 @@ class DeckEngineProvider(BaseEngineProvider):
                 stderr=asyncio.subprocess.PIPE,
                 start_new_session=True,
             )
+            prev_proc = self._running_procs.get(sid)
+            if prev_proc is not None and prev_proc is not proc and prev_proc.returncode is None:
+                self._stopped_procs.add(prev_proc)
             self._running_procs[sid] = proc
-            asyncio.create_task(self._reap_managed_process(sid, proc))
+            asyncio.create_task(self._reap_managed_process([sid], proc))
             return ActionAckResponse(ok=True, session_id=sid, message="Deck CLI task started")
         except Exception as exc:
             return ActionAckResponse(ok=False, session_id=sid, message=f"Failed to start Deck CLI: {exc}")
@@ -177,6 +215,26 @@ class DeckEngineProvider(BaseEngineProvider):
             return {p.name for p in self.brain_dir.iterdir() if p.is_dir()}
         except OSError:
             return set()
+
+    async def _bind_anonymous_session_dir(
+        self,
+        proc: asyncio.subprocess.Process,
+        key_ref: list[str | None],
+        before_dirs: set[str],
+    ) -> None:
+        """Bind late-initialized session directories after `create_session` returns."""
+        for _ in range(30):
+            await asyncio.sleep(0.5)
+            if proc.returncode is not None or key_ref[0]:
+                return
+            after_dirs = await asyncio.to_thread(self._snapshot_brain_dirs_sync)
+            added = sorted(after_dirs - before_dirs)
+            if len(added) == 1:
+                new_sid = added[0]
+                key_ref[0] = new_sid
+                self._anonymous_procs.discard(proc)
+                self._running_procs.setdefault(new_sid, proc)
+                return
 
     async def create_session(
         self,
@@ -205,7 +263,7 @@ class DeckEngineProvider(BaseEngineProvider):
                 start_new_session=True,
             )
             detected_sid = ""
-            for _ in range(10):
+            for _ in range(15):
                 await asyncio.sleep(0.2)
                 after_dirs = await asyncio.to_thread(self._snapshot_brain_dirs_sync)
                 added = sorted(after_dirs - before_dirs)
@@ -215,12 +273,15 @@ class DeckEngineProvider(BaseEngineProvider):
                 if proc.returncode is not None:
                     break
 
+            key_ref: list[str | None] = [detected_sid or None]
             if detected_sid:
                 self._running_procs[detected_sid] = proc
-                asyncio.create_task(self._reap_managed_process(detected_sid, proc))
+                asyncio.create_task(self._reap_managed_process(key_ref, proc))
             else:
                 self._anonymous_procs.add(proc)
-                asyncio.create_task(self._reap_managed_process(None, proc))
+                asyncio.create_task(self._reap_managed_process(key_ref, proc))
+                if proc.returncode is None:
+                    asyncio.create_task(self._bind_anonymous_session_dir(proc, key_ref, before_dirs))
             return CreateSessionResponse(ok=True, session_id=detected_sid, message="Deck CLI session started")
         except Exception as exc:
             return CreateSessionResponse(ok=False, session_id="", message=f"Failed to create Deck session: {exc}")
@@ -231,6 +292,8 @@ class DeckEngineProvider(BaseEngineProvider):
         if proc is None or proc.returncode is not None:
             return ActionAckResponse(ok=False, session_id=sid, message="No active managed process for session")
 
+        self._stopped_procs.add(proc)
+        self._recent_cli_errors.pop(sid, None)
         try:
             if hasattr(os, "killpg"):
                 os.killpg(proc.pid, signal.SIGTERM)

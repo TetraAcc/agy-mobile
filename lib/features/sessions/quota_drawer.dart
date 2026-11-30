@@ -62,6 +62,7 @@ class QuotaDrawer extends StatefulWidget {
   final int archivedSessionsCount;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenAccountSettings;
+  final VoidCallback? onCollapseSidebar;
   final bool hasAppUpdate;
 
   const QuotaDrawer({
@@ -103,6 +104,7 @@ class QuotaDrawer extends StatefulWidget {
     this.archivedSessionsCount = 0,
     this.onOpenSettings,
     this.onOpenAccountSettings,
+    this.onCollapseSidebar,
     this.hasAppUpdate = false,
   });
 
@@ -372,14 +374,14 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
   Widget _buildGroupBySwitcher(BuildContext context) {
     final runningCount = _collectAllEntries().where((e) => _isSessionRunning(e.session)).length;
     return Container(
-      height: 28,
+      height: 30,
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF18181B) : const Color(0xFFF4F4F5),
+        color: isDark ? AppColors.darkSurface : AppColors.lightBg,
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
-          color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7),
-          width: 0.8,
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+          width: 0.9,
         ),
       ),
       child: Row(
@@ -815,18 +817,79 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     );
   }
 
+  Widget _buildDesktopBrandHeader(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return SizedBox(
+      height: ResponsiveLayout.desktopHeaderHeight,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 8, 0),
+        child: Row(
+          children: [
+            Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                color: primary.withValues(alpha: isDark ? 0.14 : 0.10),
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(
+                  color: primary.withValues(alpha: isDark ? 0.36 : 0.30),
+                  width: 0.9,
+                ),
+              ),
+              child: Icon(Icons.change_history_rounded, size: 15, color: primary),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                'AGY Remote',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.3,
+                  color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                ),
+              ),
+            ),
+            if (widget.onCollapseSidebar != null)
+              IconButton(
+                key: const ValueKey('sidebar_collapse_btn'),
+                tooltip: '收起侧边栏',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: EdgeInsets.zero,
+                icon: Icon(
+                  Icons.menu_open_rounded,
+                  size: 19,
+                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                ),
+                onPressed: widget.onCollapseSidebar,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final railBg = isDark ? AppColors.darkRail : AppColors.lightRail;
+    final railBorder = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final ctaFg = isDark ? const Color(0xFF06281C) : Colors.white;
+
     final content = SafeArea(
       right: !widget.isPermanentSidebar,
       child: Column(
         children: [
+          if (widget.isPermanentSidebar) _buildDesktopBrandHeader(context),
           _buildNodeSelector(context),
           _buildQuotaCard(context),
           Container(
-            padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
             decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: isDark ? Colors.white10 : Colors.black12)),
+              border: Border(bottom: BorderSide(color: railBorder.withValues(alpha: 0.8), width: 0.6)),
             ),
             child: Column(
               children: [
@@ -838,46 +901,53 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                         }
                       : null,
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: isDark ? const Color(0xFF222226) : const Color(0xFFF4F4F5),
-                      foregroundColor: isDark ? Colors.white : Colors.black87,
+                      backgroundColor: widget.canWrite
+                          ? primary
+                          : (isDark ? AppColors.darkCard : AppColors.lightCard),
+                      foregroundColor: widget.canWrite
+                          ? ctaFg
+                          : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
                       elevation: 0,
-                      minimumSize: const Size(double.infinity, 34),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      minimumSize: const Size(double.infinity, 36),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
                     ),
-                    icon: const Icon(Icons.add, size: 16),
+                    icon: const Icon(Icons.add_rounded, size: 17),
                     label: Text(
                       widget.canWrite ? '新建会话' : '只读权限 (不可新建)',
-                      style: const TextStyle(fontSize: 12.5),
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                     ),
                   ),
                   if (widget.onOpenAutomations != null) ...[
-                    const SizedBox(height: 5),
+                    const SizedBox(height: 6),
                     _buildAutomationsEntryButton(context),
                   ],
                   const SizedBox(height: 6),
                   Container(
-                    height: 32,
+                    height: 33,
                     decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF18181B) : const Color(0xFFF8F8F9),
+                      color: isDark ? AppColors.darkSurface : AppColors.lightBg,
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
-                        color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFCBD5E1),
-                        width: 0.8,
+                        color: railBorder,
+                        width: 0.9,
                       ),
                     ),
                     child: TextField(
                       controller: _searchController,
-                      style: TextStyle(fontSize: 12, color: isDark ? Colors.white : Colors.black87),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                      ),
                       decoration: InputDecoration(
                         hintText: '搜索会话标题、所属工程...',
                         hintStyle: TextStyle(
-                          fontSize: 11.5,
-                          color: isDark ? Colors.white38 : Colors.black38,
+                          fontSize: 12,
+                          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
                         ),
                         prefixIcon: Icon(
                           Icons.search_rounded,
-                          size: 15,
-                          color: isDark ? Colors.white38 : Colors.black38,
+                          size: 16,
+                          color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
                         ),
                         suffixIcon: _searchQuery.isNotEmpty
                             ? InkWell(
@@ -888,7 +958,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                                 child: Icon(
                                   Icons.clear_rounded,
                                   size: 15,
-                                  color: isDark ? Colors.white38 : Colors.black38,
+                                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
                                 ),
                               )
                             : null,
@@ -899,7 +969,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       onChanged: (val) => setState(() => _searchQuery = val.trim()),
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 7),
                   _buildGroupBySwitcher(context),
                 ],
               ),
@@ -1078,13 +1148,13 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
       return SizedBox(
         width: ResponsiveLayout.permanentSidebarWidth,
         child: Material(
-          color: isDark ? const Color(0xFF111113) : Colors.white,
+          color: railBg,
           child: DecoratedBox(
             decoration: BoxDecoration(
               border: Border(
                 right: BorderSide(
-                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-                  width: 0.6,
+                  color: railBorder,
+                  width: 0.8,
                 ),
               ),
             ),
@@ -1095,19 +1165,21 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     }
 
     return Drawer(
-      backgroundColor: isDark ? const Color(0xFF111113) : Colors.white,
+      backgroundColor: railBg,
       child: content,
     );
   }
 
   Widget _buildNodeSelector(BuildContext context) {
+    final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightBg;
+    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     return Container(
-      margin: const EdgeInsets.fromLTRB(12, 6, 12, 3),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF222226) : const Color(0xFFF8F8F9),
+        color: surfaceBg,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: isDark ? Colors.white10 : Colors.black12),
+        border: Border.all(color: border, width: 0.9),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1223,13 +1295,15 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
 
   Widget _buildQuotaCard(BuildContext context) {
     final groups = widget.quotaData?.groups ?? const <QuotaGroup>[];
+    final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightBg;
+    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF18181B) : const Color(0xFFF8F8F9),
+        color: surfaceBg,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7)),
+        border: Border.all(color: border, width: 0.9),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1524,8 +1598,10 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     return Padding(
       padding: EdgeInsets.only(left: isIndented ? 18 : 8, right: 8, bottom: 2),
       child: Material(
-        color: isCurrent ? (isDark ? const Color(0xFF222226) : const Color(0xFFE4E4E7)) : Colors.transparent,
-        borderRadius: BorderRadius.circular(6),
+        color: isCurrent
+            ? (isDark ? AppColors.darkCard : AppColors.lightCard)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () {
@@ -1533,8 +1609,15 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
             widget.onSwitchSession(s);
           },
           onLongPress: () => _showSessionActionSheet(context, s),
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(8, 6, widget.isPermanentSidebar ? 4 : 8, 6),
+          child: Container(
+            decoration: isCurrent
+                ? BoxDecoration(
+                    border: Border(
+                      left: BorderSide(color: primary, width: 2.5),
+                    ),
+                  )
+                : null,
+            padding: EdgeInsets.fromLTRB(isCurrent ? 6.5 : 9, 7, widget.isPermanentSidebar ? 4 : 9, 7),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [

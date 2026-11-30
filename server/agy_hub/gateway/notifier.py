@@ -1,8 +1,9 @@
-"""Gateway-side Discord Webhook notification monitor for long-running / blocked Antigravity sessions."""
+"""Gateway-side Discord Webhook & ntfy notification monitor for long-running / blocked Antigravity sessions."""
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import time
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from agy_hub.gateway.registry import NodeRegistryManager
 logger = logging.getLogger(__name__)
 
 WebhookSender = Callable[[str, dict[str, Any]], Awaitable[tuple[bool, str]]]
+NtfySender = Callable[[str, str, dict[str, str]], Awaitable[tuple[bool, str]]]
 
 _COLOR_SUCCESS = 0x10B981
 _COLOR_WARN = 0xF59E0B
@@ -40,6 +42,17 @@ def _truncate_text(raw: str, max_len: int = 220) -> str:
     if len(cleaned) <= max_len:
         return cleaned
     return cleaned[: max_len - 1] + "…"
+
+
+def _encode_rfc2047_header(value: str) -> str:
+    """Encode non-ASCII HTTP header values as single-line RFC 2047 UTF-8 Base64."""
+    cleaned = " ".join((value or "").splitlines()).strip()
+    if not cleaned:
+        return ""
+    if cleaned.isascii():
+        return cleaned
+    encoded = base64.b64encode(cleaned.encode("utf-8")).decode("ascii")
+    return f"=?UTF-8?B?{encoded}?="
 
 
 @dataclass
@@ -66,12 +79,14 @@ class DiscordNotificationMonitor:
         http_client: httpx.AsyncClient,
         *,
         webhook_sender: WebhookSender | None = None,
+        ntfy_sender: NtfySender | None = None,
         time_fn: Callable[[], float] | None = None,
     ) -> None:
         self.config = config
         self.registry = registry
         self.http_client = http_client
         self._webhook_sender = webhook_sender
+        self._ntfy_sender = ntfy_sender
         self._time_fn = time_fn or time.monotonic
         self._active_subs: dict[tuple[str, str], int] = {}
         self._tracked: dict[tuple[str, str], _TrackedSessionState] = {}
@@ -79,8 +94,22 @@ class DiscordNotificationMonitor:
         self._task: asyncio.Task[None] | None = None
 
     @property
-    def is_enabled(self) -> bool:
+    def discord_enabled(self) -> bool:
         return bool(self.config.discord_webhook_url.strip())
+
+    @property
+    def ntfy_enabled(self) -> bool:
+        return bool(self.config.ntfy_url.strip())
+
+    @property
+    def is_enabled(self) -> bool:
+        return self.discord_enabled or self.ntfy_enabled
+
+    def _is_ntfy_node_allowed(self, node_id: str) -> bool:
+        if not self.ntfy_enabled:
+            return False
+        allowed = self.config.ntfy_nodes
+        return not allowed or node_id in allowed
 
     def on_ws_subscription_change(self, node_id: str, session_id: str, is_subscribed: bool) -> None:
         key = (node_id, session_id)
@@ -133,6 +162,122 @@ class DiscordNotificationMonitor:
             return False, f"Discord 返回 HTTP {resp.status_code}: {detail}"
         except Exception as exc:
             return False, f"请求 Discord Webhook 失败: {exc}"
+
+    async def _post_ntfy(
+        self,
+        *,
+        title: str,
+        message: str,
+        priority: int = 3,
+        tags: list[str] | None = None,
+        click_url: str | None = None,
+    ) -> tuple[bool, str]:
+        url = self.config.ntfy_url.strip()
+        if not url:
+            return False, "未配置 ntfy_url"
+
+        headers: dict[str, str] = {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Priority": str(priority),
+        }
+        encoded_title = _encode_rfc2047_header(_truncate_text(title, 200))
+        if encoded_title:
+            headers["Title"] = encoded_title
+        cleaned_tags = [t.strip() for t in (tags or []) if t and t.strip()]
+        if cleaned_tags:
+            headers["Tags"] = ",".join(cleaned_tags)
+
+        target_click = (click_url if click_url is not None else self.config.public_base_url).strip().rstrip("/")
+        if target_click:
+            headers["Click"] = target_click
+
+        token = self.config.ntfy_token.strip()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+
+        body_text = message.strip() or "请在客户端查看详情。"
+        if self._ntfy_sender is not None:
+            return await self._ntfy_sender(url, body_text, headers)
+        try:
+            resp = await self.http_client.post(
+                url,
+                content=body_text.encode("utf-8"),
+                headers=headers,
+                timeout=10.0,
+            )
+            if 200 <= resp.status_code < 300:
+                return True, "通知已发送到 ntfy"
+            detail = (resp.text or "").strip()[:180]
+            return False, f"ntfy 返回 HTTP {resp.status_code}: {detail}"
+        except Exception as exc:
+            return False, f"请求 ntfy 失败: {exc}"
+
+    def _build_ntfy_message(
+        self,
+        *,
+        summary_hint: str,
+        node_cfg: NodeConfig,
+        session_title: str,
+        project_name: str = "",
+        duration_label: str = "",
+    ) -> str:
+        lines = [f"会话: {_truncate_text(session_title or '未命名会话', 80)}"]
+        meta_parts = [f"节点: {node_cfg.name}"]
+        if project_name:
+            meta_parts.append(f"项目: {_truncate_text(project_name, 40)}")
+        if duration_label:
+            meta_parts.append(f"耗时: {duration_label}")
+        lines.append(" · ".join(meta_parts))
+        if summary_hint:
+            lines.append(summary_hint)
+        return "\n".join(lines)
+
+    async def _dispatch_notification(
+        self,
+        *,
+        node_id: str,
+        node_cfg: NodeConfig,
+        title: str,
+        description: str,
+        ntfy_hint: str,
+        color: int,
+        ntfy_priority: int,
+        ntfy_tags: list[str],
+        event_label: str,
+        session_title: str,
+        project_name: str = "",
+        duration_label: str = "",
+    ) -> None:
+        if self.discord_enabled:
+            payload = self._build_embed_payload(
+                title=title,
+                description=description,
+                color=color,
+                node_cfg=node_cfg,
+                session_title=session_title,
+                project_name=project_name,
+                duration_label=duration_label,
+            )
+            ok, err_msg = await self._post_webhook(payload)
+            if not ok:
+                logger.warning("Discord %s notification failed: %s", event_label, err_msg)
+
+        if self._is_ntfy_node_allowed(node_id):
+            ntfy_body = self._build_ntfy_message(
+                summary_hint=ntfy_hint,
+                node_cfg=node_cfg,
+                session_title=session_title,
+                project_name=project_name,
+                duration_label=duration_label,
+            )
+            ok, err_msg = await self._post_ntfy(
+                title=title,
+                message=ntfy_body,
+                priority=ntfy_priority,
+                tags=ntfy_tags,
+            )
+            if not ok:
+                logger.warning("ntfy %s notification failed: %s", event_label, err_msg)
 
     def _build_embed_payload(
         self,
@@ -226,36 +371,59 @@ class DiscordNotificationMonitor:
 
     async def send_test_notification(self) -> tuple[bool, str]:
         if not self.is_enabled:
-            return False, "网关未配置 discord_webhook_url"
+            return False, "网关未配置任何通知渠道（discord_webhook_url / ntfy_url）"
         online_names = [
             cfg.name for nid, cfg in self.config.nodes.items() if self.registry.is_node_online(nid)
         ]
         node_summary = "、".join(online_names) if online_names else "暂无在线节点"
-        payload = {
-            "username": "AGY Remote Hub",
-            "embeds": [
-                {
-                    "title": "[测试通知] AGY Remote Discord Webhook 已连通",
-                    "description": "当任务耗时达到阈值完成、异常中断，或 `ask_question` 等待超 10 秒未响应时，会自动向本频道发送卡片提醒。",
-                    "color": _COLOR_INFO,
-                    "fields": [
-                        {"name": "在线节点", "value": node_summary, "inline": True},
-                        {
-                            "name": "完成提醒阈值",
-                            "value": f">= {int(self.config.notify_min_run_seconds)}s",
-                            "inline": True,
-                        },
-                        {
-                            "name": "选项等待提醒",
-                            "value": f">= {int(self.config.notify_ask_question_delay_seconds)}s",
-                            "inline": True,
-                        },
-                    ],
-                    "footer": {"text": "AGY Remote Hub"},
-                }
-            ],
-        }
-        return await self._post_webhook(payload)
+        results: list[tuple[bool, str]] = []
+
+        if self.discord_enabled:
+            payload = {
+                "username": "AGY Remote Hub",
+                "embeds": [
+                    {
+                        "title": "[测试通知] AGY Remote Discord Webhook 已连通",
+                        "description": "当任务耗时达到阈值完成、异常中断，或 `ask_question` 等待超 10 秒未响应时，会自动向本频道发送卡片提醒。",
+                        "color": _COLOR_INFO,
+                        "fields": [
+                            {"name": "在线节点", "value": node_summary, "inline": True},
+                            {
+                                "name": "完成提醒阈值",
+                                "value": f">= {int(self.config.notify_min_run_seconds)}s",
+                                "inline": True,
+                            },
+                            {
+                                "name": "选项等待提醒",
+                                "value": f">= {int(self.config.notify_ask_question_delay_seconds)}s",
+                                "inline": True,
+                            },
+                        ],
+                        "footer": {"text": "AGY Remote Hub"},
+                    }
+                ],
+            }
+            results.append(await self._post_webhook(payload))
+
+        if self.ntfy_enabled:
+            scope = "、".join(self.config.ntfy_nodes) if self.config.ntfy_nodes else "全部在线节点"
+            ntfy_body = (
+                "当后台任务完成（达到耗时阈值）、等待工具审批、需要确认选项或异常中断时，将通过 ntfy 推送提醒。\n\n"
+                f"在线节点: {node_summary} | 推送节点范围: {scope} | "
+                f"完成阈值: >= {int(self.config.notify_min_run_seconds)}s"
+            )
+            results.append(
+                await self._post_ntfy(
+                    title="[测试通知] AGY Remote ntfy 推送已连通",
+                    message=ntfy_body,
+                    priority=3,
+                    tags=["white_check_mark"],
+                )
+            )
+
+        all_ok = all(ok for ok, _ in results)
+        summary = "；".join(msg for _, msg in results)
+        return all_ok, summary
 
     async def poll_once(self) -> None:
         if not self.is_enabled:
@@ -264,6 +432,8 @@ class DiscordNotificationMonitor:
 
         for node_id, node_cfg in self.config.nodes.items():
             if not self.registry.is_node_online(node_id):
+                continue
+            if not self.discord_enabled and not self._is_ntfy_node_allowed(node_id):
                 continue
             tree = await self._node_get_json(node_cfg, "/agent/sessions")
             if not tree:
@@ -330,17 +500,19 @@ class DiscordNotificationMonitor:
                                 tracked.ask_first_seen_at = now
                             elif (now - tracked.ask_first_seen_at) >= self.config.notify_ask_question_delay_seconds:
                                 tracked.notified_ask_step = ask_step
-                                payload = self._build_embed_payload(
+                                await self._dispatch_notification(
+                                    node_id=node_id,
+                                    node_cfg=node_cfg,
                                     title=f"[{node_cfg.name}] 需要你确认选项",
                                     description=preview,
+                                    ntfy_hint="存在待确认交互选项，请打开客户端选择。",
                                     color=_COLOR_WARN,
-                                    node_cfg=node_cfg,
+                                    ntfy_priority=4,
+                                    ntfy_tags=["question"],
+                                    event_label="ask_question",
                                     session_title=tracked.title,
                                     project_name=tracked.project_name,
                                 )
-                                ok, err_msg = await self._post_webhook(payload)
-                                if not ok:
-                                    logger.warning("Discord ask_question notification failed: %s", err_msg)
                     else:
                         tracked.ask_step_index = None
                         tracked.ask_first_seen_at = None
@@ -358,17 +530,19 @@ class DiscordNotificationMonitor:
                             tracked.approval_first_seen_at = now
                         elif (now - tracked.approval_first_seen_at) >= self.config.notify_ask_question_delay_seconds:
                             tracked.notified_approval_id = approval_id
-                            payload = self._build_embed_payload(
+                            await self._dispatch_notification(
+                                node_id=node_id,
+                                node_cfg=node_cfg,
                                 title=f"[{node_cfg.name}] 等待工具审批",
                                 description=preview,
+                                ntfy_hint="存在待审批操作，请打开客户端确认。",
                                 color=_COLOR_WARN,
-                                node_cfg=node_cfg,
+                                ntfy_priority=4,
+                                ntfy_tags=["warning"],
+                                event_label="tool_approval",
                                 session_title=tracked.title,
                                 project_name=tracked.project_name,
                             )
-                            ok, err_msg = await self._post_webhook(payload)
-                            if not ok:
-                                logger.warning("Discord tool approval notification failed: %s", err_msg)
                 else:
                     tracked.approval_id = None
                     tracked.approval_first_seen_at = None
@@ -400,31 +574,35 @@ class DiscordNotificationMonitor:
                     continue
 
                 if last_status == "ERROR":
-                    payload = self._build_embed_payload(
+                    await self._dispatch_notification(
+                        node_id=node_id,
+                        node_cfg=node_cfg,
                         title=f"[{node_cfg.name}] 任务异常中断",
                         description=reply_summary or "执行过程中发生错误，请打开客户端排查。",
+                        ntfy_hint="执行异常中断，请打开客户端排查。",
                         color=_COLOR_ERROR,
-                        node_cfg=node_cfg,
+                        ntfy_priority=5,
+                        ntfy_tags=["rotating_light"],
+                        event_label="error",
                         session_title=tracked.title,
                         project_name=tracked.project_name,
                         duration_label=_format_duration_label(elapsed),
                     )
-                    ok, err_msg = await self._post_webhook(payload)
-                    if not ok:
-                        logger.warning("Discord error notification failed: %s", err_msg)
                 elif elapsed >= self.config.notify_min_run_seconds:
-                    payload = self._build_embed_payload(
+                    await self._dispatch_notification(
+                        node_id=node_id,
+                        node_cfg=node_cfg,
                         title=f"[{node_cfg.name}] 任务已完成",
                         description=reply_summary or "后台任务已执行完毕。",
+                        ntfy_hint="任务已执行完毕，请打开客户端查看。",
                         color=_COLOR_SUCCESS,
-                        node_cfg=node_cfg,
+                        ntfy_priority=3,
+                        ntfy_tags=["white_check_mark"],
+                        event_label="completion",
                         session_title=tracked.title,
                         project_name=tracked.project_name,
                         duration_label=_format_duration_label(elapsed),
                     )
-                    ok, err_msg = await self._post_webhook(payload)
-                    if not ok:
-                        logger.warning("Discord completion notification failed: %s", err_msg)
 
             if not is_primed:
                 self._primed_nodes.add(node_id)

@@ -208,7 +208,9 @@ void main() {
 
   group('AppColors 与 FileUtils 测试', () {
     test('AppColors 常量检查与日/夜间双色适配', () {
-      expect(AppColors.darkBg.toARGB32(), 0xFF111113);
+      expect(AppColors.darkRail.toARGB32(), 0xFF0D1014);
+      expect(AppColors.darkBg.toARGB32(), 0xFF13171D);
+      expect(AppColors.lightRail.toARGB32(), 0xFFF2F4F7);
       expect(AppColors.lightBg.toARGB32(), 0xFFFFFFFF);
       expect(AppColors.accentThemes.length, 6);
       expect(AppColors.getThemeById('non_existent').id, 'emerald');

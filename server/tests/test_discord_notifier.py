@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from agy_hub.common.schemas import UserPermissionGrant
@@ -16,7 +18,16 @@ from agy_hub.gateway.registry import NodeRegistryManager
 from tests.conftest import TEST_INTERNAL_SECRET, TEST_SIGNING_SECRET
 
 
-def _make_config(tmp_path, *, webhook_url: str = "https://discord.com/api/webhooks/123/abc") -> GatewayConfig:
+def _make_config(
+    tmp_path,
+    *,
+    webhook_url: str = "https://discord.com/api/webhooks/123/abc",
+    ntfy_url: str = "",
+    ntfy_token: str = "",
+    ntfy_nodes: list[str] | None = None,
+    public_base_url: str = "",
+    nodes: dict[str, NodeConfig] | None = None,
+) -> GatewayConfig:
     return GatewayConfig(
         host="127.0.0.1",
         port=8768,
@@ -25,9 +36,14 @@ def _make_config(tmp_path, *, webhook_url: str = "https://discord.com/api/webhoo
         internal_secret=TEST_INTERNAL_SECRET,
         cookie_secure=False,
         discord_webhook_url=webhook_url,
+        ntfy_url=ntfy_url,
+        ntfy_token=ntfy_token,
+        ntfy_nodes=ntfy_nodes or [],
+        public_base_url=public_base_url,
         notify_min_run_seconds=15.0,
         notify_ask_question_delay_seconds=10.0,
-        nodes={
+        nodes=nodes
+        or {
             "win": NodeConfig(name="Windows PC", base_url="http://127.0.0.1:9901", is_local=False),
         },
     )
@@ -251,3 +267,356 @@ def test_gateway_notification_status_and_admin_test_endpoint(tmp_path) -> None:
         mem_tok = r_member.json()["tokens"]["access_token"]
         mem_test = client.post("/api/v2/notifications/test", headers={"Authorization": f"Bearer {mem_tok}"})
         assert mem_test.status_code == 403
+
+
+def _decode_rfc2047(raw: str) -> str:
+    if raw.startswith("=?UTF-8?B?") and raw.endswith("?="):
+        b64_part = raw[len("=?UTF-8?B?") : -2]
+        return base64.b64decode(b64_part).decode("utf-8")
+    return raw
+
+
+def test_ntfy_config_validation_and_normalization(tmp_path) -> None:
+    with pytest.raises(ValueError, match="ntfy_url"):
+        _make_config(tmp_path, webhook_url="", ntfy_url="ftp://ntfy.sh/test")
+
+    cfg = _make_config(
+        tmp_path,
+        webhook_url="",
+        ntfy_url="https://ntfy.sh/tetrashow/ ",
+        ntfy_token="  tk_secret_123  ",
+        ntfy_nodes=[" windows ", "", "deck"],
+    )
+    assert cfg.ntfy_url == "https://ntfy.sh/tetrashow"
+    assert cfg.ntfy_token == "tk_secret_123"
+    assert cfg.ntfy_nodes == ["windows", "deck"]
+
+
+async def test_ntfy_only_poll_priorities_tags_utf8_headers_and_node_filter(tmp_path) -> None:
+    cfg = _make_config(
+        tmp_path,
+        webhook_url="",
+        ntfy_url="https://ntfy.sh/tetrashow",
+        ntfy_token="tk_private_token",
+        ntfy_nodes=["windows"],
+        public_base_url="https://agy.tetraacc.me/",
+        nodes={
+            "windows": NodeConfig(name="Windows PC", base_url="http://127.0.0.1:9901", is_local=False),
+            "deck": NodeConfig(name="Steam Deck", base_url="http://127.0.0.1:9902", is_local=True),
+        },
+    )
+    now_holder = {"t": 100.0}
+
+    win_tree: dict[str, Any] = {
+        "projects": {"agy_mobile": []},
+        "general_sessions": [],
+        "running_session_ids": [],
+    }
+    deck_tree: dict[str, Any] = {
+        "projects": {"deck_proj": [{"id": "d1", "title": "Deck任务", "is_running": True}]},
+        "general_sessions": [],
+        "running_session_ids": ["d1"],
+    }
+    win_messages: dict[str, dict[str, Any]] = {}
+    ntfy_requests: list[tuple[dict[str, str], str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == "https://ntfy.sh/tetrashow":
+            hdrs = {k.lower(): v for k, v in request.headers.items()}
+            ntfy_requests.append((hdrs, request.content.decode("utf-8")))
+            return httpx.Response(200, json={"id": "ok"})
+        if request.url.port == 9901:
+            if request.url.path == "/internal/health":
+                return httpx.Response(200, json={"status": "healthy", "engine_alive": True})
+            if request.url.path == "/agent/sessions":
+                return httpx.Response(200, json=win_tree)
+            for sid, payload in win_messages.items():
+                if request.url.path == f"/agent/sessions/{sid}/messages":
+                    return httpx.Response(200, json=payload)
+        if request.url.port == 9902:
+            if request.url.path == "/internal/health":
+                return httpx.Response(200, json={"status": "healthy", "engine_alive": True})
+            if request.url.path == "/agent/sessions":
+                return httpx.Response(200, json=deck_tree)
+            if request.url.path == "/agent/sessions/d1/messages":
+                return httpx.Response(
+                    200,
+                    json={
+                        "session_id": "d1",
+                        "messages": [
+                            {"step_index": 2, "msg_type": "PLANNER_RESPONSE", "status": "ERROR", "content": "boom"}
+                        ],
+                    },
+                )
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        registry = NodeRegistryManager(cfg.nodes, http_client=client)
+        await registry.probe_all()
+        monitor = DiscordNotificationMonitor(cfg, registry, http_client=client, time_fn=lambda: now_holder["t"])
+        assert monitor.is_enabled is True
+        assert monitor.discord_enabled is False
+        assert monitor.ntfy_enabled is True
+
+        # Prime baseline
+        await monitor.poll_once()
+        assert len(ntfy_requests) == 0
+
+        # Deck finishes with ERROR -> must be filtered out because ntfy_nodes == ["windows"]
+        now_holder["t"] = 120.0
+        deck_tree["projects"]["deck_proj"][0]["is_running"] = False
+        deck_tree["running_session_ids"] = []
+        await monitor.poll_once()
+        assert len(ntfy_requests) == 0
+
+        # Windows task triggers tool approval -> ask_question -> long completion -> error
+        now_holder["t"] = 130.0
+        win_tree["projects"]["agy_mobile"] = [{"id": "w1", "title": "中文会话标题", "is_running": True}]
+        win_tree["running_session_ids"] = ["w1"]
+        win_messages["w1"] = {
+            "session_id": "w1",
+            "messages": [
+                {
+                    "step_index": 4,
+                    "msg_type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "content": "",
+                    "tool_calls": [{"name": "ask_question", "args": {"questions": [{"question": "是否继续发布？"}]}}],
+                }
+            ],
+            "pending_approvals": [
+                {
+                    "approval_id": "ap-1",
+                    "title": "执行系统命令",
+                    "action_label": "run_command",
+                    "target": "pytest -q",
+                }
+            ],
+        }
+        await monitor.poll_once()
+        assert len(ntfy_requests) == 0
+
+        now_holder["t"] = 141.0  # +11s triggers both ask_question (4/question) & approval (4/warning)
+        await monitor.poll_once()
+        assert len(ntfy_requests) == 2
+
+        ask_hdr, ask_body = ntfy_requests[0]
+        assert ask_hdr["authorization"] == "Bearer tk_private_token"
+        assert ask_hdr["click"] == "https://agy.tetraacc.me"
+        assert ask_hdr["priority"] == "4"
+        assert ask_hdr["tags"] == "question"
+        assert _decode_rfc2047(ask_hdr["title"]) == "[Windows PC] 需要你确认选项"
+        assert "中文会话标题" in ask_body
+        assert "存在待确认交互选项" in ask_body
+        assert "是否继续发布" not in ask_body
+
+        ap_hdr, ap_body = ntfy_requests[1]
+        assert ap_hdr["priority"] == "4"
+        assert ap_hdr["tags"] == "warning"
+        assert _decode_rfc2047(ap_hdr["title"]) == "[Windows PC] 等待工具审批"
+        assert "存在待审批操作" in ap_body
+        assert "pytest -q" not in ap_body
+
+        # Finish at t=155 (+25s >= 15s) -> priority 3, white_check_mark
+        now_holder["t"] = 155.0
+        win_tree["projects"]["agy_mobile"][0]["is_running"] = False
+        win_tree["running_session_ids"] = []
+        win_messages["w1"] = {
+            "session_id": "w1",
+            "messages": [
+                {"step_index": 5, "msg_type": "PLANNER_RESPONSE", "status": "DONE", "content": "中文测试全部通过。"}
+            ],
+            "pending_approvals": [],
+        }
+        await monitor.poll_once()
+        assert len(ntfy_requests) == 3
+        done_hdr, done_body = ntfy_requests[2]
+        assert done_hdr["priority"] == "3"
+        assert done_hdr["tags"] == "white_check_mark"
+        assert _decode_rfc2047(done_hdr["title"]) == "[Windows PC] 任务已完成"
+        assert "中文会话标题" in done_body
+        assert "耗时: 25s" in done_body
+        assert "中文测试全部通过" not in done_body
+
+        # Error task -> priority 5, rotating_light
+        now_holder["t"] = 160.0
+        win_tree["projects"]["agy_mobile"] = [{"id": "w2", "title": "异常任务", "is_running": True}]
+        win_tree["running_session_ids"] = ["w2"]
+        win_messages["w2"] = {"session_id": "w2", "messages": []}
+        await monitor.poll_once()
+
+        now_holder["t"] = 164.0
+        win_tree["projects"]["agy_mobile"][0]["is_running"] = False
+        win_tree["running_session_ids"] = []
+        win_messages["w2"] = {
+            "session_id": "w2",
+            "messages": [{"step_index": 2, "msg_type": "PLANNER_RESPONSE", "status": "ERROR", "content": "模型超时"}],
+        }
+        await monitor.poll_once()
+        assert len(ntfy_requests) == 4
+        err_hdr, err_body = ntfy_requests[3]
+        assert err_hdr["priority"] == "5"
+        assert err_hdr["tags"] == "rotating_light"
+        assert _decode_rfc2047(err_hdr["title"]) == "[Windows PC] 任务异常中断"
+        assert "异常任务" in err_body
+        assert "执行异常中断" in err_body
+        assert "模型超时" not in err_body
+
+
+async def test_ntfy_filter_does_not_affect_discord_when_both_enabled(tmp_path) -> None:
+    cfg = _make_config(
+        tmp_path,
+        webhook_url="https://discord.com/api/webhooks/123/abc",
+        ntfy_url="https://ntfy.sh/tetrashow",
+        ntfy_nodes=["windows"],
+        nodes={
+            "windows": NodeConfig(name="Windows PC", base_url="http://127.0.0.1:9901", is_local=False),
+            "deck": NodeConfig(name="Steam Deck", base_url="http://127.0.0.1:9902", is_local=True),
+        },
+    )
+    now_holder = {"t": 100.0}
+    deck_tree: dict[str, Any] = {
+        "projects": {"deck_proj": [{"id": "d1", "title": "Deck任务", "is_running": True}]},
+        "general_sessions": [],
+        "running_session_ids": ["d1"],
+    }
+    win_tree: dict[str, Any] = {"projects": {}, "general_sessions": [], "running_session_ids": []}
+    discord_calls: list[str] = []
+    ntfy_calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.port == 9901:
+            if request.url.path == "/internal/health":
+                return httpx.Response(200, json={"status": "healthy", "engine_alive": True})
+            return httpx.Response(200, json=win_tree)
+        if request.url.port == 9902:
+            if request.url.path == "/internal/health":
+                return httpx.Response(200, json={"status": "healthy", "engine_alive": True})
+            if request.url.path == "/agent/sessions":
+                return httpx.Response(200, json=deck_tree)
+            return httpx.Response(
+                200,
+                json={
+                    "session_id": "d1",
+                    "messages": [{"step_index": 1, "msg_type": "PLANNER_RESPONSE", "status": "ERROR", "content": "err"}],
+                },
+            )
+        return httpx.Response(404)
+
+    async def fake_discord(_url: str, payload: dict[str, Any]) -> tuple[bool, str]:
+        discord_calls.append(payload["embeds"][0]["title"])
+        return True, "ok-discord"
+
+    async def fake_ntfy(_url: str, body: str, _hdrs: dict[str, str]) -> tuple[bool, str]:
+        ntfy_calls.append(body)
+        return True, "ok-ntfy"
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        registry = NodeRegistryManager(cfg.nodes, http_client=client)
+        await registry.probe_all()
+        monitor = DiscordNotificationMonitor(
+            cfg,
+            registry,
+            http_client=client,
+            webhook_sender=fake_discord,
+            ntfy_sender=fake_ntfy,
+            time_fn=lambda: now_holder["t"],
+        )
+        await monitor.poll_once()
+        now_holder["t"] = 105.0
+        deck_tree["projects"]["deck_proj"][0]["is_running"] = False
+        deck_tree["running_session_ids"] = []
+        await monitor.poll_once()
+
+        # Deck error goes to Discord, skipped for ntfy
+        assert len(discord_calls) == 1
+        assert "Steam Deck" in discord_calls[0]
+        assert len(ntfy_calls) == 0
+
+
+def test_gateway_ntfy_only_status_and_admin_test_endpoint(tmp_path) -> None:
+    cfg = _make_config(
+        tmp_path,
+        webhook_url="",
+        ntfy_url="https://ntfy.sh/tetrashow_secret_topic",
+        ntfy_token="tk_hidden_token",
+        ntfy_nodes=["windows"],
+        nodes={
+            "windows": NodeConfig(name="Windows PC", base_url="http://127.0.0.1:9901", is_local=False),
+        },
+    )
+    db = HubDatabase(cfg.db_path)
+    db.create_user(
+        username="admin",
+        password="AdminPassword!123",
+        display_name="Admin",
+        role="admin",
+        default_node="windows",
+        grants=[UserPermissionGrant(node_id="windows", can_write=True, can_delete=True)],
+    )
+
+    ntfy_posted: list[tuple[str, str, dict[str, str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "ntfy.sh" in str(request.url):
+            ntfy_posted.append(
+                (str(request.url), request.content.decode("utf-8"), {k.lower(): v for k, v in request.headers.items()})
+            )
+            return httpx.Response(200, json={"id": "msg1"})
+        return httpx.Response(200, json={"status": "healthy"})
+
+    async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    app = create_gateway_app(cfg, db=db, http_client=async_client, enable_monitor=False)
+
+    with TestClient(app) as client:
+        r_admin = client.post("/api/v2/auth/login", json={"username": "admin", "password": "AdminPassword!123"})
+        admin_tok = r_admin.json()["tokens"]["access_token"]
+
+        st_resp = client.get("/api/v2/notifications/status", headers={"Authorization": f"Bearer {admin_tok}"})
+        assert st_resp.status_code == 200
+        st_json = st_resp.json()
+        assert st_json["discord_configured"] is False
+        assert st_json["ntfy_configured"] is True
+        assert st_json["ntfy_nodes"] == ["windows"]
+        assert "tetrashow_secret_topic" not in st_resp.text
+        assert "tk_hidden_token" not in st_resp.text
+
+        test_resp = client.post("/api/v2/notifications/test", headers={"Authorization": f"Bearer {admin_tok}"})
+        assert test_resp.status_code == 200
+        assert test_resp.json()["ok"] is True
+        assert len(ntfy_posted) == 1
+        url, body, hdrs = ntfy_posted[0]
+        assert url == "https://ntfy.sh/tetrashow_secret_topic"
+        assert hdrs["authorization"] == "Bearer tk_hidden_token"
+        assert hdrs["priority"] == "3"
+        assert hdrs["tags"] == "white_check_mark"
+        assert "ntfy 推送已连通" in _decode_rfc2047(hdrs["title"])
+        assert "windows" in body
+
+
+async def test_send_test_notification_aggregates_both_channels(tmp_path) -> None:
+    cfg = _make_config(
+        tmp_path,
+        webhook_url="https://discord.com/api/webhooks/123/abc",
+        ntfy_url="https://ntfy.sh/tetrashow",
+    )
+
+    async def ok_discord(_u: str, _p: dict[str, Any]) -> tuple[bool, str]:
+        return True, "通知已发送到 Discord"
+
+    async def fail_ntfy(_u: str, _b: str, _h: dict[str, str]) -> tuple[bool, str]:
+        return False, "ntfy 返回 HTTP 500"
+
+    async with httpx.AsyncClient() as client:
+        registry = NodeRegistryManager(cfg.nodes, http_client=client)
+        monitor = DiscordNotificationMonitor(
+            cfg,
+            registry,
+            http_client=client,
+            webhook_sender=ok_discord,
+            ntfy_sender=fail_ntfy,
+        )
+        ok, msg = await monitor.send_test_notification()
+        assert ok is False
+        assert "Discord" in msg
+        assert "ntfy 返回 HTTP 500" in msg

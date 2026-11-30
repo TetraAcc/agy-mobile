@@ -299,7 +299,9 @@ def create_gateway_app(
     @app.get("/api/v2/notifications/status")
     async def notification_status(_user: UserProfile = Depends(get_current_user)) -> dict[str, Any]:
         return {
-            "discord_configured": notifier.is_enabled,
+            "discord_configured": bool(config.discord_webhook_url.strip()),
+            "ntfy_configured": bool(config.ntfy_url.strip()),
+            "ntfy_nodes": list(config.ntfy_nodes),
             "min_run_seconds": config.notify_min_run_seconds,
             "ask_question_delay_seconds": config.notify_ask_question_delay_seconds,
         }

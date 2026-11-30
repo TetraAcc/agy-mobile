@@ -1,7 +1,17 @@
-# AGY Remote Hub (v2.2.0)
+# AGY Remote Hub (v2.4.0)
 
 > **Google Antigravity 跨平台多节点远程协同控制中心**  
-> 分离式 **Edge Gateway + 无状态 Node Agent** 后端架构与 **Flutter 三端（Web / iOS PWA / Android 原生）** 客户端，支持多用户长期共存、细粒度节点权限隔离、实时按需事件订阅、四维 Diff 审查、受控文件沙箱与安全远程打断。
+> 分离式 **Edge Gateway + 无状态 Node Agent** 后端架构与 **v2.4.0 全新重构的 Flutter 三端（Web 桌面工作台 / iOS PWA / Android 原生）** 客户端，支持多用户长期共存、细粒度节点权限隔离、实时按需事件订阅、四维 Diff 审查、受控文件沙箱、原生 Automations 调度与多渠道状态推送。
+
+---
+
+## v2.4.0 亮点：前端完全重构
+
+在 `v2.4.0` 中，我们对前端桌面工作台与视觉系统进行了全面重构：
+- **三层视觉色阶体系**：深色模式升级为 **Graphite Ink**（`#0D1014` 侧栏轨 / `#13171D` 主画布 / `#181D25` 浮层表面 / `#1E242E` 卡片），浅色模式升级为 **Crisp Gallery Stone**（`#F2F4F7` / `#FFFFFF` / `#F7F9FB`），Web 启动过渡页背景色与工作台无缝衔接；
+- **全高三栏桌面工作台**：宽屏（`>= 900px`）移除冗余全局 AppBar，左侧会话轨（`280px`）、中央对话流（`780px` 专注阅读列）与右侧工作区（文件预览 / 远程终端分段切换）从顶部 `y = 0` 全高贯通，顶栏统一 `54px` 高度并随滚动浮现细分隔线；
+- **清晰信息层级与零冗余控件**：桌面侧栏新增品牌顶栏与一键收起/展开按钮，「新建会话」提升为强调色主按钮，选中会话带左侧强调条；底部配额区保持精简同时完整保留**点击展开查看多模型详细配额**（5h / 周额度、重置倒计时与刷新）；顶栏收敛重复入口，仅保留当前会话上下文、搜索、产物与统一工作区开关；
+- **聚焦态悬浮输入坞**：重构 `BottomInputBar` 为圆角悬浮输入坞，提供聚焦强调边框反馈与轻量阴影；移动端（`< 900px`）保留原单手友好的抽屉、长按菜单与响应式两级设置体验。
 
 ---
 
@@ -11,38 +21,33 @@
 - **Edge Gateway**（FastAPI + SQLite WAL `hub.db`）：统一负责多用户鉴权、RBAC 节点隔离、静态前端托管（Web / PWA），以及 `/api/v2/nodes/{node_id}/*` 与 `/ws/v2/nodes/{node_id}/events` 的透明反向代理。
 - **Node Agent**（无状态 FastAPI 服务）：仅在内网 / Tailscale 监听，不保存任何用户密码或会话凭证，所有请求强制验证网关 HMAC-SHA256 60 秒防重放签名头。
 - **反代限流安全**：支持在本地反向代理（如 Cloudflare Tunnel `127.0.0.1`）后安全解析 `CF-Connecting-IP` / `X-Forwarded-For` 作为登录失败计数键，同时拒绝直连请求伪造转发头绕过限流。
+- **双渠道精简状态通知（Discord + ntfy）**：网关原生支持 Discord Webhook 与 ntfy（含 `ntfy_token` 鉴权及 `ntfy_nodes` 节点过滤），在任务达标完成、等待审批/`ask_question` 超时或异常中断时发送分级状态推送，绝不透传敏感对话正文。
 
 ### 2. 多用户认证、双通道会话与单文件签名 Ticket
 - 密码采用每用户随机盐 **`scrypt`** 哈希 + `hmac.compare_digest` 恒定时间比对，内置登录失败限流锁定。
 - 短时效 Access Token + 可撤销 / 轮换 Refresh Token（含复用检测并吊销全会话）：Web 端走同源 `HttpOnly; SameSite=Lax` Cookie，原生端使用 `FlutterSecureStorage` + `Authorization: Bearer`。
 - 下载与流式外链走 **600 秒**（10 分钟）单节点单文件一次性签名 Ticket，彻底消除 URL 明文 Token。
 
-### 3. Per-Connection 实时订阅与官方库只读边界
-- **按需增量事件流**：`SessionEventHub` 按连接订阅的 `session_id` 增量追踪 `transcript.jsonl` 字节偏移，不长期持有文件句柄，支持断线自动重连与 `since_step` 补发，多设备并发互不串屏。
-- **严格只读官方 DB**：对官方 `conversation_summaries.db` 全程使用 SQLite 只读 URI（`?mode=ro`）；归档与删除仅写独立 `archive_file`，绝不破坏官方主库。
-- **双平台真实控制**：Windows 端通过异步 Connect-RPC 与 `language_server` 交互，Steam Deck 端托管 `agy` 子进程组（PGID）并支持 `SIGTERM` / `SIGKILL` 可靠打断。
-- **智能默认会话与项目呼吸灯**：进入应用或切换节点时优先自动打开正在运行的对话；若无运行中会话，则按最近修改时间打开最活跃的对话；侧边栏折叠项目标题旁支持实时绿色呼吸灯（及多并发数量角标）直观提示运行中任务，并在重连、切回前台与切换节点时自动重探节点在线状态。
+### 3. Per-Connection 实时订阅、正向智能滚动与官方库只读边界
+- **无损增量事件流**：`SessionEventHub` 按连接订阅的 `session_id` 优先增量追踪完整 `transcript_full.jsonl`（旧会话自动回退 `transcript.jsonl`），不长期持有文件句柄，支持断线自动重连与 `since_step` 补发，多设备并发互不串屏。
+- **正向流式布局与智能阅读锚点**：聊天列表采用正向流式布局，发送新消息自动滚底，接收长 AI 回复或流式输出时保持停留在回复开头不抢夺视野，翻看历史时右下角浮现「有新消息 ↓」直达入口。
+- **严格只读官方 DB 与原生会话同步**：对官方 `conversation_summaries.db` 全程使用 SQLite 只读 URI（`?mode=ro`）；支持原生重命名、与桌面端双向同步归档/召回及永久清理。
+- **双平台真实控制与原生 Automations**：Windows 端通过异步 Connect-RPC 与 `language_server` 交互，Steam Deck 端托管 `agy` 子进程组（PGID）并支持可靠打断；内置原生 Automations 自动化管理面板与侧栏按项目/按活跃分组切换、运行呼吸灯。
 
-### 4. 四维 Diff 体系与桌面级协同审查
-- **对话流每轮内嵌 Diff**：在每轮产出文件修改的 AI 回复末尾自动挂载 `本轮修改` 可展开卡片，直观还原桌面端按轮次追踪改动体验；
-- **底部常驻最新修改栏**：输入框上方悬浮 `最新修改` 条，无需上翻聊天记录即可一键展开刚才的修改；
-- **单步工具胶囊跳转**：点击消息内的 `edit: ...` / `write: ...` 胶囊，直接定位到该单步（`单步 #N`）的变更详情；
-- **全量变更与多仓库 Git 审查**：`+` 号菜单进入 `ChangeReviewSheet`，支持在 `单步 #N` / `本轮修改` / `最新修改` / `全部修改` 四档范围间自由切换，提供 CJK 句词级行内对比、逐段批注组装以及本地 Git 仓库 `uncommitted / HEAD` Diff。
-- **配套工作区能力**：受控文本轻编辑（带 `mtime` 并发冲突 409 保护）、持久化每会话消息队列（`queue` / `immediate` 双模式、插队与暂停）、任务进度条（`update_steps` / `update_focus`）、交互式 `ask_question` 卡片、工具完整输入输出查看及会话产物浏览器（`/artifacts`）。
+### 4. 四维 Diff 体系、多格式预览与远程终端
+- **四维变更审查**：对话流每轮内嵌 `本轮修改` 卡片、输入框上方常驻 `最新修改` 栏、消息内单步工具胶囊直达 `单步 #N`，以及 `ChangeReviewSheet` 四档切换（含 CJK 句词级对比、逐段批注组装与多仓库 Git Diff）。
+- **多格式工作区预览**：支持代码高亮、受控文本轻编辑（`mtime` 409 并发冲突保护）、HTML/HTM 沙箱交互预览、`<agent-embed>` 内联卡片、Web PDF 同源内嵌预览以及纯标准库 `.docx` / `.xlsx` / `.pptx` 转 Markdown 只读预览。
+- **内嵌远程终端**：桌面端右侧工作区与移动端独立终端页提供基于 `xterm` 的 WebSocket PTY 实时终端。
+- **配套协同能力**：持久化每会话消息队列（`queue` / `immediate` 双模式）、弱网离线待发区自动补发、任务进度条与实时耗时计时、快捷指令抽屉、交互式 `ask_question` 直发卡片及会话产物浏览器（`/artifacts`）。
 
 ### 5. 受控文件沙箱与 Windows 映射驱动器兼容
 - 所有目录浏览、文本读写、流式媒体与 Git 探针强制限定在 `RootRegistry`（`root_id` + 敏感黑名单 + `\x00` 二进制 415 嗅探），严禁访问凭据、数据库与签名密钥（`.env`、`.ssh`、`key.properties`、`*.jks` 等）。
-- **映射网络驱动器原生兼容**：针对 Windows 下 RaiDrive 等 WebDAV/网络映射盘符（如 `Z:\`），在暴露给客户端的工作区根目录清单中保留原始盘符路径（`_client_paths`），同时在服务端内部安全映射到实际物理路径，解决点击链接匹配失败的问题。
+- **映射网络驱动器原生兼容**：针对 Windows 下 RaiDrive 等 WebDAV/网络映射盘符（如 `Z:\`），在暴露给客户端的工作区根目录清单中保留原始盘符路径（`_client_paths`），同时在服务端内部安全映射到实际物理路径。
 
-### 6. 全平台客户端打磨（Android 原生 / 平板 / iOS PWA / Web）
-- **Android 原生深度集成**：
-  - 系统 `DownloadManager` 托管下载（支持漫游网络与通知栏实时进度，文件直接落入公共 `Downloads`）；
-  - 工作区音视频免预缓存直接通过签名流 URI 拉起手机系统播放器（`openRemoteMedia`），图片应用内秒开缩放预览并支持右上角一键拉起系统相册；
-  - 前台运行状态常驻通知（`AgentStatusService`）与后台完成 / `ask_question` 震动提醒；
-  - 接收外部 App 系统分享内容（`SEND` / `SEND_MULTIPLE`）与系统相机拍照直传。
-- **Android 平板与宽屏响应式布局**：`>= 900dp` 启用可折叠常驻左侧边栏（`296px`）、`840px` 居中阅读列、`1080px` 工作区底部弹窗约束及横屏软键盘紧凑输入模式。
-- **iOS PWA 专属优化**：`180×180` 24-bit 纯白底主屏幕高清图标（`apple-touch-icon.png`）、随系统明暗色切换的启动过渡屏、`viewport-fit=cover` 刘海/灵动岛安全区适配、Safari 同手势帧防弹窗拦截及 iPhone SE3 (`375px`) 窄屏防溢出保护。
-- **排版与数学渲染**：内置 `LatexMathConverter` 自动将行内（`$...$`、`\( ... \)`）与块级（`$$...$$`、`\[ ... \]`）LaTeX 数学公式转译为清晰 Unicode 数学符号并跳过代码块与货币数字；提供 4 款自托管按需加载字体与 6 套 Catppuccin / Nord 明暗主题。
+### 6. 全平台客户端打磨（Web 桌面 / Android 原生 / 平板 / iOS PWA）
+- **Android 原生深度集成**：系统 `DownloadManager` 托管下载、工作区音视频免预缓存签名流直连系统播放器（`openRemoteMedia`）、前台运行常驻通知（`AgentStatusService`）、后台完成与提问震动提醒、接收系统分享内容与相机拍照直传。
+- **iOS PWA 专属优化**：`180×180` 纯白底主屏幕高清图标、随系统明暗色切换的启动过渡屏、`viewport-fit=cover` 安全区适配及小屏防溢出保护。
+- **排版与数学渲染**：内置 `LatexMathConverter` 将行内与块级 LaTeX 数学公式转译为标准 Unicode 符号；提供中文与英日（`Inter`、`BIZ UDP 黑体`、`日文明朝体` 等）多款自托管按需加载开源字体，以及 5 大分类响应式设置中心。
 
 ---
 
@@ -56,35 +61,38 @@ agy_mobile_app/
 ├── ios/                           # iOS 工程与 AppIcon 图集
 ├── lib/
 │   ├── core/
-│   │   ├── config/                # ServerConfig、ComposerPrefs、ResponsiveLayout 断点约束
+│   │   ├── config/                # ServerConfig、ComposerPrefs、ResponsiveLayout（三栏桌面断点）、AppUpdateService
 │   │   ├── network/               # ApiClient（Dio + 401 Refresh 拦截器 + Ticket）、TokenStore、双端适配器
 │   │   ├── platform/              # PlatformBridge（Web/IO）与 AndroidNativeBridge（下载器/流媒体/通知/相机/分享）
 │   │   ├── realtime/              # NodeEventSocket（WS 订阅、心跳、指数退避重连）
-│   │   ├── theme/                 # AppColors、AppFonts、FontLoaderService 与 ThemeProvider
-│   │   └── utils/                 # FileUtils、LatexMathConverter（LaTeX 数学公式转 Unicode）
+│   │   ├── theme/                 # AppColors（三层色阶）、AppFonts（按需字体）、FontLoaderService 与 ThemeProvider
+│   │   └── utils/                 # FileUtils、DurationUtils、LatexMathConverter（LaTeX 转 Unicode）
 │   ├── features/
 │   │   ├── auth/                  # AuthController & 登录页面
-│   │   ├── chat/                  # MessageCard、MarkdownMessageBody、代码高亮块、BottomInputBar、队列与步骤栏
-│   │   ├── hub/                   # HubController、HomeScreen、下载进度弹窗
-│   │   ├── sessions/              # QuotaDrawer（置顶/搜索/折叠配额/项目树）与新建会话弹窗
-│   │   └── workspace/             # WorkspaceFilePicker、FileViewerSheet、ChangeReviewSheet、Artifacts 与工具详情
+│   │   ├── automations/           # 原生 Automations 自动化管理面板
+│   │   ├── chat/                  # MessageCard、ChatScrollPolicy、MarkdownMessageBody、BottomInputBar、队列与步骤栏
+│   │   ├── hub/                   # HubController、HomeScreen（三栏桌面工作台 & 移动壳）、下载进度弹窗
+│   │   ├── sessions/              # QuotaDrawer（品牌顶栏/分组切换/可展开多模型配额/项目树）、归档与新建会话弹窗
+│   │   ├── settings/              # 响应式 5 分类设置中心（桌面居中分栏弹窗 / 移动两级页）
+│   │   ├── terminal/              # xterm 远程 WebSocket PTY 终端
+│   │   └── workspace/             # WorkspaceFilePicker、FileViewerSheet（HTML/PDF/Office）、ChangeReviewSheet、Artifacts
 │   ├── models/                    # 强类型模型（对齐后端 Pydantic schemas）
 │   └── main.dart                  # 应用入口（edgeToEdge 与主题注入）
 ├── server/
 │   ├── agy_hub/
-│   │   ├── __init__.py            # 统一后端版本号（2.1.2）
-│   │   ├── common/                # Schemas、scrypt/HMAC/Ticket、RootRegistry 沙箱、按轮次 Diff、产物检索与 Transcript 解析
-│   │   ├── gateway/               # Edge Gateway App、hub.db、AuthService（含反代 IP 提取）、NodeRegistry、反代、CLI
-│   │   └── agent/                 # Node Agent App、HMAC 验签、SessionEventHub、消息队列、Windows/Deck Provider
+│   │   ├── __init__.py            # 统一后端版本号（2.4.0）
+│   │   ├── common/                # Schemas、scrypt/HMAC/Ticket、RootRegistry 沙箱、Office 预览、按轮次 Diff、Transcript 解析
+│   │   ├── gateway/               # Edge Gateway App、hub.db、AuthService、NodeRegistry、Discord/ntfy 通知、反代、CLI
+│   │   └── agent/                 # Node Agent App、HMAC 验签、SessionEventHub、PTY 终端、Automations、Windows/Deck Provider
 │   ├── deploy/                    # systemd 单元模板与 Windows Task Scheduler 注册脚本
-│   ├── tests/                     # pytest 单元与端到端测试套件（10 个测试模块）
+│   ├── tests/                     # pytest 单元与端到端测试套件
 │   ├── gateway_config.example.json
 │   ├── agent_config.example.json
 │   ├── pyproject.toml
 │   └── server.py                  # 统一 CLI 入口（gateway / agent / user）
-├── test/                          # Flutter 单元与组件测试套件（4 个测试文件）
-├── web/                           # Web / iOS PWA 入口（apple-touch-icon、自适应启动页、manifest.json）
-├── pubspec.yaml                   # Flutter 工程配置（v2.1.2+5000）
+├── test/                          # Flutter 单元与组件测试套件（110+ 测试用例）
+├── web/                           # Web / iOS PWA 入口（apple-touch-icon、Graphite/Stone 自适应启动页、manifest.json）
+├── pubspec.yaml                   # Flutter 工程配置（v2.4.0+5022）
 ├── README.md
 ├── CHANGELOG.md
 └── HANDOVER.md
@@ -101,7 +109,7 @@ cd server
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 
-# 复制占位符配置并填入真实高熵密钥（>= 24 字符）和内网/Tailscale 节点地址
+# 复制占位符配置并填入真实高熵密钥（>= 24 字符）、内网/Tailscale 节点地址及可选 Discord/ntfy 通知配置
 copy gateway_config.example.json gateway_config.json
 copy agent_config.example.json agent_config.json
 
@@ -140,15 +148,15 @@ flutter analyze --no-fatal-infos
 
 # 运行 Flutter 全量测试与后端 pytest
 flutter test
-.\server\.venv\Scripts\pytest.exe server\tests -v
+.\server\.venv\Scripts\python.exe -m pytest server\tests -q
 
 # 构建 Web / PWA 生产产物（Gateway 自动优先挂载 ../build/web）
-flutter build web --release --no-tree-shake-icons
+flutter build web --release --dart-define=APP_VERSION=v2.4.0+5022
 ```
 
 ### 4. Android APK 云端构建（GitHub Actions）
 
-- 工作流位置：[build-android.yml](.github/workflows/build-android.yml)，支持在 GitHub Actions 页面一键触发（`workflow_dispatch`）或推送 `v*` 标签自动发布 Release，仅编译现代设备适用的单一 **`android-arm64`** 正式 APK（输出 `agy-remote-v2.1.2-bXXXX.apk` 与 `SHA256SUMS.txt`），构建号按 `5000 + GITHUB_RUN_NUMBER` 自动递增以确保可无损覆盖升级。
+- 工作流位置：[build-android.yml](.github/workflows/build-android.yml)，支持在 GitHub Actions 页面一键触发（`workflow_dispatch`）或推送 `v*` 标签自动发布 Release，仅编译现代设备适用的单一 **`android-arm64`** 正式 APK（输出 `agy-remote-v2.4.0-bXXXX.apk` 与 `SHA256SUMS.txt`），构建号按 `5000 + GITHUB_RUN_NUMBER` 自动递增以确保可无损覆盖升级。
 - 仓库 `Settings -> Secrets and variables -> Actions` 可选配置：
   - `ANDROID_KEYSTORE_BASE64`：`.jks` / `.keystore` 文件的 Base64 编码字符串
   - `ANDROID_KEYSTORE_PASSWORD`：Keystore 密码

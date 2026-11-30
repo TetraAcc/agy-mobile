@@ -41,6 +41,9 @@ class GatewayConfig(BaseModel):
     lockout_seconds: int = Field(default=900, ge=10, le=86400)
     probe_interval_seconds: float = Field(default=5.0, ge=1.0, le=300.0)
     discord_webhook_url: str = ""
+    ntfy_url: str = ""
+    ntfy_token: str = ""
+    ntfy_nodes: list[str] = Field(default_factory=list)
     notify_min_run_seconds: float = Field(default=15.0, ge=0.0, le=3600.0)
     notify_ask_question_delay_seconds: float = Field(default=10.0, ge=1.0, le=600.0)
     notify_poll_interval_seconds: float = Field(default=4.0, ge=0.5, le=60.0)
@@ -54,6 +57,24 @@ class GatewayConfig(BaseModel):
         if cleaned and not (cleaned.startswith("https://") or cleaned.startswith("http://")):
             raise ValueError("discord_webhook_url must start with https:// or http://")
         return cleaned
+
+    @field_validator("ntfy_url")
+    @classmethod
+    def _check_ntfy_url(cls, value: str) -> str:
+        cleaned = (value or "").strip().rstrip("/")
+        if cleaned and not (cleaned.startswith("https://") or cleaned.startswith("http://")):
+            raise ValueError("ntfy_url must start with https:// or http://")
+        return cleaned
+
+    @field_validator("ntfy_token")
+    @classmethod
+    def _normalize_ntfy_token(cls, value: str) -> str:
+        return (value or "").strip()
+
+    @field_validator("ntfy_nodes")
+    @classmethod
+    def _normalize_ntfy_nodes(cls, value: list[str]) -> list[str]:
+        return [node.strip() for node in value if node and node.strip()]
 
     @field_validator("signing_secret")
     @classmethod

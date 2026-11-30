@@ -64,6 +64,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   final GlobalKey _chatListViewportKey = GlobalKey(debugLabel: 'chat_list_viewport');
 
   bool _showScrollToBottom = false;
+  bool _isChatScrolledFromTop = false;
   bool _hasUnreadNewMessages = false;
   String? _firstUnreadMessageId;
   int _scrollOpSeq = 0;
@@ -306,13 +307,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     if (m == null) return;
     final extentAfter = (m.maxScrollExtent - m.pixels).clamp(0.0, double.infinity);
     final nextShow = extentAfter > 120.0;
+    final nextScrolled = m.pixels > 4.0;
     final shouldClearUnread = extentAfter <= 48.0 && _hasUnreadNewMessages;
-    if (nextShow == _showScrollToBottom && !shouldClearUnread) return;
+    if (nextShow == _showScrollToBottom &&
+        nextScrolled == _isChatScrolledFromTop &&
+        !shouldClearUnread) {
+      return;
+    }
 
     void apply() {
       if (!mounted) return;
       setState(() {
         _showScrollToBottom = nextShow;
+        _isChatScrolledFromTop = nextScrolled;
         if (shouldClearUnread) {
           _hasUnreadNewMessages = false;
           _firstUnreadMessageId = null;
@@ -2344,7 +2351,245 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       archivedSessionsCount: hubState.archivedSessionsCount,
       onOpenSettings: () => _showSettingsDialog(),
       onOpenAccountSettings: () => _showSettingsDialog(initialCategory: SettingsCategory.account),
+      onCollapseSidebar: isPermanent
+          ? () => setState(() => _isSidebarCollapsed = true)
+          : null,
       hasAppUpdate: _availableAppUpdate != null,
+    );
+  }
+
+  String _resolveActiveProjectName(HubState hubState) {
+    final sid = hubState.activeSessionId;
+    if (sid.isEmpty) return '';
+    for (final entry in hubState.projects.entries) {
+      if (entry.value.any((s) => s.id == sid)) {
+        return entry.key;
+      }
+    }
+    return '';
+  }
+
+  Widget _buildDesktopSessionHeader({
+    required BuildContext context,
+    required HubState hubState,
+    required bool isDark,
+    required bool canUseTerminal,
+    required bool useSideWorkspacePanel,
+  }) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final projectName = _showAutomationsView ? '' : _resolveActiveProjectName(hubState);
+    final hasWorkspaceContent =
+        useSideWorkspacePanel && (canUseTerminal || _sidePreviewFile != null);
+    final terminalBgActive = _terminalMounted && !(_rightPanelOpen && _rightPanelTab == 1);
+
+    return AnimatedContainer(
+      key: const ValueKey('desktop_session_header'),
+      duration: const Duration(milliseconds: 160),
+      height: ResponsiveLayout.desktopHeaderHeight,
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkBg : AppColors.lightBg,
+        border: Border(
+          bottom: BorderSide(
+            color: (_isChatScrolledFromTop || _showAutomationsView)
+                ? borderColor
+                : Colors.transparent,
+            width: 0.8,
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          if (_isSidebarCollapsed) ...[
+            IconButton(
+              key: const ValueKey('desktop_expand_sidebar_btn'),
+              tooltip: '展开侧边栏',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              padding: EdgeInsets.zero,
+              icon: Icon(Icons.menu_rounded, size: 20, color: textSecondary),
+              onPressed: () => setState(() => _isSidebarCollapsed = false),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    _showAutomationsView ? '自动化任务' : hubState.activeSessionTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.2,
+                      color: textPrimary,
+                    ),
+                  ),
+                ),
+                if (projectName.isNotEmpty) ...[
+                  const SizedBox(width: 10),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 180),
+                    child: Text(
+                      projectName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w400,
+                        color: textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+                if (!hubState.isConnected) ...[
+                  const SizedBox(width: 10),
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: hubState.isConnecting
+                          ? AppColors.statusAmber(isDark)
+                          : AppColors.statusRed(isDark),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    hubState.isConnecting ? '连接中...' : '未连接',
+                    style: TextStyle(fontSize: 12, color: textSecondary),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          if (_isSidebarCollapsed) ...[
+            _buildNodeSwitchButton(context, hubState, isDark),
+            const SizedBox(width: 4),
+          ],
+          if (!_showAutomationsView && hubState.activeSessionId.isNotEmpty) ...[
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: Icon(
+                _isChatSearching ? Icons.search_off_rounded : Icons.search_rounded,
+                size: 19,
+                color: _isChatSearching ? primary : textSecondary,
+              ),
+              tooltip: '搜索对话内容',
+              onPressed: () {
+                if (_isChatSearching) {
+                  _closeChatSearch();
+                } else {
+                  setState(() => _isChatSearching = true);
+                }
+              },
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: Icon(Icons.auto_awesome_mosaic_outlined, size: 19, color: textSecondary),
+              tooltip: '会话文档 (Artifacts)',
+              onPressed: _openSessionArtifacts,
+            ),
+          ],
+          if (hasWorkspaceContent) ...[
+            const SizedBox(width: 4),
+            Tooltip(
+              message: _rightPanelOpen ? '收起右侧工作区' : '展开右侧工作区（文件预览 / 远程终端）',
+              child: InkWell(
+                key: const ValueKey('desktop_workspace_toggle_btn'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: () {
+                  if (_rightPanelOpen) {
+                    setState(() => _rightPanelOpen = false);
+                  } else if (_sidePreviewFile != null && _rightPanelTab == 0) {
+                    setState(() => _rightPanelOpen = true);
+                  } else if (canUseTerminal) {
+                    _openTerminalPanel(hubState);
+                  } else {
+                    setState(() {
+                      _rightPanelOpen = true;
+                      _rightPanelTab = 0;
+                    });
+                  }
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: _rightPanelOpen
+                        ? primary.withValues(alpha: isDark ? 0.14 : 0.10)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: _rightPanelOpen
+                          ? primary.withValues(alpha: isDark ? 0.38 : 0.34)
+                          : borderColor,
+                      width: 0.9,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Icon(
+                            Icons.vertical_split_rounded,
+                            size: 16,
+                            color: _rightPanelOpen ? primary : textSecondary,
+                          ),
+                          if (terminalBgActive)
+                            Positioned(
+                              right: -2,
+                              top: -2,
+                              child: Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: _terminalLive
+                                      ? AppColors.statusGreen(isDark)
+                                      : AppColors.statusAmber(isDark),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '工作区',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: _rightPanelOpen ? primary : textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ] else if (canUseTerminal) ...[
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: '远程终端 (PTY)',
+              icon: Icon(
+                Icons.terminal_rounded,
+                size: 19,
+                color: _mobileTerminalOpen ? primary : textSecondary,
+              ),
+              onPressed: () => _openTerminalPanel(hubState),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -2490,6 +2735,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       },
       child: Scaffold(
         key: _scaffoldKey,
+        backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
         drawer: usePermanentSidebar
             ? null
             : _buildSidebar(hubState, hubNotifier, themeState, isDark, isPermanent: false),
@@ -2501,195 +2747,133 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           unawaited(_refreshAutomationsCount());
         }
       },
-      appBar: AppBar(
-        backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        leading: usePermanentSidebar
-            ? IconButton(
-                tooltip: _isSidebarCollapsed ? '展开侧边栏' : '收起侧边栏',
-                icon: Icon(
-                  _isSidebarCollapsed ? Icons.menu_rounded : Icons.menu_open_rounded,
-                  size: 21,
-                ),
-                onPressed: () {
-                  setState(() => _isSidebarCollapsed = !_isSidebarCollapsed);
-                },
-              )
-            : null,
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(0.5),
-          child: Container(
-            height: 0.5,
-            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-          ),
-        ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              _showAutomationsView ? 'Automations 自动化' : hubState.activeSessionTitle,
-              style: TextStyle(
-                fontSize: 14.5,
-                fontWeight: FontWeight.w600,
-                color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            if (!hubState.isConnected)
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: hubState.isConnecting
-                            ? AppColors.statusAmber(isDark)
-                            : AppColors.statusRed(isDark),
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      hubState.isConnecting ? '事件流连接中...' : '未连接',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                      ),
-                    ),
-                  ],
+      appBar: usePermanentSidebar
+          ? null
+          : AppBar(
+              backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+              elevation: 0,
+              scrolledUnderElevation: 0,
+              bottom: PreferredSize(
+                preferredSize: const Size.fromHeight(0.5),
+                child: Container(
+                  height: 0.5,
+                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
                 ),
               ),
-          ],
-        ),
-        actions: [
-          _buildNodeSwitchButton(context, hubState, isDark),
-          if (!_showAutomationsView && hubState.activeSessionId.isNotEmpty) ...[
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              icon: Icon(_isChatSearching ? Icons.search_off_rounded : Icons.search_rounded, size: 20),
-              tooltip: '搜索对话内容',
-              onPressed: () {
-                if (_isChatSearching) {
-                  _closeChatSearch();
-                } else {
-                  setState(() => _isChatSearching = true);
-                }
-              },
-            ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.auto_awesome_mosaic_outlined, size: 20),
-              tooltip: '会话文档 (Artifacts)',
-              onPressed: _openSessionArtifacts,
-            ),
-          ],
-          if (canUseTerminal)
-            Builder(
-              builder: (context) {
-                final terminalExpanded = (useSideWorkspacePanel && _rightPanelOpen && _rightPanelTab == 1) ||
-                    (!useSideWorkspacePanel && _mobileTerminalOpen);
-                final terminalBgActive = _terminalMounted && !terminalExpanded;
-                return IconButton(
-                  visualDensity: VisualDensity.compact,
-                  icon: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Icon(
-                        Icons.terminal_rounded,
-                        size: 20,
-                        color: terminalExpanded
-                            ? Theme.of(context).colorScheme.primary
-                            : null,
-                      ),
-                      if (terminalBgActive)
-                        Positioned(
-                          right: -2,
-                          top: -2,
-                          child: Container(
-                            width: 7,
-                            height: 7,
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _showAutomationsView ? '自动化任务' : hubState.activeSessionTitle,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (!hubState.isConnected)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: _terminalLive ? Colors.greenAccent : AppColors.statusAmber(isDark),
-                              border: Border.all(
-                                color: isDark ? AppColors.darkBg : AppColors.lightBg,
-                                width: 1.2,
-                              ),
+                              color: hubState.isConnecting
+                                  ? AppColors.statusAmber(isDark)
+                                  : AppColors.statusRed(isDark),
                             ),
                           ),
-                        ),
-                    ],
-                  ),
-                  tooltip: terminalExpanded
-                      ? '收起终端（后台保持运行）'
-                      : (terminalBgActive
-                          ? (_terminalLive ? '展开后台终端（运行中）' : '展开后台终端（已断开）')
-                          : '远程终端 (PTY)'),
-                  onPressed: () => _openTerminalPanel(hubState),
-                );
-              },
-            ),
-          if (useSideWorkspacePanel && _sidePreviewFile != null && !_rightPanelOpen)
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.vertical_split_rounded, size: 20),
-              tooltip: '展开右侧文件预览',
-              onPressed: () {
-                setState(() {
-                  _rightPanelOpen = true;
-                  _rightPanelTab = 0;
-                });
-              },
-            ),
-          if (usePermanentSidebar) ...[
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              icon: Icon(isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 20),
-              tooltip: isDark ? '切换为日间模式' : '切换为夜间模式',
-              onPressed: () {
-                HapticFeedback.lightImpact();
-                ref.read(themeProvider.notifier).setDarkMode(!isDark);
-              },
-            ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              icon: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  const Icon(Icons.settings_outlined),
-                  if (_availableAppUpdate != null)
-                    Positioned(
-                      right: -2,
-                      top: -2,
-                      child: Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.redAccent,
-                          border: Border.all(
-                            color: isDark ? AppColors.darkBg : AppColors.lightBg,
-                            width: 1.2,
+                          const SizedBox(width: 5),
+                          Text(
+                            hubState.isConnecting ? '事件流连接中...' : '未连接',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                            ),
                           ),
-                        ),
+                        ],
                       ),
                     ),
                 ],
               ),
-              tooltip: _availableAppUpdate != null
-                  ? '通用设置（有新版本 v${_availableAppUpdate!.latestVersion}）'
-                  : '通用设置',
-              onPressed: () => _showSettingsDialog(),
+              actions: [
+                _buildNodeSwitchButton(context, hubState, isDark),
+                if (!_showAutomationsView && hubState.activeSessionId.isNotEmpty) ...[
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(_isChatSearching ? Icons.search_off_rounded : Icons.search_rounded, size: 20),
+                    tooltip: '搜索对话内容',
+                    onPressed: () {
+                      if (_isChatSearching) {
+                        _closeChatSearch();
+                      } else {
+                        setState(() => _isChatSearching = true);
+                      }
+                    },
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.auto_awesome_mosaic_outlined, size: 20),
+                    tooltip: '会话文档 (Artifacts)',
+                    onPressed: _openSessionArtifacts,
+                  ),
+                ],
+                if (canUseTerminal)
+                  Builder(
+                    builder: (context) {
+                      final terminalExpanded = _mobileTerminalOpen;
+                      final terminalBgActive = _terminalMounted && !terminalExpanded;
+                      return IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Icon(
+                              Icons.terminal_rounded,
+                              size: 20,
+                              color: terminalExpanded
+                                  ? Theme.of(context).colorScheme.primary
+                                  : null,
+                            ),
+                            if (terminalBgActive)
+                              Positioned(
+                                right: -2,
+                                top: -2,
+                                child: Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: _terminalLive
+                                        ? AppColors.statusGreen(isDark)
+                                        : AppColors.statusAmber(isDark),
+                                    border: Border.all(
+                                      color: isDark ? AppColors.darkBg : AppColors.lightBg,
+                                      width: 1.2,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        tooltip: terminalExpanded
+                            ? '收起终端（后台保持运行）'
+                            : (terminalBgActive
+                                ? (_terminalLive ? '展开后台终端（运行中）' : '展开后台终端（已断开）')
+                                : '远程终端 (PTY)'),
+                        onPressed: () => _openTerminalPanel(hubState),
+                      );
+                    },
+                  ),
+              ],
             ),
-          ],
-        ],
-      ),
       body: Stack(
         children: [
           Row(
@@ -2697,10 +2881,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               if (showPermanentSidebar)
                 _buildSidebar(hubState, hubNotifier, themeState, isDark, isPermanent: true),
           Expanded(
-            child: _showAutomationsView
-                ? _buildAutomationsBody(hubState, isDark)
-                : Column(
+            child: Column(
               children: [
+                if (usePermanentSidebar)
+                  _buildDesktopSessionHeader(
+                    context: context,
+                    hubState: hubState,
+                    isDark: isDark,
+                    canUseTerminal: canUseTerminal,
+                    useSideWorkspacePanel: useSideWorkspacePanel,
+                  ),
+                Expanded(
+                  child: _showAutomationsView
+                      ? _buildAutomationsBody(hubState, isDark)
+                      : Column(
+                          children: [
           if (hubState.nodePowerStatus != null && hubState.nodePowerStatus!.enabled)
             NodePowerBanner(
               nodeName: hubState.currentNode?.name ?? hubState.selectedNodeId,
@@ -3202,6 +3397,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 ? () => _showModelPicker(hubState, hubNotifier, isDark)
                 : null,
           ),
+                          ],
+                        ),
+                ),
               ],
             ),
           ),
@@ -3266,8 +3464,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   }) {
     final effectiveTab = (!canUseTerminal && _rightPanelTab == 1) ? 0 : _rightPanelTab;
     final primary = Theme.of(context).colorScheme.primary;
-    final bgColor = isDark ? const Color(0xFF111216) : Colors.white;
-    final headerBg = isDark ? const Color(0xFF16181E) : const Color(0xFFF6F7F9);
+    final bgColor = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final headerBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final previewFileName = _sidePreviewFile?.data.name ?? '';
 
@@ -3341,36 +3539,49 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     return Container(
       decoration: BoxDecoration(
         color: bgColor,
-        border: Border(left: BorderSide(color: borderColor, width: 0.5)),
+        border: Border(left: BorderSide(color: borderColor, width: 0.8)),
       ),
       child: Column(
         children: [
           Container(
-            height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            height: ResponsiveLayout.desktopHeaderHeight,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
               color: headerBg,
-              border: Border(bottom: BorderSide(color: borderColor, width: 0.5)),
+              border: Border(bottom: BorderSide(color: borderColor, width: 0.8)),
             ),
             child: Row(
               children: [
-                buildTabChip(
-                  tabIndex: 0,
-                  icon: Icons.description_outlined,
-                  label: previewFileName.isEmpty
-                      ? '文件预览'
-                      : '预览 · ${previewFileName.length > 14 ? '${previewFileName.substring(0, 13)}…' : previewFileName}',
-                ),
-                if (canUseTerminal) ...[
-                  const SizedBox(width: 6),
-                  buildTabChip(
-                    tabIndex: 1,
-                    icon: Icons.terminal_rounded,
-                    label: '远程终端',
-                    showStatusDot: _terminalMounted,
-                    statusLive: _terminalLive,
+                Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: isDark ? AppColors.darkBg : AppColors.lightBg,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: borderColor, width: 0.8),
                   ),
-                ],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      buildTabChip(
+                        tabIndex: 0,
+                        icon: Icons.description_outlined,
+                        label: previewFileName.isEmpty
+                            ? '文件预览'
+                            : '预览 · ${previewFileName.length > 14 ? '${previewFileName.substring(0, 13)}…' : previewFileName}',
+                      ),
+                      if (canUseTerminal) ...[
+                        const SizedBox(width: 2),
+                        buildTabChip(
+                          tabIndex: 1,
+                          icon: Icons.terminal_rounded,
+                          label: '远程终端',
+                          showStatusDot: _terminalMounted,
+                          statusLive: _terminalLive,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
                 const Spacer(),
                 if (_terminalMounted && canUseTerminal)
                   IconButton(

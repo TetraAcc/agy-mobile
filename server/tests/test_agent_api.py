@@ -849,3 +849,113 @@ def test_base_scan_recent_transcript_filters_model_placeholders(tmp_path: Path) 
     scanned = provider._scan_recent_transcript_models_sync()
     assert "MODEL_PLACEHOLDER_M319" not in scanned
     assert scanned == ["gemini-3.8-flash-medium"]
+
+
+async def test_deck_reap_ignores_stopped_or_superseded_interrupted_errors(tmp_path: Path) -> None:
+    from agy_hub.agent.config import AgentConfig
+    from agy_hub.common.sandbox import RootRegistry
+
+    sid = "ffffffff-ffff-4fff-8fff-fffffffffff1"
+    cfg = AgentConfig(
+        platform="deck",
+        internal_secret=TEST_INTERNAL_SECRET,
+        brain_dir=str(tmp_path / "b"),
+        db_path=str(tmp_path / "d.db"),
+        default_workspace=str(tmp_path),
+    )
+    provider = DeckEngineProvider(cfg, RootRegistry())
+
+    class _FakeProc:
+        def __init__(self, pid: int, returncode: int | None, stderr_bytes: bytes) -> None:
+            self.pid = pid
+            self.returncode = returncode
+            self._stderr = stderr_bytes
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"", self._stderr
+
+    interrupted_err = (
+        b"warning: --mode auto is not available for this account; continuing in the default mode.\n"
+        b"error: interrupted\n"
+    )
+
+    # 1. Process stopped intentionally via _stopped_procs must NOT record synthetic error
+    p_stopped = _FakeProc(101, 1, interrupted_err)
+    provider._running_procs[sid] = p_stopped  # type: ignore[assignment]
+    provider._stopped_procs.add(p_stopped)  # type: ignore[arg-type]
+    await provider._reap_managed_process([sid], p_stopped)  # type: ignore[arg-type]
+    assert provider.get_synthetic_error_steps(sid) == []
+
+    # 2. Superseded process exiting after a newer running proc started must NOT record error
+    p_old = _FakeProc(102, 1, interrupted_err)
+    p_new = _FakeProc(103, None, b"")
+    provider._running_procs[sid] = p_new  # type: ignore[assignment]
+    await provider._reap_managed_process([sid], p_old)  # type: ignore[arg-type]
+    assert provider.get_synthetic_error_steps(sid) == []
+
+    # 3. Even if _recent_cli_errors had a stale entry, running managed proc hides it
+    provider._recent_cli_errors[sid] = ("2026-11-30T03:05:35Z", "stale err")
+    assert provider.get_synthetic_error_steps(sid) == []
+
+    # 4. Real failure when idle strips noisy mode warning prefix
+    provider._running_procs.pop(sid, None)
+    provider._recent_cli_errors.clear()
+    p_real_fail = _FakeProc(
+        104,
+        1,
+        b"warning: --mode auto is not available for this account; continuing in the default mode.\n"
+        b"error: authentication expired\n",
+    )
+    provider._running_procs[sid] = p_real_fail  # type: ignore[assignment]
+    await provider._reap_managed_process([sid], p_real_fail)  # type: ignore[arg-type]
+    steps = provider.get_synthetic_error_steps(sid)
+    assert len(steps) == 1
+    assert "authentication expired" in steps[0].content
+    assert "--mode auto is not available" not in steps[0].content
+
+
+async def test_deck_bind_anonymous_session_dir_and_active_interrupted_guard(tmp_path: Path, monkeypatch) -> None:
+    from agy_hub.agent.config import AgentConfig
+    from agy_hub.common.sandbox import RootRegistry
+
+    brain_dir = tmp_path / "brain"
+    brain_dir.mkdir()
+    sid = "ffffffff-ffff-4fff-8fff-fffffffffff2"
+    cfg = AgentConfig(
+        platform="deck",
+        internal_secret=TEST_INTERNAL_SECRET,
+        brain_dir=str(brain_dir),
+        db_path=str(tmp_path / "d.db"),
+        default_workspace=str(tmp_path),
+    )
+    provider = DeckEngineProvider(cfg, RootRegistry())
+
+    class _AliveProc:
+        def __init__(self, pid: int, returncode: int | None, stderr_bytes: bytes = b"") -> None:
+            self.pid = pid
+            self.returncode = returncode
+            self._stderr = stderr_bytes
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"", self._stderr
+
+    p_late = _AliveProc(201, None)
+    key_ref: list[str | None] = [None]
+    provider._anonymous_procs.add(p_late)  # type: ignore[arg-type]
+    before = provider._snapshot_brain_dirs_sync()
+    (brain_dir / sid).mkdir()
+
+    await provider._bind_anonymous_session_dir(p_late, key_ref, before)  # type: ignore[arg-type]
+    assert key_ref[0] == sid
+    assert provider._running_procs.get(sid) is p_late
+    assert p_late not in provider._anonymous_procs
+
+    # Pure interrupted exit while session is still active in DB -> ignored
+    async def _always_running(_sid: str) -> bool:
+        return True
+
+    monkeypatch.setattr(provider, "is_session_running", _always_running)
+    p_ext = _AliveProc(202, 1, b"warning: --mode auto is not available for this account; continuing in the default mode.\nerror: interrupted\n")
+    provider._running_procs.pop(sid, None)
+    await provider._reap_managed_process([sid], p_ext)  # type: ignore[arg-type]
+    assert provider.get_synthetic_error_steps(sid) == []

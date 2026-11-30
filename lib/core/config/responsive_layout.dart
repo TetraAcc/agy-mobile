@@ -9,7 +9,8 @@ class ResponsiveLayout {
   static const double tabletBreakpoint = 600.0;
   static const double wideSidebarBreakpoint = 900.0;
   static const double sidePanelBreakpoint = 1080.0;
-  static const double permanentSidebarWidth = 296.0;
+  static const double permanentSidebarWidth = 280.0;
+  static const double desktopHeaderHeight = 54.0;
 
   static double screenWidth(BuildContext context) => MediaQuery.sizeOf(context).width;
 
@@ -21,14 +22,17 @@ class ResponsiveLayout {
   static bool usePermanentSidebar(BuildContext context) =>
       screenWidth(context) >= wideSidebarBreakpoint;
 
+  static bool useDesktopWorkbench(BuildContext context) =>
+      usePermanentSidebar(context);
+
   static bool useSideWorkspacePanel(BuildContext context) =>
       screenWidth(context) >= sidePanelBreakpoint;
 
   /// Optimal centered reading & composer column width.
   static double contentMaxWidth(BuildContext context) {
     final width = screenWidth(context);
-    if (width >= tabletBreakpoint) return 840.0;
-    return 780.0;
+    if (width >= tabletBreakpoint) return 780.0;
+    return 760.0;
   }
 
   /// AppBar node badge text max width (wider on tablets so full host names fit).

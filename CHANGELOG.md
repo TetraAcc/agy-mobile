@@ -4,6 +4,27 @@
 
 ---
 
+## [2.4.0] - 2026-11-30
+
+### Changed
+- **前端界面与视觉层级完全重构（全新桌面三栏工作台）**：
+  - **三层视觉色阶体系**：重构 `AppColors` 及 `web/index.html` 启动过渡色，深色模式采用 **Graphite Ink**（`darkRail #0D1014` / `darkBg #13171D` / `darkSurface #181D25` / `darkCard #1E242E`），浅色模式采用 **Crisp Gallery Stone**（`lightRail #F2F4F7` / `lightBg #FFFFFF` / `lightSurface #F7F9FB`），以细腻材质明度差与高对比边框确立侧栏、主阅读区与浮层卡片的视觉层级；
+  - **全高无遮挡三栏桌面工作台**：宽屏（`>= 900px`）取消传统全局 AppBar，左侧会话轨（`280px`）、中央对话流（`780px` 专注阅读列）与右侧工作区从 `y = 0` 全高贯通，顶栏统一 `54px` 高度；移除顶栏与侧栏重复的主题切换和设置入口，收敛为会话标题、所属项目、站内搜索、产物与统一的「工作区」开关，并在滚动后浮现细分隔线；右侧工作区采用分段切换栏（文件预览 / 远程终端）；
+  - **侧边栏常驻轨与保留可展开多模型配额**：桌面常驻侧栏新增 `54px` 品牌头与侧栏收起/展开控制，「新建会话」升级为强调色主按钮，选中会话新增左侧强调指示条；底部配额模块完整保留点击展开多模型详细配额（5h / 周额度进度条、重置时间与刷新）；
+  - **悬浮聚焦输入坞与移动端零破坏兼容**：重构 `BottomInputBar` 为带聚焦强调边框与轻微桌面阴影的圆角输入坞；`< 900px` 移动端与 PWA 继续保持轻量 AppBar 与抽屉交互。
+
+### Added
+- **网关 ntfy 推送通知支持**：
+  - `GatewayConfig` 新增 `ntfy_url`、`ntfy_token`（Bearer 鉴权）与 `ntfy_nodes`（按节点过滤推送列表，留空默认推送全部在线节点）；
+  - `DiscordNotificationMonitor` 支持 Discord 与 ntfy 双渠道独立或同时启用，通过 ntfy JSON 发布接口发送精简三行状态通知（仅推送状态、标题与节点/耗时，不泄露 AI 回复正文），并按完成（`priority=3`）、审批/`ask_question` 超时（`priority=4`）与异常中断（`priority=5`）分级推送；
+  - `/api/v2/notifications/status` 新增 `ntfy_configured`、`ntfy_nodes` 字段，`/api/v2/notifications/test` 同步支持对所有已启用渠道发测试通知。
+
+### Fixed
+- **修复 Steam Deck CLI 误报 `error: interrupted` 问题**：
+  - `DeckEngineProvider` 增加主动停止进程追踪与异步完成竞争保护，过滤主动打断或新任务已接管时旧进程退出产生的伪 `error: interrupted` 错误卡片，并自动剥离无害的 `--mode auto` 账户提示与兜底绑定延迟创建的会话目录。
+
+---
+
 ## [2.3.8] - 2026-11-29
 
 ### Added

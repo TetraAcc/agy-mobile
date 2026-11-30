@@ -27,43 +27,45 @@ class AccentThemeOption {
 }
 
 class AppColors {
-  static const Color darkBg = Color(0xFF111113);
-  static const Color darkSurface = Color(0xFF18181B);
-  static const Color darkCard = Color(0xFF222226);
-  static const Color darkBorder = Color(0xFF2C2C32);
-  static const Color darkTextPrimary = Color(0xFFF4F4F5);
-  static const Color darkTextSecondary = Color(0xFFA1A1AA);
+  static const Color darkRail = Color(0xFF0D1014);
+  static const Color darkBg = Color(0xFF13171D);
+  static const Color darkSurface = Color(0xFF181D25);
+  static const Color darkCard = Color(0xFF1E242E);
+  static const Color darkBorder = Color(0xFF28303D);
+  static const Color darkTextPrimary = Color(0xFFF1F5F9);
+  static const Color darkTextSecondary = Color(0xFF9AA5B4);
 
+  static const Color lightRail = Color(0xFFF2F4F7);
   static const Color lightBg = Color(0xFFFFFFFF);
-  static const Color lightSurface = Color(0xFFF8F8F9);
-  static const Color lightCard = Color(0xFFF2F2F4);
-  static const Color lightBorder = Color(0xFFE4E4E7);
-  static const Color lightTextPrimary = Color(0xFF18181B);
-  static const Color lightTextSecondary = Color(0xFF71717A);
+  static const Color lightSurface = Color(0xFFF7F9FB);
+  static const Color lightCard = Color(0xFFEEF2F6);
+  static const Color lightBorder = Color(0xFFE3E8EF);
+  static const Color lightTextPrimary = Color(0xFF111827);
+  static const Color lightTextSecondary = Color(0xFF4B5565);
 
   static const Color primarySky = Color(0xFF89B4FA);
   static const Color primaryBlue = Color(0xFF88C0D0);
   static const Color accentCyan = Color(0xFF94E2D5);
 
-  static const Color onlineGreen = Color(0xFFA6E3A1);
-  static const Color offlineRed = Color(0xFFF38BA8);
-  static const Color warningAmber = Color(0xFFFAB387);
+  static const Color onlineGreen = Color(0xFF5EEAD4);
+  static const Color offlineRed = Color(0xFFF87171);
+  static const Color warningAmber = Color(0xFFFBBF24);
   static const Color thinkingPurple = Color(0xFFCBA6F7);
 
-  static Color statusGreen(bool isDark) => isDark ? Colors.greenAccent : const Color(0xFF15803D);
-  static Color statusAmber(bool isDark) => isDark ? Colors.amberAccent : const Color(0xFFB45309);
-  static Color statusRed(bool isDark) => isDark ? Colors.redAccent : const Color(0xFFDC2626);
+  static Color statusGreen(bool isDark) => isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0F766E);
+  static Color statusAmber(bool isDark) => isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
+  static Color statusRed(bool isDark) => isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
 
   static const List<AccentThemeOption> accentThemes = [
     AccentThemeOption(
       id: 'emerald',
       name: '抹茶柔绿 (Catppuccin)',
-      primary: Color(0xFFA6E3A1),
-      secondary: Color(0xFF94E2D5),
-      previewColor: Color(0xFFA6E3A1),
-      lightPrimary: Color(0xFF1E7E3E),
-      lightSecondary: Color(0xFF177E78),
-      lightPreviewColor: Color(0xFF1E7E3E),
+      primary: Color(0xFF52D1A0),
+      secondary: Color(0xFF5EEAD4),
+      previewColor: Color(0xFF52D1A0),
+      lightPrimary: Color(0xFF147A56),
+      lightSecondary: Color(0xFF0F766E),
+      lightPreviewColor: Color(0xFF147A56),
     ),
     AccentThemeOption(
       id: 'amber',

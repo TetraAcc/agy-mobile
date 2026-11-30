@@ -1017,14 +1017,14 @@ void main() {
       expect(ResponsiveLayout.isTabletOrLarger(ctx), false);
       expect(ResponsiveLayout.usePermanentSidebar(ctx), false);
       expect(ResponsiveLayout.nodeBadgeMaxWidth(ctx), 88.0);
-      expect(ResponsiveLayout.contentMaxWidth(ctx), 780.0);
+      expect(ResponsiveLayout.contentMaxWidth(ctx), 760.0);
     });
 
     // 2. 小新 Pad Pro 12.7 竖屏 736x1178
     await checkViewport(const Size(736, 1178), (ctx) {
       expect(ResponsiveLayout.isTabletOrLarger(ctx), true);
       expect(ResponsiveLayout.usePermanentSidebar(ctx), false);
-      expect(ResponsiveLayout.contentMaxWidth(ctx), 840.0);
+      expect(ResponsiveLayout.contentMaxWidth(ctx), 780.0);
       expect(ResponsiveLayout.workspaceSheetConstraints(ctx).maxWidth, greaterThan(640.0));
     });
 
@@ -1032,7 +1032,8 @@ void main() {
     await checkViewport(const Size(1280, 800), (ctx) {
       expect(ResponsiveLayout.isTabletOrLarger(ctx), true);
       expect(ResponsiveLayout.usePermanentSidebar(ctx), true);
-      expect(ResponsiveLayout.contentMaxWidth(ctx), 840.0);
+      expect(ResponsiveLayout.useDesktopWorkbench(ctx), true);
+      expect(ResponsiveLayout.contentMaxWidth(ctx), 780.0);
       expect(ResponsiveLayout.workspaceSheetConstraints(ctx).maxWidth, 1080.0);
       expect(ResponsiveLayout.nodeBadgeMaxWidth(ctx), 180.0);
     });
@@ -3526,6 +3527,95 @@ void main() {
     await tester.pumpAndSettle();
     expect(deleted, ['s-mob-1']);
     expect(archived, isEmpty);
+  });
+
+  testWidgets('QuotaDrawer 桌面常驻轨展示品牌顶栏、收起回调且保留点击展开多模型详细配额', (tester) async {
+    var collapsed = false;
+    final quota = QuotaData(
+      groups: [
+        QuotaGroup(
+          displayName: 'Gemini',
+          buckets: [
+            QuotaBucket(
+              bucketId: 'gemini_5h',
+              displayName: '5h',
+              window: '5h',
+              remainingFraction: 0.78,
+              resetTime: '',
+            ),
+            QuotaBucket(
+              bucketId: 'gemini_weekly',
+              displayName: 'weekly',
+              window: 'weekly',
+              remainingFraction: 0.91,
+              resetTime: '',
+            ),
+          ],
+        ),
+        QuotaGroup(
+          displayName: 'Claude',
+          buckets: [
+            QuotaBucket(
+              bucketId: 'claude_5h',
+              displayName: '5h',
+              window: '5h',
+              remainingFraction: 0.64,
+              resetTime: '',
+            ),
+          ],
+        ),
+      ],
+      description: '',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              QuotaDrawer(
+                nodes: const [
+                  HostNode(id: 'windows', name: 'Windows PC', isOnline: true, engineAlive: true, canWrite: true),
+                ],
+                selectedNode: 'windows',
+                onSwitchNode: (_) {},
+                quotaData: quota,
+                isLoadingQuota: false,
+                onRequestQuota: () {},
+                onNewSession: () {},
+                projects: const {},
+                generalSessions: const [],
+                activeSessionId: null,
+                onSwitchSession: (_) {},
+                onDeleteSession: (_) {},
+                isDark: true,
+                onToggleTheme: (_) {},
+                onSelectAccentTheme: (_) {},
+                isPermanentSidebar: true,
+                onCollapseSidebar: () => collapsed = true,
+              ),
+              const Expanded(child: SizedBox.shrink()),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 品牌顶栏与收起按钮
+    expect(find.text('AGY Remote'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sidebar_collapse_btn')));
+    expect(collapsed, isTrue);
+
+    // 默认折叠态显示摘要徽章，点击展开完整多模型详细配额
+    expect(find.text('额度'), findsOneWidget);
+    await tester.tap(find.text('额度'));
+    await tester.pumpAndSettle();
+    expect(find.text('模型实时额度'), findsOneWidget);
+    expect(find.text('Gemini 系列'), findsOneWidget);
+    expect(find.text('Claude & GPT'), findsOneWidget);
+    expect(find.text('5小时滑动'), findsNWidgets(2));
+    expect(find.text('周额度'), findsOneWidget);
   });
 }
 

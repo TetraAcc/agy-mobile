@@ -63,15 +63,25 @@ class BottomInputBar extends StatefulWidget {
 
 class _BottomInputBarState extends State<BottomInputBar> {
   late final FocusNode _focusNode;
+  bool _isFocused = false;
 
   @override
   void initState() {
     super.initState();
     _focusNode = FocusNode(onKeyEvent: _handleKeyEvent);
+    _focusNode.addListener(_onFocusChanged);
+  }
+
+  void _onFocusChanged() {
+    if (!mounted) return;
+    if (_isFocused != _focusNode.hasFocus) {
+      setState(() => _isFocused = _focusNode.hasFocus);
+    }
   }
 
   @override
   void dispose() {
+    _focusNode.removeListener(_onFocusChanged);
     _focusNode.dispose();
     super.dispose();
   }
@@ -137,15 +147,20 @@ class _BottomInputBarState extends State<BottomInputBar> {
       hintText = '向 Agent 发送指令...';
     }
 
-    final composerBg = isDark ? const Color(0xFF1B1B1F) : const Color(0xFFF5F5F7);
-    final composerBorder = isDark ? const Color(0xFF2D2D34) : const Color(0xFFE4E4E7);
+    final composerBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final composerBorder = _isFocused
+        ? primary.withValues(alpha: isDark ? 0.55 : 0.45)
+        : (isDark ? AppColors.darkBorder : AppColors.lightBorder);
     final isCompactKeyboard = ResponsiveLayout.isCompactHeightKeyboardOpen(context);
+    final isWide = ResponsiveLayout.useDesktopWorkbench(context);
 
     return Container(
       color: isDark ? AppColors.darkBg : AppColors.lightBg,
       padding: isCompactKeyboard
           ? const EdgeInsets.fromLTRB(12, 2, 12, 4)
-          : const EdgeInsets.fromLTRB(12, 4, 12, 8),
+          : (isWide
+              ? const EdgeInsets.fromLTRB(20, 6, 20, 16)
+              : const EdgeInsets.fromLTRB(12, 4, 12, 10)),
       child: SafeArea(
         top: false,
         child: Center(
@@ -164,15 +179,26 @@ class _BottomInputBarState extends State<BottomInputBar> {
                     onRemove: widget.onRemoveAttachment,
                     isDark: isDark,
                   ),
-                Container(
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOutCubic,
                   decoration: BoxDecoration(
                     color: composerBg,
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.circular(16),
                     border: Border.all(color: composerBorder, width: 1),
+                    boxShadow: isWide
+                        ? [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
+                              blurRadius: 22,
+                              offset: const Offset(0, 8),
+                            ),
+                          ]
+                        : null,
                   ),
                   padding: isCompactKeyboard
                       ? const EdgeInsets.fromLTRB(14, 7, 10, 6)
-                      : const EdgeInsets.fromLTRB(14, 10, 10, 8),
+                      : const EdgeInsets.fromLTRB(16, 12, 12, 10),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -354,27 +380,25 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                 return Tooltip(
                                   message: _isCtrlEnter ? '发送 (Ctrl+Enter)' : '发送',
                                   child: InkWell(
-                                    borderRadius: BorderRadius.circular(18),
+                                    borderRadius: BorderRadius.circular(10),
                                     onTap: inputEnabled ? widget.onSendMessage : null,
                                     child: AnimatedContainer(
                                       duration: const Duration(milliseconds: 150),
-                                      width: 32,
+                                      width: 34,
                                       height: 32,
                                       decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
+                                        borderRadius: BorderRadius.circular(10),
                                         color: canSendNow
-                                            ? (isDark
-                                                ? const Color(0xFFF4F4F5)
-                                                : const Color(0xFF18181B))
+                                            ? primary
                                             : (isDark
                                                 ? Colors.white.withValues(alpha: 0.08)
-                                                : Colors.black.withValues(alpha: 0.08)),
+                                                : Colors.black.withValues(alpha: 0.07)),
                                       ),
                                       child: Icon(
                                         Icons.arrow_upward_rounded,
                                         size: 18,
                                         color: canSendNow
-                                            ? (isDark ? const Color(0xFF111113) : Colors.white)
+                                            ? (isDark ? const Color(0xFF06281C) : Colors.white)
                                             : (isDark ? Colors.white30 : Colors.black26),
                                       ),
                                     ),
