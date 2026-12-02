@@ -87,7 +87,7 @@ class _FakePowerProvider(BaseEngineProvider):
     async def set_session_pinned(self, session_id: str, pinned: bool) -> PinSessionResponse:
         return PinSessionResponse(ok=True, session_id=session_id, is_pinned=pinned)
 
-    async def fetch_quota(self) -> QuotaResponse:
+    async def fetch_quota(self, force: bool = False) -> QuotaResponse:
         return QuotaResponse()
 
     async def get_models(self) -> ModelsResponse:

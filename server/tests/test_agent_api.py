@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from agy_hub.agent.app import create_agent_app
@@ -959,3 +960,177 @@ async def test_deck_bind_anonymous_session_dir_and_active_interrupted_guard(tmp_
     provider._running_procs.pop(sid, None)
     await provider._reap_managed_process([sid], p_ext)  # type: ignore[arg-type]
     assert provider.get_synthetic_error_steps(sid) == []
+
+
+@pytest.mark.asyncio
+async def test_quota_masked_account_and_force_refresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from agy_hub.agent.config import AgentConfig
+    from agy_hub.agent.providers.base import mask_account_email
+    from agy_hub.agent.providers.deck import DeckEngineProvider
+    from agy_hub.agent.providers.windows import WindowsEngineProvider
+    from agy_hub.common.sandbox import RootRegistry
+
+    assert mask_account_email("tetra.acc@gmail.com") == "te***@gmail.com"
+    assert mask_account_email("ab@example.com") == "a***@example.com"
+    assert mask_account_email("") == ""
+
+    # Deck: reads google_accounts.json masked email and bypasses 300s cache when force=True
+    gemini_dir = tmp_path / ".gemini"
+    cli_dir = gemini_dir / "antigravity-cli"
+    brain_dir = cli_dir / "brain"
+    brain_dir.mkdir(parents=True)
+    (gemini_dir / "google_accounts.json").write_text('{"active": "lisimeng@gmail.com", "old": []}', encoding="utf-8")
+    fake_agy = tmp_path / "agy"
+    fake_agy.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    deck_cfg = AgentConfig(
+        platform="deck",
+        internal_secret=TEST_INTERNAL_SECRET,
+        brain_dir=str(brain_dir),
+        db_path=str(tmp_path / "deck.db"),
+        default_workspace=str(tmp_path),
+        agy_bin=str(fake_agy),
+    )
+    deck = DeckEngineProvider(deck_cfg, RootRegistry())
+
+    calls = 0
+
+    async def fake_cli(args: list[str], timeout: float = 15.0) -> str:
+        nonlocal calls
+        calls += 1
+        assert args == ["-p", "/quota"]
+        pct = 90 if calls == 1 else 85
+        return f"Gemini Models\tFive Hour Limit Remaining\t{pct}%\t2026-12-01T11:29:37Z\n"
+
+    monkeypatch.setattr(deck, "_run_cli_query", fake_cli)
+
+    q1 = await deck.fetch_quota()
+    assert calls == 1
+    assert q1.account_email == "li***@gmail.com"
+    assert abs(q1.groups[0].buckets[0].remaining_fraction - 0.90) < 1e-6
+
+    q2_cached = await deck.fetch_quota(force=False)
+    assert calls == 1
+    assert abs(q2_cached.groups[0].buckets[0].remaining_fraction - 0.90) < 1e-6
+
+    q3_forced = await deck.fetch_quota(force=True)
+    assert calls == 2
+    assert q3_forced.account_email == "li***@gmail.com"
+    assert abs(q3_forced.groups[0].buckets[0].remaining_fraction - 0.85) < 1e-6
+
+    # Windows: combines RetrieveUserQuotaSummary with GetUserStatus masked email & tier
+    win = WindowsEngineProvider(
+        AgentConfig(platform="windows", internal_secret=TEST_INTERNAL_SECRET),
+        RootRegistry(),
+    )
+
+    async def fake_rpc(method: str, payload: dict, timeout: float = 5.0):
+        if method == "RetrieveUserQuotaSummary":
+            return {
+                "response": {
+                    "groups": [
+                        {
+                            "displayName": "Gemini Models",
+                            "buckets": [
+                                {"bucketId": "5h", "displayName": "5h", "window": "5h", "remainingFraction": 0.88}
+                            ],
+                        }
+                    ]
+                }
+            }
+        if method == "GetUserStatus":
+            return {
+                "userStatus": {
+                    "email": "hou.runtian@gmail.com",
+                    "userTier": {"name": "Google AI Pro"},
+                }
+            }
+        return {}
+
+    monkeypatch.setattr(win, "_rpc_post", fake_rpc)
+    win_q = await win.fetch_quota(force=True)
+    assert win_q.account_email == "ho***@gmail.com"
+    assert win_q.account_tier == "Google AI Pro"
+    assert len(win_q.groups) == 1
+
+
+@pytest.mark.asyncio
+async def test_deck_session_model_persists_across_subsequent_turns(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    from agy_hub.agent.config import AgentConfig
+    from agy_hub.common.sandbox import RootRegistry
+
+    brain_dir = tmp_path / "brain"
+    sid = "ffffffff-ffff-4fff-8fff-fffffffffff1"
+    write_transcript_step(
+        brain_dir,
+        sid,
+        {
+            "step_index": 1,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "content": "first reply",
+            "model": "gemini-4-hydrogen-high",
+        },
+    )
+
+    fake_agy = tmp_path / "agy"
+    fake_agy.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    cfg = AgentConfig(
+        platform="deck",
+        internal_secret=TEST_INTERNAL_SECRET,
+        brain_dir=str(brain_dir),
+        db_path=str(tmp_path / "deck.db"),
+        default_workspace=str(tmp_path),
+        agy_bin=str(fake_agy),
+    )
+    provider = DeckEngineProvider(cfg, RootRegistry())
+
+    recorded_cmds: list[tuple[str, ...]] = []
+
+    class _DoneProc:
+        def __init__(self) -> None:
+            self.pid = 999
+            self.returncode = 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"", b""
+
+    async def fake_exec(*cmd: str, **kwargs):
+        recorded_cmds.append(cmd)
+        return _DoneProc()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+
+    # Turn 1: explicit switch to claude-sonnet-4-6
+    ack1 = await provider.send_message(sid, "turn 1", model="claude-sonnet-4-6")
+    assert ack1.ok
+    assert "--model=claude-sonnet-4-6" in recorded_cmds[-1]
+
+    # Turn 2: subsequent call without explicit model must stay on claude-sonnet-4-6
+    ack2 = await provider.send_message(sid, "turn 2", model=None)
+    assert ack2.ok
+    assert "--model=claude-sonnet-4-6" in recorded_cmds[-1]
+
+    # Turn 3: simulate process restart (new provider instance) reading latest MODEL transcript step
+    write_transcript_step(
+        brain_dir,
+        sid,
+        {
+            "step_index": 2,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "content": "claude reply",
+            "model": "claude-sonnet-4-6",
+        },
+    )
+    restarted = DeckEngineProvider(cfg, RootRegistry())
+    ack3 = await restarted.send_message(sid, "turn 3", model=None)
+    assert ack3.ok
+    assert "--model=claude-sonnet-4-6" in recorded_cmds[-1]

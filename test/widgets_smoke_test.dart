@@ -1220,6 +1220,7 @@ void main() {
 
   testWidgets('QuotaDrawer 折叠项目内存在运行中会话时展示项目旁呼吸灯提示', (tester) async {
     var refreshNodesCalls = 0;
+    var requestQuotaCalls = 0;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -1234,7 +1235,7 @@ void main() {
               onRefreshNodes: () => refreshNodesCalls += 1,
               quotaData: null,
               isLoadingQuota: false,
-              onRequestQuota: () {},
+              onRequestQuota: () => requestQuotaCalls += 1,
               onNewSession: () {},
               projects: const {
                 'RunningProj': [
@@ -1270,10 +1271,11 @@ void main() {
     expect(find.byKey(const ValueKey('proj_breathing_IdleProj')), findsNothing);
     expect(find.text('2'), findsOneWidget);
 
-    // 点击节点标题栏上的手动刷新按钮可触发刷新回调
-    await tester.tap(find.byTooltip('刷新节点状态'));
+    // 点击节点标题栏上的合并刷新按钮可同时触发节点状态与实时配额刷新
+    await tester.tap(find.byKey(const ValueKey('sidebar_refresh_quota_btn')));
     await tester.pump();
     expect(refreshNodesCalls, 1);
+    expect(requestQuotaCalls, 1);
   });
 
   testWidgets('MessageCard 展示本轮任务耗时、ContextMenuSheet 含快捷指令、OfflineOutboxBar 交互正常',
@@ -1507,15 +1509,31 @@ void main() {
           body: Column(
             children: [
               MessageCard(
-                msg: const AgentMessage(
+                msg: AgentMessage(
+                  stepIndex: 1,
+                  source: 'USER_EXPLICIT',
+                  msgType: 'USER_INPUT',
+                  status: 'SENT',
+                  content: '帮我看下时间',
+                  thinking: '',
+                  toolCalls: const [],
+                  timestamp: DateTime.now().toIso8601String(),
+                ),
+                isDark: true,
+                resolveMediaUrl: (p) => p,
+                onDownloadFile: (_, {filename}) {},
+                onOpenUrl: (_) {},
+              ),
+              MessageCard(
+                msg: AgentMessage(
                   stepIndex: 2,
                   source: 'MODEL',
                   msgType: 'PLANNER_RESPONSE',
                   status: 'DONE',
                   content: '普通回复内容',
                   thinking: '',
-                  toolCalls: [],
-                  timestamp: '',
+                  toolCalls: const [],
+                  timestamp: DateTime.now().toIso8601String(),
                   model: 'gemini-4-neon-high',
                 ),
                 isDark: true,
@@ -1571,8 +1589,11 @@ void main() {
       ),
     );
 
-    // 1. 普通消息底部与输入栏胶囊展示模型名，429 卡片展示切换模型按钮
-    expect(find.text('Gemini 4 Neon (High)'), findsNWidgets(2));
+    // 1. 消息显示时间戳，模型信息隐性收进 Tooltip（明面仅输入栏胶囊显示模型名），429 卡片展示切换模型按钮
+    expect(find.byKey(const ValueKey('user_msg_timestamp')), findsOneWidget);
+    expect(find.byKey(const ValueKey('assistant_msg_timestamp')), findsOneWidget);
+    expect(find.byTooltip('使用模型: Gemini 4 Neon (High)'), findsOneWidget);
+    expect(find.text('Gemini 4 Neon (High)'), findsOneWidget);
     expect(find.text('切换模型'), findsOneWidget);
     await tester.tap(find.text('切换模型'));
     await tester.pump();
@@ -3463,6 +3484,63 @@ void main() {
     expect(find.byKey(const ValueKey('settings_mobile_item_appearance')), findsOneWidget);
   });
 
+  testWidgets('SettingsView 管理员可在网络与通知中配置 Discord Webhook 并展开配置教程', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    const adminUser = UserProfile(
+      id: 1,
+      username: 'tetra',
+      displayName: 'Tetra',
+      role: 'admin',
+      defaultNode: 'win',
+    );
+
+    tester.view.physicalSize = const Size(1024, 768);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => ElevatedButton(
+                onPressed: () => SettingsView.open(
+                  ctx,
+                  user: adminUser,
+                  currentUrl: 'https://agy.tetraacc.me',
+                  onSaveUrl: (_) async {},
+                  onLogout: () {},
+                ),
+                child: const Text('OpenAdminSettings'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('OpenAdminSettings'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('settings_nav_network')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('settings_discord_webhook_input')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings_save_notify_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings_discord_guide_toggle')), findsOneWidget);
+    expect(find.textContaining('1. 打开 Discord'), findsNothing);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('settings_discord_guide_toggle')));
+    await tester.tap(find.byKey(const ValueKey('settings_discord_guide_toggle')));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('1. 打开 Discord'), findsOneWidget);
+    expect(find.textContaining('5. 粘贴到上方输入框'), findsOneWidget);
+  });
+
   testWidgets('QuotaDrawer 手机端移除行尾小按钮并通过长按菜单支持重命名、复制、归档与永久删除', (tester) async {
     tester.view.physicalSize = const Size(400, 844);
     tester.view.devicePixelRatio = 1.0;
@@ -3592,10 +3670,12 @@ void main() {
         ),
       ],
       description: '',
+      accountEmail: 'ho***@gmail.com',
+      accountTier: 'Pro',
     );
 
-    await tester.pumpWidget(
-      MaterialApp(
+    Widget buildWithModel(String modelId) {
+      return MaterialApp(
         home: Scaffold(
           body: Row(
             children: [
@@ -3607,6 +3687,7 @@ void main() {
                 onSwitchNode: (_) {},
                 quotaData: quota,
                 isLoadingQuota: false,
+                selectedModel: modelId,
                 onRequestQuota: () {},
                 onNewSession: () {},
                 projects: const {},
@@ -3624,8 +3705,10 @@ void main() {
             ],
           ),
         ),
-      ),
-    );
+      );
+    }
+
+    await tester.pumpWidget(buildWithModel('gemini-4-hydrogen-medium'));
     await tester.pumpAndSettle();
 
     // 品牌顶栏与收起按钮
@@ -3633,9 +3716,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('sidebar_collapse_btn')));
     expect(collapsed, isTrue);
 
-    // 默认折叠态显示节点名与最低剩余配额摘要百分比（64%），点击展开完整多模型详细配额
+    // 默认折叠态显示节点名、脱敏账号以及当前所选 Gemini 系列的剩余配额（78%），不被 Claude 64% 拖低
     expect(find.text('Windows PC'), findsOneWidget);
-    expect(find.text('64%'), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_node_account_email')), findsOneWidget);
+    expect(find.text('ho***@gmail.com'), findsOneWidget);
+    expect(find.text('Pro'), findsOneWidget);
+    expect(find.text('Gemini 78%'), findsOneWidget);
     expect(
       tester.widget<AnimatedCrossFade>(find.byType(AnimatedCrossFade)).crossFadeState,
       CrossFadeState.showFirst,
@@ -3650,6 +3736,11 @@ void main() {
     expect(find.text('Claude & GPT'), findsOneWidget);
     expect(find.text('5小时滑动'), findsNWidgets(2));
     expect(find.text('周额度'), findsOneWidget);
+
+    // 切换到 Claude 模型后，顶部摘要条同步切换为 Claude 64%
+    await tester.pumpWidget(buildWithModel('claude-sonnet-4-6'));
+    await tester.pumpAndSettle();
+    expect(find.text('Claude 64%'), findsOneWidget);
   });
 
   testWidgets('SessionChangesBar 嵌入输入坞模式展示紧凑单行与审查变更入口', (tester) async {
@@ -3808,6 +3899,90 @@ void main() {
     expect(find.text('implementation_plan.md'), findsOneWidget);
     expect(find.text('方案文档'), findsOneWidget);
     expect(find.text('重构桌面端三栏工作台并实现中英日字体隔离方案。'), findsOneWidget);
+  });
+
+  testWidgets('TurnProcessFoldCard 默认折叠中间过程且过程步骤不显示时间戳与复制按钮', (tester) async {
+    var expanded = false;
+    const step1 = AgentMessage(
+      stepIndex: 1,
+      source: 'MODEL',
+      msgType: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      content: '我们先读取脚本看看参数解析',
+      thinking: '定位入口',
+      timestamp: '2026-12-02T09:49:00Z',
+      toolCalls: [ToolCallItem(name: 'read_file', args: {'path': 'run.py'})],
+    );
+    const finalReply = AgentMessage(
+      stepIndex: 2,
+      source: 'MODEL',
+      msgType: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      content: '已添加确认逻辑。',
+      thinking: '',
+      toolCalls: [],
+      timestamp: '2026-12-02T09:50:00Z',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              return ListView(
+                children: [
+                  TurnProcessFoldCard(
+                    stepCount: 1,
+                    toolCount: 1,
+                    previewText: '我们先读取脚本看看参数解析',
+                    isExpanded: expanded,
+                    isDark: true,
+                    onToggle: () => setState(() => expanded = !expanded),
+                    children: expanded
+                        ? [
+                            MessageCard(
+                              msg: step1,
+                              isDark: true,
+                              showFooterMeta: false,
+                              isProcessStep: true,
+                              resolveMediaUrl: (p) => p,
+                              onDownloadFile: (p, {filename}) {},
+                              onOpenUrl: (_) {},
+                            ),
+                          ]
+                        : const <Widget>[],
+                  ),
+                  MessageCard(
+                    msg: finalReply,
+                    isDark: true,
+                    showFooterMeta: true,
+                    resolveMediaUrl: (p) => p,
+                    onDownloadFile: (p, {filename}) {},
+                    onOpenUrl: (_) {},
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 默认折叠：过程标题与预览可见，但展开内容隐藏；最终回复仅出现 1 个时间戳和复制按钮
+    expect(find.text('执行过程 · 1 步 · 1 个工具'), findsOneWidget);
+    expect(find.text('思考过程 · 定位入口'), findsNothing);
+    expect(find.byKey(const ValueKey('assistant_msg_timestamp')), findsOneWidget);
+    expect(find.text('复制 Markdown'), findsOneWidget);
+
+    // 点击展开后，过程思考与工具可见，但时间戳与复制按钮仍只有最终回复那 1 处
+    await tester.tap(find.byKey(const ValueKey('turn_process_fold_toggle')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('思考过程 · 定位入口'), findsOneWidget);
+    expect(find.byKey(const ValueKey('assistant_msg_timestamp')), findsOneWidget);
+    expect(find.text('复制 Markdown'), findsOneWidget);
   });
 }
 

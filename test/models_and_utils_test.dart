@@ -200,10 +200,14 @@ void main() {
           },
         ],
         'description': 'ok',
+        'account_email': 'te***@gmail.com',
+        'account_tier': 'Google AI Pro',
       });
       expect(quota.groups.length, 1);
       expect(quota.groups.first.displayName, 'Gemini');
       expect(quota.groups.first.buckets.first.remainingFraction, closeTo(0.769, 0.0001));
+      expect(quota.accountEmail, 'te***@gmail.com');
+      expect(quota.accountTier, 'Google AI Pro');
     });
   });
 
@@ -466,6 +470,15 @@ void main() {
       expect(formatLiveElapsed(const Duration(seconds: 9)), '00:09');
       expect(formatLiveElapsed(const Duration(minutes: 3, seconds: 15)), '03:15');
       expect(formatLiveElapsed(const Duration(hours: 1, minutes: 2, seconds: 5)), '1:02:05');
+
+      final refNow = DateTime(2026, 12, 2, 18, 0);
+      final sameDayLocal = DateTime(2026, 12, 2, 9, 5).toIso8601String();
+      final prevDayLocal = DateTime(2026, 11, 30, 21, 45).toIso8601String();
+      final prevYearLocal = DateTime(2025, 8, 12, 7, 3).toIso8601String();
+      expect(formatMessageTimestamp(sameDayLocal, now: refNow), '09:05');
+      expect(formatMessageTimestamp(prevDayLocal, now: refNow), '11-30 21:45');
+      expect(formatMessageTimestamp(prevYearLocal, now: refNow), '2025-08-12 07:03');
+      expect(formatMessageTimestamp('', now: refNow), '');
 
       const messages = [
         AgentMessage(
@@ -773,6 +786,68 @@ void main() {
       expect(decisionRes.ok, true);
       expect(decisionRes.stepIndex, 8);
       expect(decisionRes.remainingApprovals, isEmpty);
+    });
+
+    test('computeTurnProcessInfo 按回合聚合中间过程并区分最终完整回答', () {
+      const msgs = [
+        AgentMessage(
+          stepIndex: 0,
+          source: 'USER_EXPLICIT',
+          msgType: 'USER_INPUT',
+          status: 'DONE',
+          content: '修一下脚本',
+          thinking: '',
+          toolCalls: [],
+          timestamp: '2026-12-02T09:48:00Z',
+        ),
+        AgentMessage(
+          stepIndex: 1,
+          source: 'MODEL',
+          msgType: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          content: '我们先看一下脚本定义',
+          thinking: '定位脚本',
+          toolCalls: [ToolCallItem(name: 'read_file', args: {'path': 'a.py'})],
+          timestamp: '2026-12-02T09:49:00Z',
+        ),
+        AgentMessage(
+          stepIndex: 2,
+          source: 'MODEL',
+          msgType: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          content: '现在补充确认提示',
+          thinking: '',
+          toolCalls: [ToolCallItem(name: 'edit_file', args: {'path': 'a.py'})],
+          timestamp: '2026-12-02T09:49:30Z',
+        ),
+        AgentMessage(
+          stepIndex: 3,
+          source: 'MODEL',
+          msgType: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          content: '已完成修改，现在每次调用前都会提示确认。',
+          thinking: '',
+          toolCalls: [],
+          timestamp: '2026-12-02T09:50:00Z',
+        ),
+      ];
+
+      final doneInfo = computeTurnProcessInfo(msgs, isActiveSessionRunning: false);
+      expect(doneInfo.groupsByLeadIdx.keys, [1]);
+      expect(doneInfo.groupsByLeadIdx[1]!.stepIndices, [1, 2]);
+      expect(doneInfo.groupsByLeadIdx[1]!.totalToolCalls, 2);
+      expect(doneInfo.groupsByLeadIdx[1]!.forceExpanded, false);
+      expect(doneInfo.isProcessStep(1), true);
+      expect(doneInfo.isProcessStep(2), true);
+      expect(doneInfo.isProcessStep(3), false);
+      expect(doneInfo.finalReplyIndices, {3});
+
+      // 运行中且最新一步带着 toolCalls 时，归入过程并强制展开
+      final liveMsgs = msgs.sublist(0, 3);
+      final liveInfo = computeTurnProcessInfo(liveMsgs, isActiveSessionRunning: true);
+      expect(liveInfo.groupsByLeadIdx[1]!.stepIndices, [1, 2]);
+      expect(liveInfo.groupsByLeadIdx[1]!.forceExpanded, true);
+      expect(liveInfo.finalReplyIndices, isEmpty);
     });
   });
 }

@@ -25,6 +25,20 @@ class NodeConfig(BaseModel):
         return cleaned
 
 
+def normalize_discord_webhook_url(raw: str) -> str:
+    """Normalize Discord webhook URL (e.g. legacy discordapp.com -> discord.com)."""
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return ""
+    if not (cleaned.startswith("https://") or cleaned.startswith("http://")):
+        raise ValueError("discord_webhook_url must start with https:// or http://")
+    if "://discordapp.com/api/webhooks/" in cleaned:
+        cleaned = cleaned.replace("://discordapp.com/api/webhooks/", "://discord.com/api/webhooks/", 1)
+    if "://discord.com/" in cleaned and "/api/webhooks/" not in cleaned:
+        raise ValueError("Discord Webhook 地址应包含 /api/webhooks/<id>/<token>")
+    return cleaned.rstrip("/")
+
+
 class GatewayConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = Field(default=8768, ge=1, le=65535)
@@ -49,14 +63,12 @@ class GatewayConfig(BaseModel):
     notify_poll_interval_seconds: float = Field(default=4.0, ge=0.5, le=60.0)
     public_base_url: str = ""
     github_repo: str = "TetraAcc/agy-mobile"
+    config_file_path: str | None = Field(default=None, exclude=True)
 
     @field_validator("discord_webhook_url")
     @classmethod
     def _check_discord_webhook_url(cls, value: str) -> str:
-        cleaned = (value or "").strip()
-        if cleaned and not (cleaned.startswith("https://") or cleaned.startswith("http://")):
-            raise ValueError("discord_webhook_url must start with https:// or http://")
-        return cleaned
+        return normalize_discord_webhook_url(value)
 
     @field_validator("ntfy_url")
     @classmethod
@@ -104,7 +116,39 @@ def load_gateway_config(config_path: str | Path) -> GatewayConfig:
         raise ValueError("Gateway config must be a JSON object")
     if not Path(data.get("db_path", "hub.db")).is_absolute() and data.get("db_path", "hub.db") != ":memory:":
         data["db_path"] = str((path.parent / data.get("db_path", "hub.db")).resolve())
-    return GatewayConfig.model_validate(data)
+    cfg = GatewayConfig.model_validate(data)
+    cfg.config_file_path = str(path.resolve())
+    return cfg
+
+
+_ALLOWED_NOTIFY_CONFIG_KEYS = {
+    "discord_webhook_url",
+    "ntfy_url",
+    "ntfy_token",
+    "ntfy_nodes",
+    "notify_min_run_seconds",
+    "notify_ask_question_delay_seconds",
+}
+
+
+def persist_gateway_notification_settings(config: GatewayConfig, updates: dict[str, object]) -> bool:
+    """Persist whitelisted notification fields to the active gateway_config.json file atomically."""
+    raw_path = (config.config_file_path or "").strip()
+    if not raw_path:
+        return False
+    cfg_path = Path(raw_path)
+    if not cfg_path.is_file():
+        return False
+    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        return False
+    for key, value in updates.items():
+        if key in _ALLOWED_NOTIFY_CONFIG_KEYS:
+            data[key] = value
+    tmp_path = cfg_path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp_path.replace(cfg_path)
+    return True
 
 
 def resolve_web_dir(configured_dir: str | None, server_dir: Path) -> Path | None:

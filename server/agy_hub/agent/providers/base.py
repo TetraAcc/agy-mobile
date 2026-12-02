@@ -64,6 +64,20 @@ class InvalidSessionIdError(ValueError):
     """Raised when a session ID contains illegal or traversal characters."""
 
 
+def mask_account_email(raw: str) -> str:
+    """Mask an account email (e.g. 'te***@gmail.com') so plaintext PII stays inside the node agent."""
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if "@" in s:
+        local, domain = s.split("@", 1)
+        if not local:
+            return f"***@{domain}"
+        prefix = local[:2] if len(local) >= 3 else local[:1]
+        return f"{prefix}***@{domain}"
+    return (s[:2] if len(s) >= 3 else s[:1]) + "***"
+
+
 class BaseEngineProvider(ABC):
     """Abstract base for Windows and Steam Deck Antigravity engines."""
 
@@ -1014,7 +1028,7 @@ class BaseEngineProvider(ABC):
         """Interrupt a running session."""
 
     @abstractmethod
-    async def fetch_quota(self) -> QuotaResponse:
+    async def fetch_quota(self, force: bool = False) -> QuotaResponse:
         """Retrieve current model quota summary."""
 
     def resolve_model_id_by_enum(self, model_enum: int | None) -> str:

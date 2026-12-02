@@ -148,14 +148,38 @@ class DiscordNotificationMonitor:
             logger.debug("Notifier GET %s%s failed: %s", node_cfg.base_url, upstream_path, exc)
         return None
 
+    @staticmethod
+    def mask_webhook_url(raw: str) -> str:
+        """Mask a webhook/topic URL for safe display without exposing secret tokens."""
+        cleaned = (raw or "").strip()
+        if not cleaned:
+            return ""
+        if "/api/webhooks/" in cleaned:
+            prefix, tail = cleaned.split("/api/webhooks/", 1)
+            parts = tail.split("/", 1)
+            wid = parts[0]
+            masked_id = f"{wid[:6]}…" if len(wid) > 6 else wid
+            return f"{prefix}/api/webhooks/{masked_id}/***"
+        if "://" in cleaned:
+            scheme, rest = cleaned.split("://", 1)
+            host = rest.split("/", 1)[0]
+            return f"{scheme}://{host}/***"
+        return "***"
+
     async def _post_webhook(self, payload: dict[str, Any]) -> tuple[bool, str]:
         url = self.config.discord_webhook_url.strip()
         if not url:
             return False, "未配置 discord_webhook_url"
+        if "://discordapp.com/api/webhooks/" in url:
+            url = url.replace("://discordapp.com/api/webhooks/", "://discord.com/api/webhooks/", 1)
         if self._webhook_sender is not None:
             return await self._webhook_sender(url, payload)
+        headers = {
+            "User-Agent": "AGYRemoteHub/2.4 (+https://github.com/TetraAcc/agy-mobile)",
+            "Accept": "application/json",
+        }
         try:
-            resp = await self.http_client.post(url, json=payload, timeout=10.0)
+            resp = await self.http_client.post(url, json=payload, headers=headers, timeout=12.0)
             if 200 <= resp.status_code < 300:
                 return True, "通知已发送到 Discord"
             detail = (resp.text or "").strip()[:180]
