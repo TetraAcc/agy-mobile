@@ -32,6 +32,8 @@ class MessageCard extends StatelessWidget {
   final ValueChanged<SessionFileChange>? onOpenTurnFile;
   final String searchQuery;
   final bool isFocusedSearchMatch;
+  final bool showFooterMeta;
+  final bool isProcessStep;
 
   const MessageCard({
     super.key,
@@ -55,6 +57,8 @@ class MessageCard extends StatelessWidget {
     this.onOpenTurnFile,
     this.searchQuery = '',
     this.isFocusedSearchMatch = false,
+    this.showFooterMeta = true,
+    this.isProcessStep = false,
   });
 
   List<AskQuestionItem> get _askQuestions {
@@ -88,46 +92,71 @@ class MessageCard extends StatelessWidget {
         height: 1.62,
       );
 
+      final timeLabel = formatMessageTimestamp(msg.timestamp);
+      final mutedColor =
+          isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+
       return Align(
         alignment: Alignment.centerRight,
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 22, left: 64),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(
-            color: isDark ? AppColors.darkUserBubble : AppColors.lightUserBubble,
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(16),
-              topRight: Radius.circular(16),
-              bottomLeft: Radius.circular(16),
-              bottomRight: Radius.circular(4),
-            ),
-            border: isFocusedSearchMatch
-                ? Border.all(
-                    color: SearchHighlightColors.cardBorder(isDark: isDark),
-                    width: 1.6,
-                  )
-                : null,
-          ),
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 22, left: 64),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (displayContent.isNotEmpty)
-                searchQuery.trim().isNotEmpty
-                    ? SelectableText.rich(
-                        buildHighlightedTextSpan(
-                          text: displayContent,
-                          query: searchQuery,
-                          baseStyle: userTextStyle,
-                          isDark: isDark,
-                          isFocused: isFocusedSearchMatch,
-                        ),
-                      )
-                    : SelectableText(
-                        displayContent,
-                        style: userTextStyle,
-                      ),
-              for (final imgPath in imgPaths) _buildUserImagePreview(context, imgPath),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: isDark ? AppColors.darkUserBubble : AppColors.lightUserBubble,
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(16),
+                    topRight: Radius.circular(16),
+                    bottomLeft: Radius.circular(16),
+                    bottomRight: Radius.circular(4),
+                  ),
+                  border: isFocusedSearchMatch
+                      ? Border.all(
+                          color: SearchHighlightColors.cardBorder(isDark: isDark),
+                          width: 1.6,
+                        )
+                      : null,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (displayContent.isNotEmpty)
+                      searchQuery.trim().isNotEmpty
+                          ? SelectableText.rich(
+                              buildHighlightedTextSpan(
+                                text: displayContent,
+                                query: searchQuery,
+                                baseStyle: userTextStyle,
+                                isDark: isDark,
+                                isFocused: isFocusedSearchMatch,
+                              ),
+                            )
+                          : SelectableText(
+                              displayContent,
+                              style: userTextStyle,
+                            ),
+                    for (final imgPath in imgPaths) _buildUserImagePreview(context, imgPath),
+                  ],
+                ),
+              ),
+              if (timeLabel.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, right: 4),
+                  child: Text(
+                    timeLabel,
+                    key: const ValueKey('user_msg_timestamp'),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: mutedColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -243,15 +272,86 @@ class MessageCard extends StatelessWidget {
                 onOpenFile: (f) => onOpenTurnFile?.call(f),
               ),
             ),
-          if (msg.content.trim().isNotEmpty)
+          if (showFooterMeta && msg.content.trim().isNotEmpty)
             Builder(
               builder: (context) {
                 final durationLabel =
                     turnDuration != null ? formatTaskDuration(turnDuration!) : '';
+                final timeLabel = formatMessageTimestamp(msg.timestamp);
                 final cleanModel = modelLabel.trim();
                 final mutedColor =
                     isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
-                final hasLeftMeta = durationLabel.isNotEmpty || cleanModel.isNotEmpty;
+                final hasLeftMeta =
+                    durationLabel.isNotEmpty || timeLabel.isNotEmpty || cleanModel.isNotEmpty;
+
+                Widget buildMetaContent() {
+                  final parts = <Widget>[];
+                  if (durationLabel.isNotEmpty) {
+                    parts.addAll([
+                      Icon(Icons.schedule_rounded, size: 12, color: mutedColor),
+                      const SizedBox(width: 4),
+                      Text(
+                        '耗时 $durationLabel',
+                        style: TextStyle(fontSize: 11.5, color: mutedColor),
+                      ),
+                    ]);
+                  }
+                  if (timeLabel.isNotEmpty) {
+                    if (parts.isNotEmpty) {
+                      parts.add(
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Text('·', style: TextStyle(fontSize: 11.5, color: mutedColor)),
+                        ),
+                      );
+                    }
+                    parts.add(
+                      Text(
+                        timeLabel,
+                        key: const ValueKey('assistant_msg_timestamp'),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: mutedColor,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    );
+                  }
+                  if (parts.isEmpty && cleanModel.isNotEmpty) {
+                    parts.add(
+                      Icon(Icons.info_outline_rounded, size: 13, color: mutedColor),
+                    );
+                  }
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: parts,
+                  );
+                }
+
+                Widget leftMeta = buildMetaContent();
+                if (cleanModel.isNotEmpty) {
+                  leftMeta = Tooltip(
+                    message: '使用模型: $cleanModel',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(4),
+                      onTap: () {
+                        ScaffoldMessenger.of(context)
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(
+                            SnackBar(
+                              content: Text('使用模型: $cleanModel'),
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+                        child: leftMeta,
+                      ),
+                    ),
+                  );
+                }
+
                 return Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Row(
@@ -260,35 +360,7 @@ class MessageCard extends StatelessWidget {
                         : MainAxisAlignment.end,
                     children: [
                       if (hasLeftMeta)
-                        Expanded(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (durationLabel.isNotEmpty) ...[
-                                Icon(Icons.schedule_rounded, size: 12, color: mutedColor),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '耗时 $durationLabel',
-                                  style: TextStyle(fontSize: 11.5, color: mutedColor),
-                                ),
-                              ],
-                              if (durationLabel.isNotEmpty && cleanModel.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                                  child: Text('·', style: TextStyle(fontSize: 11.5, color: mutedColor)),
-                                ),
-                              if (cleanModel.isNotEmpty)
-                                Flexible(
-                                  child: Text(
-                                    cleanModel,
-                                    style: TextStyle(fontSize: 11.5, color: mutedColor),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
+                        Flexible(child: leftMeta),
                       if (hasLeftMeta) const SizedBox(width: 8),
                       _miniActionButton(
                         icon: Icons.copy_rounded,
@@ -304,9 +376,11 @@ class MessageCard extends StatelessWidget {
       ],
     );
 
+    final bottomSpacing = isProcessStep ? 10.0 : 22.0;
+
     if (isFocusedSearchMatch) {
       return Container(
-        margin: const EdgeInsets.only(bottom: 22),
+        margin: EdgeInsets.only(bottom: bottomSpacing),
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
         decoration: BoxDecoration(
           color: SearchHighlightColors.cardTint(isDark: isDark),
@@ -321,7 +395,7 @@ class MessageCard extends StatelessWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 22),
+      padding: EdgeInsets.only(bottom: bottomSpacing),
       child: assistantBody,
     );
   }
@@ -619,6 +693,8 @@ class MessageCard extends StatelessWidget {
     final bodyColor = isDark ? const Color(0xFFFEE2E2) : const Color(0xFF7F1D1D);
     final mutedColor = isDark ? const Color(0xFFFCA5A5).withValues(alpha: 0.72) : const Color(0xFF991B1B);
     final durationLabel = turnDuration != null ? formatTaskDuration(turnDuration!) : '';
+    final timeLabel = formatMessageTimestamp(msg.timestamp);
+    final cleanModel = modelLabel.trim();
 
     return Container(
       margin: const EdgeInsets.only(bottom: 18),
@@ -648,17 +724,36 @@ class MessageCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (durationLabel.isNotEmpty)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.schedule_rounded, size: 11, color: mutedColor),
-                    const SizedBox(width: 3),
-                    Text(
-                      '耗时 $durationLabel',
-                      style: TextStyle(fontSize: 10.5, color: mutedColor),
-                    ),
-                  ],
+              if (durationLabel.isNotEmpty || timeLabel.isNotEmpty)
+                Tooltip(
+                  message: cleanModel.isNotEmpty ? '使用模型: $cleanModel' : '',
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (durationLabel.isNotEmpty) ...[
+                        Icon(Icons.schedule_rounded, size: 11, color: mutedColor),
+                        const SizedBox(width: 3),
+                        Text(
+                          '耗时 $durationLabel',
+                          style: TextStyle(fontSize: 10.5, color: mutedColor),
+                        ),
+                      ],
+                      if (durationLabel.isNotEmpty && timeLabel.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Text('·', style: TextStyle(fontSize: 10.5, color: mutedColor)),
+                        ),
+                      if (timeLabel.isNotEmpty)
+                        Text(
+                          timeLabel,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: mutedColor,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
             ],
           ),
@@ -1115,6 +1210,120 @@ class _AskQuestionCardState extends State<_AskQuestionCard> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Collapsible container that aggregates intermediate AI process steps for a turn.
+class TurnProcessFoldCard extends StatelessWidget {
+  final int stepCount;
+  final int toolCount;
+  final String previewText;
+  final bool isExpanded;
+  final bool isDark;
+  final bool highlightMatch;
+  final VoidCallback onToggle;
+  final List<Widget> children;
+
+  const TurnProcessFoldCard({
+    super.key,
+    required this.stepCount,
+    required this.toolCount,
+    required this.previewText,
+    required this.isExpanded,
+    required this.isDark,
+    this.highlightMatch = false,
+    required this.onToggle,
+    required this.children,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final borderColor = highlightMatch
+        ? SearchHighlightColors.cardBorder(isDark: isDark)
+        : (isDark ? AppColors.darkBorder : AppColors.lightBorder);
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+
+    final titleParts = <String>['执行过程', '$stepCount 步'];
+    if (toolCount > 0) {
+      titleParts.add('$toolCount 个工具');
+    }
+    final titleText = titleParts.join(' · ');
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            key: const ValueKey('turn_process_fold_toggle'),
+            onTap: onToggle,
+            borderRadius: BorderRadius.vertical(
+              top: const Radius.circular(10),
+              bottom: Radius.circular(isExpanded ? 0 : 10),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              child: Row(
+                children: [
+                  Icon(Icons.auto_awesome_outlined, size: 14, color: primary),
+                  const SizedBox(width: 8),
+                  Text(
+                    titleText,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: textPrimary,
+                    ),
+                  ),
+                  if (previewText.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        previewText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: textTertiary,
+                        ),
+                      ),
+                    ),
+                  ] else
+                    const Spacer(),
+                  const SizedBox(width: 6),
+                  Icon(
+                    isExpanded
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    size: 16,
+                    color: textTertiary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (isExpanded)
+            Container(
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: borderColor)),
+              ),
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children,
+              ),
+            ),
         ],
       ),
     );

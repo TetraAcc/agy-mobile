@@ -31,7 +31,12 @@ from agy_hub.common.schemas import (
 )
 from agy_hub.common.security import issue_file_ticket, verify_file_ticket
 from agy_hub.gateway.auth import REFRESH_COOKIE_NAME, AuthService
-from agy_hub.gateway.config import GatewayConfig, resolve_web_dir
+from agy_hub.gateway.config import (
+    GatewayConfig,
+    normalize_discord_webhook_url,
+    persist_gateway_notification_settings,
+    resolve_web_dir,
+)
 from agy_hub.gateway.db import HubDatabase
 from agy_hub.gateway.notifier import DiscordNotificationMonitor
 from agy_hub.gateway.proxy import proxy_http_to_node, proxy_ws_to_node
@@ -296,15 +301,97 @@ def create_gateway_app(
         visible = registry.get_visible_nodes(user)
         return NodesResponse(nodes=visible, default_node=user.default_node)
 
-    @app.get("/api/v2/notifications/status")
-    async def notification_status(_user: UserProfile = Depends(get_current_user)) -> dict[str, Any]:
+    def _build_notification_status_payload() -> dict[str, Any]:
         return {
             "discord_configured": bool(config.discord_webhook_url.strip()),
+            "discord_webhook_masked": DiscordNotificationMonitor.mask_webhook_url(config.discord_webhook_url),
             "ntfy_configured": bool(config.ntfy_url.strip()),
+            "ntfy_url_masked": DiscordNotificationMonitor.mask_webhook_url(config.ntfy_url),
             "ntfy_nodes": list(config.ntfy_nodes),
             "min_run_seconds": config.notify_min_run_seconds,
             "ask_question_delay_seconds": config.notify_ask_question_delay_seconds,
+            "can_persist": bool((config.config_file_path or "").strip()),
         }
+
+    @app.get("/api/v2/notifications/status")
+    async def notification_status(_user: UserProfile = Depends(get_current_user)) -> dict[str, Any]:
+        return _build_notification_status_payload()
+
+    @app.put("/api/v2/notifications/config")
+    async def update_notification_config(
+        payload: dict[str, Any],
+        _admin: UserProfile = Depends(require_admin),
+    ) -> dict[str, Any]:
+        updates: dict[str, Any] = {}
+
+        if payload.get("clear_discord") is True:
+            config.discord_webhook_url = ""
+            updates["discord_webhook_url"] = ""
+        elif "discord_webhook_url" in payload and payload["discord_webhook_url"] is not None:
+            raw_discord = str(payload["discord_webhook_url"]).strip()
+            try:
+                normalized_discord = normalize_discord_webhook_url(raw_discord)
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+            config.discord_webhook_url = normalized_discord
+            updates["discord_webhook_url"] = normalized_discord
+
+        if payload.get("clear_ntfy") is True:
+            config.ntfy_url = ""
+            config.ntfy_token = ""
+            updates["ntfy_url"] = ""
+            updates["ntfy_token"] = ""
+        else:
+            if "ntfy_url" in payload and payload["ntfy_url"] is not None:
+                raw_ntfy = str(payload["ntfy_url"]).strip().rstrip("/")
+                if raw_ntfy and not (raw_ntfy.startswith("https://") or raw_ntfy.startswith("http://")):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="ntfy_url must start with https:// or http://",
+                    )
+                config.ntfy_url = raw_ntfy
+                updates["ntfy_url"] = raw_ntfy
+            if "ntfy_token" in payload and payload["ntfy_token"] is not None:
+                token_val = str(payload["ntfy_token"]).strip()
+                config.ntfy_token = token_val
+                updates["ntfy_token"] = token_val
+
+        if "ntfy_nodes" in payload and isinstance(payload["ntfy_nodes"], list):
+            nodes_clean = [str(n).strip() for n in payload["ntfy_nodes"] if str(n).strip()]
+            config.ntfy_nodes = nodes_clean
+            updates["ntfy_nodes"] = nodes_clean
+
+        if "min_run_seconds" in payload and payload["min_run_seconds"] is not None:
+            try:
+                val = float(payload["min_run_seconds"])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail="min_run_seconds must be a number") from exc
+            if not (0.0 <= val <= 3600.0):
+                raise HTTPException(status_code=400, detail="min_run_seconds must be between 0 and 3600")
+            config.notify_min_run_seconds = val
+            updates["notify_min_run_seconds"] = val
+
+        if "ask_question_delay_seconds" in payload and payload["ask_question_delay_seconds"] is not None:
+            try:
+                val = float(payload["ask_question_delay_seconds"])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail="ask_question_delay_seconds must be a number") from exc
+            if not (1.0 <= val <= 600.0):
+                raise HTTPException(status_code=400, detail="ask_question_delay_seconds must be between 1 and 600")
+            config.notify_ask_question_delay_seconds = val
+            updates["notify_ask_question_delay_seconds"] = val
+
+        persisted = False
+        if updates:
+            try:
+                persisted = persist_gateway_notification_settings(config, updates)
+            except OSError as exc:
+                raise HTTPException(status_code=500, detail=f"Failed to persist gateway config: {exc}") from exc
+
+        res = _build_notification_status_payload()
+        res["ok"] = True
+        res["persisted"] = persisted
+        return res
 
     @app.post("/api/v2/notifications/test")
     async def send_test_notification(_admin: UserProfile = Depends(require_admin)) -> dict[str, Any]:

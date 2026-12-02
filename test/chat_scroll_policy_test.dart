@@ -55,7 +55,7 @@ class _FakeHubController extends HubController {
   Future<List<HostNode>> refreshNodes() async => state.nodes;
 
   @override
-  Future<void> fetchQuota() async {}
+  Future<String?> fetchQuota({bool force = false}) async => null;
 
   @override
   Future<void> fetchModels() async {}

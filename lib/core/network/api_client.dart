@@ -227,14 +227,76 @@ class ApiClient {
     );
   }
 
-  Future<({bool discordConfigured, double minRunSeconds, double askQuestionDelaySeconds})>
-      getNotificationStatus() async {
+  Future<
+      ({
+        bool discordConfigured,
+        String discordWebhookMasked,
+        bool ntfyConfigured,
+        String ntfyUrlMasked,
+        List<String> ntfyNodes,
+        double minRunSeconds,
+        double askQuestionDelaySeconds,
+        bool canPersist,
+      })> getNotificationStatus() async {
     return _exec(
       () => _dio.get<dynamic>('/api/v2/notifications/status'),
       (data) {
         final map = Map<String, dynamic>.from(data as Map);
+        final rawNodes = map['ntfy_nodes'] as List<dynamic>? ?? const [];
         return (
           discordConfigured: map['discord_configured'] == true,
+          discordWebhookMasked: map['discord_webhook_masked']?.toString() ?? '',
+          ntfyConfigured: map['ntfy_configured'] == true,
+          ntfyUrlMasked: map['ntfy_url_masked']?.toString() ?? '',
+          ntfyNodes: rawNodes.map((e) => e.toString()).toList(),
+          minRunSeconds: (map['min_run_seconds'] as num?)?.toDouble() ?? 15.0,
+          askQuestionDelaySeconds:
+              (map['ask_question_delay_seconds'] as num?)?.toDouble() ?? 10.0,
+          canPersist: map['can_persist'] == true,
+        );
+      },
+    );
+  }
+
+  Future<
+      ({
+        bool ok,
+        bool persisted,
+        bool discordConfigured,
+        String discordWebhookMasked,
+        bool ntfyConfigured,
+        String ntfyUrlMasked,
+        double minRunSeconds,
+        double askQuestionDelaySeconds,
+      })> updateNotificationConfig({
+    String? discordWebhookUrl,
+    bool clearDiscord = false,
+    double? minRunSeconds,
+    double? askQuestionDelaySeconds,
+  }) async {
+    final payload = <String, dynamic>{};
+    if (clearDiscord) {
+      payload['clear_discord'] = true;
+    } else if (discordWebhookUrl != null) {
+      payload['discord_webhook_url'] = discordWebhookUrl;
+    }
+    if (minRunSeconds != null) {
+      payload['min_run_seconds'] = minRunSeconds;
+    }
+    if (askQuestionDelaySeconds != null) {
+      payload['ask_question_delay_seconds'] = askQuestionDelaySeconds;
+    }
+    return _exec(
+      () => _dio.put<dynamic>('/api/v2/notifications/config', data: payload),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (
+          ok: map['ok'] == true,
+          persisted: map['persisted'] == true,
+          discordConfigured: map['discord_configured'] == true,
+          discordWebhookMasked: map['discord_webhook_masked']?.toString() ?? '',
+          ntfyConfigured: map['ntfy_configured'] == true,
+          ntfyUrlMasked: map['ntfy_url_masked']?.toString() ?? '',
           minRunSeconds: (map['min_run_seconds'] as num?)?.toDouble() ?? 15.0,
           askQuestionDelaySeconds:
               (map['ask_question_delay_seconds'] as num?)?.toDouble() ?? 10.0,
@@ -828,9 +890,12 @@ class ApiClient {
     );
   }
 
-  Future<QuotaData> getQuota(String nodeId) async {
+  Future<QuotaData> getQuota(String nodeId, {bool force = false}) async {
     return _exec(
-      () => _dio.get<dynamic>('/api/v2/nodes/$nodeId/quota'),
+      () => _dio.get<dynamic>(
+        '/api/v2/nodes/$nodeId/quota',
+        queryParameters: force ? const {'force': 'true'} : null,
+      ),
       (data) => QuotaData.fromJson(Map<String, dynamic>.from(data as Map)),
     );
   }

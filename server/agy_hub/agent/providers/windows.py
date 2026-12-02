@@ -17,7 +17,7 @@ import httpx
 
 from agy_hub.agent.approvals import build_user_interaction_payload, extract_pending_approvals
 from agy_hub.agent.config import AgentConfig
-from agy_hub.agent.providers.base import BaseEngineProvider
+from agy_hub.agent.providers.base import BaseEngineProvider, mask_account_email
 from agy_hub.common.sandbox import RootRegistry
 from agy_hub.common.transcript import parse_all_workspace_paths
 from agy_hub.common.schemas import (
@@ -763,14 +763,39 @@ class WindowsEngineProvider(BaseEngineProvider):
             return ActionAckResponse(ok=True, session_id=sid, message="Session stop signal dispatched")
         return ActionAckResponse(ok=False, session_id=sid, message="; ".join(errors) or "Stop failed")
 
-    async def fetch_quota(self) -> QuotaResponse:
-        try:
-            data = await self._rpc_post("RetrieveUserQuotaSummary", {}, timeout=5.0)
-        except Exception as exc:
-            return QuotaResponse(groups=[], description=f"Failed to retrieve Windows quota: {exc}")
+    async def fetch_quota(self, force: bool = False) -> QuotaResponse:
+        quota_res, status_res = await asyncio.gather(
+            self._rpc_post("RetrieveUserQuotaSummary", {}, timeout=5.0),
+            self._rpc_post("GetUserStatus", {}, timeout=3.0),
+            return_exceptions=True,
+        )
 
+        account_email = ""
+        account_tier = ""
+        if isinstance(status_res, dict):
+            user_status = status_res.get("userStatus")
+            if isinstance(user_status, dict):
+                account_email = mask_account_email(str(user_status.get("email") or ""))
+                tier_obj = user_status.get("userTier")
+                if isinstance(tier_obj, dict):
+                    account_tier = str(tier_obj.get("name") or "").strip()
+
+        if isinstance(quota_res, Exception):
+            return QuotaResponse(
+                groups=[],
+                description=f"Failed to retrieve Windows quota: {quota_res}",
+                account_email=account_email,
+                account_tier=account_tier,
+            )
+
+        data = quota_res
         if not data:
-            return QuotaResponse(groups=[], description="Antigravity LanguageServer is not running")
+            return QuotaResponse(
+                groups=[],
+                description="Antigravity LanguageServer is not running",
+                account_email=account_email,
+                account_tier=account_tier,
+            )
 
         raw_groups = data.get("response", {}).get("groups", [])
         if not raw_groups:
@@ -801,7 +826,12 @@ class WindowsEngineProvider(BaseEngineProvider):
                     buckets=buckets,
                 )
             )
-        return QuotaResponse(groups=groups, description="Windows Antigravity native quota")
+        return QuotaResponse(
+            groups=groups,
+            description="Windows Antigravity native quota",
+            account_email=account_email,
+            account_tier=account_tier,
+        )
 
     @staticmethod
     def _extract_rpc_error_detail(exc: httpx.HTTPStatusError) -> str:

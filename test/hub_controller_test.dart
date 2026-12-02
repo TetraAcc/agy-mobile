@@ -363,7 +363,7 @@ class FakeApiClient extends ApiClient {
   }
 
   @override
-  Future<QuotaData> getQuota(String nodeId) async {
+  Future<QuotaData> getQuota(String nodeId, {bool force = false}) async {
     return const QuotaData(
       groups: [
         QuotaGroup(

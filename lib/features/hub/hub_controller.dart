@@ -2427,17 +2427,19 @@ class HubController extends Notifier<HubState> {
     }
   }
 
-  Future<void> fetchQuota() async {
+  Future<String?> fetchQuota({bool force = false}) async {
     final nodeId = state.selectedNodeId;
-    if (nodeId.isEmpty) return;
+    if (nodeId.isEmpty) return '未选择节点';
     state = state.copyWith(isLoadingQuota: true);
     try {
-      final quota = await _api.getQuota(nodeId);
-      if (_disposed || state.selectedNodeId != nodeId) return;
+      final quota = await _api.getQuota(nodeId, force: force);
+      if (_disposed || state.selectedNodeId != nodeId) return null;
       state = state.copyWith(quota: quota, isLoadingQuota: false);
-    } catch (_) {
-      if (_disposed) return;
+      return null;
+    } catch (e) {
+      if (_disposed) return null;
       state = state.copyWith(isLoadingQuota: false);
+      return e.toString().replaceFirst('Exception: ', '');
     }
   }
 

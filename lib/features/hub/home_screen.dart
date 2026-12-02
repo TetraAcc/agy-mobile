@@ -127,6 +127,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   bool _showAutomationsView = false;
   int _enabledAutomationsCount = 0;
   int _automationsCountReqId = 0;
+  final Map<String, bool> _processGroupExpandOverrides = <String, bool>{};
 
   List<ReviewCommentItem> _commentsForSession(String sessionId) {
     if (sessionId.isEmpty || sessionId != _commentSessionId) return const [];
@@ -210,6 +211,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     int? seq,
   }) {
     if (msgIdx < 0 || msgIdx >= allMessages.length) return;
+    final processInfo = computeTurnProcessInfo(allMessages);
+    final hitGroup = processInfo.groupsByMsgIdx[msgIdx];
+    if (hitGroup != null) {
+      final sid = ref.read(hubControllerProvider).activeSessionId;
+      final groupId = '$sid:${chatMessageIdentity(allMessages[hitGroup.leadIdx])}';
+      if (_processGroupExpandOverrides[groupId] != true) {
+        setState(() {
+          _processGroupExpandOverrides[groupId] = true;
+        });
+      }
+    }
     final jumpSeq = seq ?? ++_searchJumpSeq;
     final targetKey = _messageKeyFor(chatMessageIdentity(allMessages[msgIdx]));
 
@@ -2336,9 +2348,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       onRefreshNodes: () => hubNotifier.refreshNodes(),
       quotaData: hubState.quota,
       isLoadingQuota: hubState.isLoadingQuota,
-      onRequestQuota: () {
-        hubNotifier.fetchQuota();
+      selectedModel: hubState.activeSessionModel.isNotEmpty
+          ? hubState.activeSessionModel
+          : hubState.selectedModel,
+      onRequestQuota: () async {
         unawaited(hubNotifier.fetchModels());
+        final err = await hubNotifier.fetchQuota(force: true);
+        if (err != null && err.isNotEmpty && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('刷新配额失败: $err')),
+          );
+        }
       },
       canWrite: hubState.canWrite,
       canDelete: hubState.canDelete,
@@ -2782,6 +2802,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       hubState.sessionChanges.turns,
     );
     final turnDurationsByMsgIdx = computeTurnDurationsByMsgIdx(messages);
+    final turnProcessInfo = computeTurnProcessInfo(
+      messages,
+      isActiveSessionRunning: hubState.isActiveSessionRunning,
+    );
+    final matchedSet = matchedIndices.toSet();
     final activeTurnStartedAt = findActiveTurnStartTime(allMessages);
     final hasThinking = hubState.isActiveSessionRunning;
     final hasLoadMore = hubState.hasMoreMessages;
@@ -3215,69 +3240,119 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                     } else {
                                       final msgIdx = hasLoadMore ? idx - 1 : idx;
                                       if (msgIdx < messages.length) {
-                                        final msg = messages[msgIdx];
-                                        final msgId = chatMessageIdentity(msg);
-                                        final msgTurnChanges = turnChangesByMsgIdx[msgIdx];
-                                        rowChild = KeyedSubtree(
-                                          key: _messageKeyFor(msgId),
-                                          child: MessageCard(
-                                            key: ValueKey(msgId),
-                                            msg: msg,
-                                            isDark: isDark,
-                                            nodeName: hubState.currentNode?.name ?? '',
-                                            searchQuery: isChatSearchActive ? query : '',
-                                            isFocusedSearchMatch:
-                                                isChatSearchActive && msgIdx == focusedSearchMsgIdx,
-                                            resolveMediaUrl: (p) => hubNotifier.resolveMediaUrl(p),
-                                            mediaHeaders: hubNotifier.mediaHeaders,
-                                            onOpenFile: (p, {filename}) =>
-                                                _openChatFile(p, filename: filename),
-                                            onDownloadFile: (p, {filename}) =>
-                                                _downloadFile(p, filename: filename),
-                                            onOpenUrl: PlatformBridge.openExternalUrl,
-                                            onOpenMediaExternal: (p) => _openMediaExternal(p),
-                                            onOpenEditDiff: (filePath, stepIdx) => _openChangeReview(
-                                              initialFilePath: filePath,
-                                              initialStepIndex: stepIdx,
-                                              initialScope: 'step',
+                                        Widget buildCardForIndex(
+                                          int targetIdx, {
+                                          required bool showFooterMeta,
+                                          required bool isProcessStep,
+                                        }) {
+                                          final targetMsg = messages[targetIdx];
+                                          final targetMsgId = chatMessageIdentity(targetMsg);
+                                          final targetTurnChanges = turnChangesByMsgIdx[targetIdx];
+                                          return KeyedSubtree(
+                                            key: _messageKeyFor(targetMsgId),
+                                            child: MessageCard(
+                                              key: ValueKey(targetMsgId),
+                                              msg: targetMsg,
+                                              isDark: isDark,
+                                              nodeName: hubState.currentNode?.name ?? '',
+                                              searchQuery: isChatSearchActive ? query : '',
+                                              isFocusedSearchMatch:
+                                                  isChatSearchActive && targetIdx == focusedSearchMsgIdx,
+                                              showFooterMeta: showFooterMeta,
+                                              isProcessStep: isProcessStep,
+                                              resolveMediaUrl: (p) => hubNotifier.resolveMediaUrl(p),
+                                              mediaHeaders: hubNotifier.mediaHeaders,
+                                              onOpenFile: (p, {filename}) =>
+                                                  _openChatFile(p, filename: filename),
+                                              onDownloadFile: (p, {filename}) =>
+                                                  _downloadFile(p, filename: filename),
+                                              onOpenUrl: PlatformBridge.openExternalUrl,
+                                              onOpenMediaExternal: (p) => _openMediaExternal(p),
+                                              onOpenEditDiff: (filePath, stepIdx) => _openChangeReview(
+                                                initialFilePath: filePath,
+                                                initialStepIndex: stepIdx,
+                                                initialScope: 'step',
+                                              ),
+                                              onOpenToolDetail: _openToolDetail,
+                                              onSubmitQuickReply:
+                                                  hubState.canWrite ? _submitAskQuestionReply : null,
+                                              turnChanges: targetTurnChanges,
+                                              turnDuration: turnDurationsByMsgIdx[targetIdx],
+                                              modelLabel: targetMsg.model.isNotEmpty
+                                                  ? formatModelDisplayName(
+                                                      targetMsg.model,
+                                                      hubState.availableModels,
+                                                    )
+                                                  : '',
+                                              onSwitchModel: hubState.canWrite
+                                                  ? () => _showModelPicker(hubState, hubNotifier, isDark)
+                                                  : null,
+                                              onOpenTurnReview: targetTurnChanges == null
+                                                  ? null
+                                                  : () => _openChangeReview(
+                                                        initialTurnId: targetTurnChanges.turnId,
+                                                        initialSessionChangesOverride:
+                                                            targetTurnChanges.toChangesData(
+                                                          sessionId: hubState.activeSessionId,
+                                                        ),
+                                                        initialScope: 'turn',
+                                                      ),
+                                              onOpenTurnFile: targetTurnChanges == null
+                                                  ? null
+                                                  : (f) => _openChangeReview(
+                                                        initialFilePath: f.filePath,
+                                                        initialTurnId: targetTurnChanges.turnId,
+                                                        initialSessionChangesOverride:
+                                                            targetTurnChanges.toChangesData(
+                                                          sessionId: hubState.activeSessionId,
+                                                        ),
+                                                        initialScope: 'turn',
+                                                      ),
                                             ),
-                                            onOpenToolDetail: _openToolDetail,
-                                            onSubmitQuickReply:
-                                                hubState.canWrite ? _submitAskQuestionReply : null,
-                                            turnChanges: msgTurnChanges,
-                                            turnDuration: turnDurationsByMsgIdx[msgIdx],
-                                            modelLabel: msg.model.isNotEmpty
-                                                ? formatModelDisplayName(
-                                                    msg.model,
-                                                    hubState.availableModels,
-                                                  )
-                                                : '',
-                                            onSwitchModel: hubState.canWrite
-                                                ? () => _showModelPicker(hubState, hubNotifier, isDark)
-                                                : null,
-                                            onOpenTurnReview: msgTurnChanges == null
-                                                ? null
-                                                : () => _openChangeReview(
-                                                      initialTurnId: msgTurnChanges.turnId,
-                                                      initialSessionChangesOverride:
-                                                          msgTurnChanges.toChangesData(
-                                                        sessionId: hubState.activeSessionId,
+                                          );
+                                        }
+
+                                        final leadGroup = turnProcessInfo.groupsByLeadIdx[msgIdx];
+                                        if (leadGroup != null) {
+                                          final groupId =
+                                              '${hubState.activeSessionId}:${chatMessageIdentity(messages[leadGroup.leadIdx])}';
+                                          final hasSearchHit = isChatSearchActive &&
+                                              leadGroup.stepIndices.any(matchedSet.contains);
+                                          final isExpanded = _processGroupExpandOverrides[groupId] ??
+                                              (leadGroup.forceExpanded || hasSearchHit);
+                                          rowChild = TurnProcessFoldCard(
+                                            key: ValueKey('proc_$groupId'),
+                                            stepCount: leadGroup.stepCount,
+                                            toolCount: leadGroup.totalToolCalls,
+                                            previewText: leadGroup.previewText,
+                                            isExpanded: isExpanded,
+                                            isDark: isDark,
+                                            highlightMatch: hasSearchHit && !isExpanded,
+                                            onToggle: () {
+                                              setState(() {
+                                                _processGroupExpandOverrides[groupId] = !isExpanded;
+                                              });
+                                            },
+                                            children: isExpanded
+                                                ? [
+                                                    for (final stepIdx in leadGroup.stepIndices)
+                                                      buildCardForIndex(
+                                                        stepIdx,
+                                                        showFooterMeta: false,
+                                                        isProcessStep: true,
                                                       ),
-                                                      initialScope: 'turn',
-                                                    ),
-                                            onOpenTurnFile: msgTurnChanges == null
-                                                ? null
-                                                : (f) => _openChangeReview(
-                                                      initialFilePath: f.filePath,
-                                                      initialTurnId: msgTurnChanges.turnId,
-                                                      initialSessionChangesOverride:
-                                                          msgTurnChanges.toChangesData(
-                                                        sessionId: hubState.activeSessionId,
-                                                      ),
-                                                      initialScope: 'turn',
-                                                    ),
-                                          ),
-                                        );
+                                                  ]
+                                                : const <Widget>[],
+                                          );
+                                        } else if (turnProcessInfo.isProcessStep(msgIdx)) {
+                                          rowChild = const SizedBox.shrink();
+                                        } else {
+                                          rowChild = buildCardForIndex(
+                                            msgIdx,
+                                            showFooterMeta: true,
+                                            isProcessStep: false,
+                                          );
+                                        }
                                       } else {
                                         rowChild = Align(
                                           alignment: Alignment.centerLeft,

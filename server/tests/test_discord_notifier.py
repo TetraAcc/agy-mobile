@@ -620,3 +620,110 @@ async def test_send_test_notification_aggregates_both_channels(tmp_path) -> None
         assert ok is False
         assert "Discord" in msg
         assert "ntfy 返回 HTTP 500" in msg
+
+
+def test_gateway_update_notification_config_hot_reload_and_persist(tmp_path: Path) -> None:
+    import json
+    from fastapi.testclient import TestClient
+    from agy_hub.common.schemas import UserPermissionGrant
+    from agy_hub.gateway.app import create_gateway_app
+    from agy_hub.gateway.config import load_gateway_config
+    from agy_hub.gateway.db import HubDatabase
+
+    cfg_file = tmp_path / "gateway_config.json"
+    cfg_file.write_text(
+        json.dumps(
+            {
+                "db_path": ":memory:",
+                "signing_secret": "signing-secret-test-value-0123456789",
+                "internal_secret": "internal-secret-test-value-0123456789",
+                "allowed_origins": ["http://localhost:8080"],
+                "cookie_secure": False,
+                "nodes": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    cfg = load_gateway_config(cfg_file)
+    db = HubDatabase(":memory:")
+    db.create_user(
+        username="admin",
+        password="AdminStrongPassword!1",
+        display_name="Admin",
+        role="admin",
+        default_node="win",
+        grants=[UserPermissionGrant(node_id="win", can_write=True, can_delete=True)],
+    )
+    db.create_user(
+        username="member",
+        password="MemberStrongPassword!1",
+        display_name="Member",
+        role="member",
+        default_node="win",
+        grants=[UserPermissionGrant(node_id="win", can_write=True, can_delete=False)],
+    )
+
+    app = create_gateway_app(cfg, db=db, enable_monitor=False)
+    with TestClient(app) as client:
+        admin_tok = client.post(
+            "/api/v2/auth/login",
+            json={"username": "admin", "password": "AdminStrongPassword!1"},
+        ).json()["tokens"]["access_token"]
+        mem_tok = client.post(
+            "/api/v2/auth/login",
+            json={"username": "member", "password": "MemberStrongPassword!1"},
+        ).json()["tokens"]["access_token"]
+
+        # Non-admin forbidden
+        forbidden = client.put(
+            "/api/v2/notifications/config",
+            headers={"Authorization": f"Bearer {mem_tok}"},
+            json={"discord_webhook_url": "https://discord.com/api/webhooks/12345678/secrettoken"},
+        )
+        assert forbidden.status_code == 403
+
+        # Invalid Discord URL rejected
+        bad = client.put(
+            "/api/v2/notifications/config",
+            headers={"Authorization": f"Bearer {admin_tok}"},
+            json={"discord_webhook_url": "https://discord.com/channels/123/456"},
+        )
+        assert bad.status_code == 400
+
+        # Valid legacy discordapp.com URL normalized, hot-applied, masked in response, and persisted to JSON
+        ok_resp = client.put(
+            "/api/v2/notifications/config",
+            headers={"Authorization": f"Bearer {admin_tok}"},
+            json={
+                "discord_webhook_url": "https://discordapp.com/api/webhooks/1234567890/supersecrettoken/",
+                "min_run_seconds": 25,
+                "ask_question_delay_seconds": 12,
+            },
+        )
+        assert ok_resp.status_code == 200
+        body = ok_resp.json()
+        assert body["ok"] is True
+        assert body["persisted"] is True
+        assert body["discord_configured"] is True
+        assert body["discord_webhook_masked"] == "https://discord.com/api/webhooks/123456…/***"
+        assert "supersecrettoken" not in str(body)
+        assert body["min_run_seconds"] == 25.0
+        assert body["ask_question_delay_seconds"] == 12.0
+
+        saved = json.loads(cfg_file.read_text(encoding="utf-8"))
+        assert saved["discord_webhook_url"] == "https://discord.com/api/webhooks/1234567890/supersecrettoken"
+        assert saved["notify_min_run_seconds"] == 25.0
+        assert saved["notify_ask_question_delay_seconds"] == 12.0
+        assert saved["signing_secret"] == "signing-secret-test-value-0123456789"
+
+        # Clear discord webhook
+        clr = client.put(
+            "/api/v2/notifications/config",
+            headers={"Authorization": f"Bearer {admin_tok}"},
+            json={"clear_discord": True},
+        )
+        assert clr.status_code == 200
+        assert clr.json()["discord_configured"] is False
+        saved_after = json.loads(cfg_file.read_text(encoding="utf-8"))
+        assert saved_after["discord_webhook_url"] == ""

@@ -64,6 +64,7 @@ class QuotaDrawer extends StatefulWidget {
   final VoidCallback? onOpenAccountSettings;
   final VoidCallback? onCollapseSidebar;
   final bool hasAppUpdate;
+  final String selectedModel;
 
   const QuotaDrawer({
     super.key,
@@ -106,6 +107,7 @@ class QuotaDrawer extends StatefulWidget {
     this.onOpenAccountSettings,
     this.onCollapseSidebar,
     this.hasAppUpdate = false,
+    this.selectedModel = '',
   });
 
   @override
@@ -1224,6 +1226,55 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     );
   }
 
+  ({String seriesLabel, double fraction, bool hasQuota}) _resolveSummaryQuota(
+    List<QuotaGroup> groups,
+    String selectedModel,
+  ) {
+    final nonEmpty = groups.where((g) => g.buckets.isNotEmpty).toList();
+    if (nonEmpty.isEmpty) {
+      return (seriesLabel: '', fraction: 0.0, hasQuota: false);
+    }
+
+    final modelLow = selectedModel.trim().toLowerCase();
+    final wantClaudeOrGpt = modelLow.contains('claude') ||
+        modelLow.contains('gpt') ||
+        modelLow.contains('sonnet') ||
+        modelLow.contains('opus') ||
+        modelLow.contains('haiku') ||
+        RegExp(r'\bo[134]\b').hasMatch(modelLow);
+
+    QuotaGroup? target;
+    if (wantClaudeOrGpt) {
+      for (final g in nonEmpty) {
+        final nameLow = g.displayName.toLowerCase();
+        if (nameLow.contains('claude') || nameLow.contains('gpt')) {
+          target = g;
+          break;
+        }
+      }
+    } else {
+      for (final g in nonEmpty) {
+        if (g.displayName.toLowerCase().contains('gemini')) {
+          target = g;
+          break;
+        }
+      }
+    }
+    target ??= nonEmpty.first;
+
+    var minVal = 1.0;
+    for (final b in target.buckets) {
+      final f = b.remainingFraction.clamp(0.0, 1.0);
+      if (f < minVal) minVal = f;
+    }
+
+    final dispLow = target.displayName.toLowerCase();
+    final seriesLabel = dispLow.contains('gemini')
+        ? 'Gemini'
+        : ((dispLow.contains('claude') || dispLow.contains('gpt')) ? 'Claude' : '');
+    return (seriesLabel: seriesLabel, fraction: minVal, hasQuota: true);
+  }
+
   Widget _buildNodeAndQuotaCard(BuildContext context) {
     final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
@@ -1233,6 +1284,8 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     final primary = Theme.of(context).colorScheme.primary;
 
     final groups = widget.quotaData?.groups ?? const <QuotaGroup>[];
+    final accountEmail = (widget.quotaData?.accountEmail ?? '').trim();
+    final accountTier = (widget.quotaData?.accountTier ?? '').trim();
     final activeNode = widget.nodes.isEmpty
         ? null
         : widget.nodes.firstWhere(
@@ -1240,26 +1293,20 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
             orElse: () => widget.nodes.first,
           );
 
-    var overallFraction = 0.0;
-    var hasQuotaBucket = false;
-    if (groups.isNotEmpty) {
-      var minVal = 1.0;
-      for (final g in groups) {
-        for (final b in g.buckets) {
-          hasQuotaBucket = true;
-          final f = b.remainingFraction.clamp(0.0, 1.0);
-          if (f < minVal) minVal = f;
-        }
-      }
-      if (hasQuotaBucket) overallFraction = minVal;
-    }
+    final summary = _resolveSummaryQuota(groups, widget.selectedModel);
+    final hasQuotaBucket = summary.hasQuota;
+    final overallFraction = summary.fraction;
 
     final barColor = !hasQuotaBucket
         ? border
         : (overallFraction >= 0.5
             ? primary
             : (overallFraction >= 0.2 ? AppColors.warningAmber : AppColors.offlineRed));
-    final pctSummary = hasQuotaBucket ? '${(overallFraction * 100).round()}%' : '--';
+    final pctSummary = !hasQuotaBucket
+        ? '--'
+        : (summary.seriesLabel.isNotEmpty
+            ? '${summary.seriesLabel} ${(overallFraction * 100).round()}%'
+            : '${(overallFraction * 100).round()}%');
 
     Color dotColorFor(HostNode node) {
       if (!node.isOnline) return textTertiary.withValues(alpha: 0.45);
@@ -1375,22 +1422,16 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
           Row(
             children: [
               Expanded(child: buildNodeDropdownTrigger()),
-              if (widget.onRefreshNodes != null)
-                Tooltip(
-                  message: '刷新节点状态',
-                  child: InkWell(
-                    onTap: widget.onRefreshNodes,
-                    borderRadius: BorderRadius.circular(6),
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: Icon(Icons.sync_rounded, size: 14, color: textTertiary),
-                    ),
-                  ),
-                ),
               Tooltip(
-                message: '刷新模型实时额度',
+                message: '刷新节点状态与实时配额',
                 child: InkWell(
-                  onTap: widget.isLoadingQuota ? null : widget.onRequestQuota,
+                  key: const ValueKey('sidebar_refresh_quota_btn'),
+                  onTap: widget.isLoadingQuota
+                      ? null
+                      : () {
+                          widget.onRefreshNodes?.call();
+                          widget.onRequestQuota();
+                        },
                   borderRadius: BorderRadius.circular(6),
                   child: Padding(
                     padding: const EdgeInsets.all(4),
@@ -1398,14 +1439,55 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                         ? SizedBox(
                             width: 12,
                             height: 12,
-                            child: CircularProgressIndicator(strokeWidth: 1.5, color: primary),
+                            child: CircularProgressIndicator(strokeWidth: 1.6, color: primary),
                           )
-                        : Icon(Icons.refresh_rounded, size: 14, color: textTertiary),
+                        : Icon(Icons.refresh_rounded, size: 15, color: textSecondary),
                   ),
                 ),
               ),
             ],
           ),
+          if (accountEmail.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Row(
+              children: [
+                Icon(Icons.account_circle_outlined, size: 12.5, color: textTertiary),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    accountEmail,
+                    key: const ValueKey('sidebar_node_account_email'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: textSecondary,
+                    ),
+                  ),
+                ),
+                if (accountTier.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: primary.withValues(alpha: isDark ? 0.14 : 0.09),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      accountTier,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: primary,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
           const SizedBox(height: 8),
           Tooltip(
             message: _isQuotaExpanded ? '收起多模型详细配额' : '点击展开多模型详细配额',
@@ -1433,8 +1515,9 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                     const SizedBox(width: 8),
                     Text(
                       widget.isLoadingQuota && !hasQuotaBucket ? '...' : pctSummary,
+                      key: const ValueKey('sidebar_quota_summary_text'),
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w500,
                         color: textSecondary,
                         fontFeatures: const [FontFeature.tabularFigures()],

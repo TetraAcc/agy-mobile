@@ -165,9 +165,17 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
   bool _loadingNotifyStatus = true;
   bool _discordConfigured = false;
+  String _discordWebhookMasked = '';
+  bool _ntfyConfigured = false;
+  String _ntfyUrlMasked = '';
   double _notifyMinRunSeconds = 15;
   double _notifyAskDelaySeconds = 10;
+  bool _savingNotifyConfig = false;
   bool _sendingTestNotify = false;
+  bool _showDiscordGuide = false;
+  late final TextEditingController _discordWebhookController;
+  late final TextEditingController _minRunController;
+  late final TextEditingController _askDelayController;
 
   late String _appVersion;
   AppReleaseInfo? _latestRelease;
@@ -194,6 +202,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     _showMobileDetail = !widget.isSplitPane && widget.initialCategory != null;
     _savedUrl = widget.currentUrl;
     _urlController = TextEditingController(text: widget.currentUrl);
+    _discordWebhookController = TextEditingController();
+    _minRunController = TextEditingController(text: '15');
+    _askDelayController = TextEditingController(text: '10');
     _appVersion = widget.currentAppVersion;
     _latestRelease = widget.initialAppUpdate;
     _appUpdateChecked = widget.initialAppUpdate != null;
@@ -216,6 +227,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   @override
   void dispose() {
     _urlController.dispose();
+    _discordWebhookController.dispose();
+    _minRunController.dispose();
+    _askDelayController.dispose();
     super.dispose();
   }
 
@@ -452,13 +466,80 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       if (!mounted) return;
       setState(() {
         _discordConfigured = st.discordConfigured;
+        _discordWebhookMasked = st.discordWebhookMasked;
+        _ntfyConfigured = st.ntfyConfigured;
+        _ntfyUrlMasked = st.ntfyUrlMasked;
         _notifyMinRunSeconds = st.minRunSeconds;
         _notifyAskDelaySeconds = st.askQuestionDelaySeconds;
+        _minRunController.text = st.minRunSeconds.round().toString();
+        _askDelayController.text = st.askQuestionDelaySeconds.round().toString();
         _loadingNotifyStatus = false;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() => _loadingNotifyStatus = false);
+    }
+  }
+
+  Future<void> _saveNotificationConfig({bool clearDiscord = false}) async {
+    if (_savingNotifyConfig) return;
+    final webhookText = _discordWebhookController.text.trim();
+    final minRun = double.tryParse(_minRunController.text.trim());
+    final askDelay = double.tryParse(_askDelayController.text.trim());
+    if (minRun == null || minRun < 0 || minRun > 3600) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('完成提醒阈值需在 0–3600 秒之间')),
+      );
+      return;
+    }
+    if (askDelay == null || askDelay < 1 || askDelay > 600) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('交互选项延迟阈值需在 1–600 秒之间')),
+      );
+      return;
+    }
+
+    setState(() => _savingNotifyConfig = true);
+    try {
+      final res = await ref.read(apiClientProvider).updateNotificationConfig(
+            discordWebhookUrl: (!clearDiscord && webhookText.isNotEmpty) ? webhookText : null,
+            clearDiscord: clearDiscord,
+            minRunSeconds: minRun,
+            askQuestionDelaySeconds: askDelay,
+          );
+      if (!mounted) return;
+      setState(() {
+        _discordConfigured = res.discordConfigured;
+        _discordWebhookMasked = res.discordWebhookMasked;
+        _ntfyConfigured = res.ntfyConfigured;
+        _ntfyUrlMasked = res.ntfyUrlMasked;
+        _notifyMinRunSeconds = res.minRunSeconds;
+        _notifyAskDelaySeconds = res.askQuestionDelaySeconds;
+        if (clearDiscord || webhookText.isNotEmpty) {
+          _discordWebhookController.clear();
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            clearDiscord
+                ? '已清空 Discord Webhook 配置'
+                : (res.persisted ? '通知配置已保存并热生效' : '通知配置已在内存生效'),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('保存通知配置失败: ${e.toString().replaceFirst("Exception: ", "")}'),
+          backgroundColor: Colors.redAccent.shade700,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _savingNotifyConfig = false);
+      }
     }
   }
 
@@ -535,7 +616,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       case SettingsCategory.network:
         final notifyLabel = _loadingNotifyStatus
             ? '通知检查中'
-            : (_discordConfigured ? 'Discord 已启用' : 'Discord 未配置');
+            : ((_discordConfigured || _ntfyConfigured)
+                ? [
+                    if (_discordConfigured) 'Discord 已启用',
+                    if (_ntfyConfigured) 'ntfy 已启用',
+                  ].join(' · ')
+                : '离线通知未配置');
         return '$_savedUrl · $notifyLabel';
       case SettingsCategory.account:
         final release = _latestRelease;
@@ -1514,7 +1600,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Row(
           children: [
             Text(
-              'Discord 离线通知',
+              'Discord / ntfy 离线通知',
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
             ),
             const Spacer(),
@@ -1525,54 +1611,240 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 child: CircularProgressIndicator(strokeWidth: 1.6),
               )
             else
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: (_discordConfigured
-                          ? AppColors.statusGreen(isDark)
-                          : (isDark ? Colors.white30 : Colors.black26))
-                      .withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  _discordConfigured ? '已在网关启用' : '未配置 Webhook',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
-                    color: _discordConfigured
-                        ? AppColors.statusGreen(isDark)
-                        : (isDark ? Colors.white54 : Colors.black45),
+              Wrap(
+                spacing: 6,
+                children: [
+                  _buildStatusBadge(
+                    isDark: isDark,
+                    active: _discordConfigured,
+                    label: _discordConfigured ? 'Discord 已启用' : 'Discord 未配置',
                   ),
-                ),
+                  if (_ntfyConfigured)
+                    _buildStatusBadge(
+                      isDark: isDark,
+                      active: true,
+                      label: 'ntfy 已启用',
+                    ),
+                ],
               ),
           ],
         ),
         const SizedBox(height: 6),
         Text(
-          _discordConfigured
-              ? '离线或无活跃连接时，运行 >= ${_notifyMinRunSeconds.toInt()}s 完成、报错或 ask_question 超过 ${_notifyAskDelaySeconds.toInt()}s 未确认会自动推送至 Discord。'
-              : '在网关 gateway_config.json 中填写 discord_webhook_url 后重启网关即可启用。',
+          (_discordConfigured || _ntfyConfigured)
+              ? '离线或无活跃连接时，运行 >= ${_notifyMinRunSeconds.toInt()}s 完成、报错或 ask_question 超过 ${_notifyAskDelaySeconds.toInt()}s 未确认会自动推送提醒。'
+              : '配置 Discord Webhook URL（或在网关配置 ntfy）后，后台完成、报错或待确认事件会自动推送通知。',
           style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black54),
         ),
-        if (_discordConfigured && _isAdmin) ...[
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: _sendingTestNotify ? null : _sendTestNotification,
-            icon: _sendingTestNotify
-                ? const SizedBox(
-                    width: 13,
-                    height: 13,
-                    child: CircularProgressIndicator(strokeWidth: 1.8),
-                  )
-                : const Icon(Icons.notifications_active_outlined, size: 15),
-            label: Text(
-              _sendingTestNotify ? '发送中...' : '发送测试通知',
-              style: const TextStyle(fontSize: 12),
+        if (_discordWebhookMasked.isNotEmpty || _ntfyUrlMasked.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            [
+              if (_discordWebhookMasked.isNotEmpty) 'Discord: $_discordWebhookMasked',
+              if (_ntfyUrlMasked.isNotEmpty) 'ntfy: $_ntfyUrlMasked',
+            ].join('   ·   '),
+            style: TextStyle(
+              fontSize: 11,
+              fontFamily: AppFonts.codeFontFamily,
+              fontFamilyFallback: AppFonts.codeFallbacks,
+              color: isDark ? Colors.white38 : Colors.black45,
             ),
-            style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
           ),
         ],
+        if (_isAdmin) ...[
+          const SizedBox(height: 12),
+          TextField(
+            key: const ValueKey('settings_discord_webhook_input'),
+            controller: _discordWebhookController,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontFamily: AppFonts.codeFontFamily,
+              fontFamilyFallback: AppFonts.codeFallbacks,
+              color: isDark ? Colors.white : Colors.black87,
+            ),
+            decoration: InputDecoration(
+              labelText: 'Discord Webhook URL',
+              hintText: _discordConfigured
+                  ? '留空保留当前配置，或粘贴新 URL 覆盖'
+                  : 'https://discord.com/api/webhooks/<id>/<token>',
+              isDense: true,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              suffixIcon: _discordConfigured
+                  ? IconButton(
+                      tooltip: '清空 Discord Webhook',
+                      icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                      onPressed: _savingNotifyConfig
+                          ? null
+                          : () => _saveNotificationConfig(clearDiscord: true),
+                    )
+                  : null,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _minRunController,
+                  keyboardType: TextInputType.number,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: isDark ? Colors.white : Colors.black87,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: '完成提醒阈值 (秒)',
+                    isDense: true,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _askDelayController,
+                  keyboardType: TextInputType.number,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: isDark ? Colors.white : Colors.black87,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: '选项等待延迟 (秒)',
+                    isDense: true,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                key: const ValueKey('settings_save_notify_btn'),
+                onPressed: _savingNotifyConfig ? null : () => _saveNotificationConfig(),
+                icon: _savingNotifyConfig
+                    ? const SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: CircularProgressIndicator(strokeWidth: 1.8),
+                      )
+                    : const Icon(Icons.save_outlined, size: 15),
+                label: Text(
+                  _savingNotifyConfig ? '保存中...' : '保存通知配置',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+              ),
+              if (_discordConfigured || _ntfyConfigured)
+                OutlinedButton.icon(
+                  key: const ValueKey('settings_test_notify_btn'),
+                  onPressed: _sendingTestNotify ? null : _sendTestNotification,
+                  icon: _sendingTestNotify
+                      ? const SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(strokeWidth: 1.8),
+                        )
+                      : const Icon(Icons.notifications_active_outlined, size: 15),
+                  label: Text(
+                    _sendingTestNotify ? '发送中...' : '发送测试通知',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          InkWell(
+            key: const ValueKey('settings_discord_guide_toggle'),
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => setState(() => _showDiscordGuide = !_showDiscordGuide),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.help_outline_rounded,
+                    size: 14,
+                    color: primary,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '如何获取 Discord Webhook URL？（配置教程）',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: primary,
+                    ),
+                  ),
+                  const Spacer(),
+                  Icon(
+                    _showDiscordGuide
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    size: 16,
+                    color: isDark ? Colors.white54 : Colors.black45,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_showDiscordGuide)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(top: 4),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(
+                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                ),
+              ),
+              child: Text(
+                '1. 打开 Discord，进入你想接收提醒的服务器。\n'
+                '2. 右键目标文字频道（建议新建私有频道 #agy-notify）→「编辑频道」。\n'
+                '3. 左侧选择「整合 (Integrations)」→ 点击「Webhook」→「新建 Webhook」。\n'
+                '4. 点击「复制 Webhook URL」（形如 https://discord.com/api/webhooks/数字ID/令牌）。\n'
+                '5. 粘贴到上方输入框点「保存通知配置」，再点「发送测试通知」确认频道收到卡片即可。',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.55,
+                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                ),
+              ),
+            ),
+        ],
       ],
+    );
+  }
+
+  Widget _buildStatusBadge({
+    required bool isDark,
+    required bool active,
+    required String label,
+  }) {
+    final badgeColor = active
+        ? AppColors.statusGreen(isDark)
+        : (isDark ? Colors.white30 : Colors.black26);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: badgeColor.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          color: active
+              ? AppColors.statusGreen(isDark)
+              : (isDark ? Colors.white54 : Colors.black45),
+        ),
+      ),
     );
   }
 

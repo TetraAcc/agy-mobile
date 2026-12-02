@@ -513,6 +513,8 @@ class QuotaGroup(BaseModel):
 class QuotaResponse(BaseModel):
     groups: list[QuotaGroup] = Field(default_factory=list)
     description: str = ""
+    account_email: str = ""
+    account_tier: str = ""
 
 
 class ModelOption(BaseModel):

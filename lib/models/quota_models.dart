@@ -54,10 +54,14 @@ class QuotaGroup {
 class QuotaData {
   final List<QuotaGroup> groups;
   final String description;
+  final String accountEmail;
+  final String accountTier;
 
   const QuotaData({
     this.groups = const [],
     this.description = '',
+    this.accountEmail = '',
+    this.accountTier = '',
   });
 
   factory QuotaData.fromJson(Map<String, dynamic> json) {
@@ -68,6 +72,8 @@ class QuotaData {
           .map((e) => QuotaGroup.fromJson(Map<String, dynamic>.from(e)))
           .toList(),
       description: json['description']?.toString() ?? '',
+      accountEmail: (json['account_email'] ?? json['accountEmail'])?.toString() ?? '',
+      accountTier: (json['account_tier'] ?? json['accountTier'])?.toString() ?? '',
     );
   }
 }

@@ -807,8 +807,11 @@ def create_agent_app(
         )
 
     @app.get("/agent/quota", response_model=QuotaResponse)
-    async def get_quota(_caller: GatewayCaller = Depends(require_gateway_signature)) -> QuotaResponse:
-        return await engine_provider.fetch_quota()
+    async def get_quota(
+        force: bool = Query(default=False),
+        _caller: GatewayCaller = Depends(require_gateway_signature),
+    ) -> QuotaResponse:
+        return await engine_provider.fetch_quota(force=force)
 
     @app.get("/agent/models", response_model=ModelsResponse)
     async def get_models(_caller: GatewayCaller = Depends(require_gateway_signature)) -> ModelsResponse:

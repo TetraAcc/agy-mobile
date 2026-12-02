@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from agy_hub.agent.config import AgentConfig
-from agy_hub.agent.providers.base import BaseEngineProvider
+from agy_hub.agent.providers.base import BaseEngineProvider, mask_account_email
 from agy_hub.common.sandbox import RootRegistry
 from agy_hub.common.schemas import (
     ActionAckResponse,
@@ -51,6 +51,7 @@ class DeckEngineProvider(BaseEngineProvider):
         self._cached_models: ModelsResponse | None = None
         self._last_models_sync: float = 0.0
         self._models_lock = asyncio.Lock()
+        self._session_models: dict[str, str] = {}
         super().__init__(config, registry)
 
     @property
@@ -172,6 +173,44 @@ class DeckEngineProvider(BaseEngineProvider):
             )
         ]
 
+    def _normalize_cli_model_id(self, raw_model: str) -> str:
+        """Map a stored model string (ID or display label) to a CLI-safe model ID."""
+        clean = (raw_model or "").strip()
+        if not clean:
+            return ""
+        if self._cached_models and self._cached_models.models:
+            low = clean.lower()
+            for opt in self._cached_models.models:
+                if opt.id.lower() == low or opt.label.lower() == low:
+                    return opt.id
+        if any(ch.isspace() for ch in clean) or clean.upper().startswith("MODEL_PLACEHOLDER_"):
+            return ""
+        return clean
+
+    async def _resolve_session_model(self, sid: str, explicit_model: str | None) -> str | None:
+        """Keep Deck CLI sessions sticky on the last switched model across subsequent turns."""
+        clean = (explicit_model or "").strip()
+        if clean:
+            normalized = self._normalize_cli_model_id(clean) or clean
+            self._session_models[sid] = normalized
+            return normalized
+
+        cached = self._session_models.get(sid, "")
+        if cached:
+            return cached
+
+        try:
+            page = await self.get_session_messages(sid, limit=30)
+            for step in reversed(page.messages):
+                if step.source.upper() == "MODEL" and step.model.strip():
+                    candidate = self._normalize_cli_model_id(step.model)
+                    if candidate:
+                        self._session_models[sid] = candidate
+                        return candidate
+        except Exception:
+            pass
+        return None
+
     async def send_message(
         self,
         session_id: str,
@@ -190,7 +229,8 @@ class DeckEngineProvider(BaseEngineProvider):
             if ws_candidate.exists() and ws_candidate.is_dir():
                 target_cwd = ws_candidate
 
-        cmd = [str(self._agy_bin), f"--conversation={sid}", "-p", content, *self._build_cli_flags(model, "auto")]
+        effective_model = await self._resolve_session_model(sid, model)
+        cmd = [str(self._agy_bin), f"--conversation={sid}", "-p", content, *self._build_cli_flags(effective_model, "auto")]
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -221,6 +261,7 @@ class DeckEngineProvider(BaseEngineProvider):
         proc: asyncio.subprocess.Process,
         key_ref: list[str | None],
         before_dirs: set[str],
+        initial_model: str = "",
     ) -> None:
         """Bind late-initialized session directories after `create_session` returns."""
         for _ in range(30):
@@ -234,6 +275,8 @@ class DeckEngineProvider(BaseEngineProvider):
                 key_ref[0] = new_sid
                 self._anonymous_procs.discard(proc)
                 self._running_procs.setdefault(new_sid, proc)
+                if initial_model:
+                    self._session_models.setdefault(new_sid, initial_model)
                 return
 
     async def create_session(
@@ -273,15 +316,25 @@ class DeckEngineProvider(BaseEngineProvider):
                 if proc.returncode is not None:
                     break
 
+            initial_model = (model or "").strip()
             key_ref: list[str | None] = [detected_sid or None]
             if detected_sid:
+                if initial_model:
+                    self._session_models[detected_sid] = self._normalize_cli_model_id(initial_model) or initial_model
                 self._running_procs[detected_sid] = proc
                 asyncio.create_task(self._reap_managed_process(key_ref, proc))
             else:
                 self._anonymous_procs.add(proc)
                 asyncio.create_task(self._reap_managed_process(key_ref, proc))
                 if proc.returncode is None:
-                    asyncio.create_task(self._bind_anonymous_session_dir(proc, key_ref, before_dirs))
+                    asyncio.create_task(
+                        self._bind_anonymous_session_dir(
+                            proc,
+                            key_ref,
+                            before_dirs,
+                            initial_model=self._normalize_cli_model_id(initial_model) or initial_model,
+                        )
+                    )
             return CreateSessionResponse(ok=True, session_id=detected_sid, message="Deck CLI session started")
         except Exception as exc:
             return CreateSessionResponse(ok=False, session_id="", message=f"Failed to create Deck session: {exc}")
@@ -473,21 +526,57 @@ class DeckEngineProvider(BaseEngineProvider):
                 return self._apply_quota_overlay(self._cached_models)
             return await super().fetch_models()
 
-    async def fetch_quota(self) -> QuotaResponse:
-        if self._cached_quota and (time.time() - self._last_quota_sync) < 300.0:
+    def _read_account_email_sync(self) -> str:
+        """Read and immediately mask active account email from ~/.gemini/google_accounts.json."""
+        candidates = [
+            self._brain_dir.parent.parent / "google_accounts.json",
+            Path(os.path.expanduser("~/.gemini/google_accounts.json")),
+        ]
+        for acct_path in candidates:
+            try:
+                if not acct_path.is_file() or acct_path.is_symlink():
+                    continue
+                data = json.loads(acct_path.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(data, dict):
+                    active = str(data.get("active") or "").strip()
+                    if active:
+                        return mask_account_email(active)
+            except Exception:
+                continue
+        return ""
+
+    async def fetch_quota(self, force: bool = False) -> QuotaResponse:
+        account_email = await asyncio.to_thread(self._read_account_email_sync)
+        if not force and self._cached_quota and (time.time() - self._last_quota_sync) < 300.0:
+            if account_email != self._cached_quota.account_email:
+                self._cached_quota = self._cached_quota.model_copy(update={"account_email": account_email})
             return self._cached_quota
 
         if not self._agy_bin.exists():
-            return QuotaResponse(groups=[], description=f"agy CLI not found: {self._agy_bin}")
+            return QuotaResponse(
+                groups=[],
+                description=f"agy CLI not found: {self._agy_bin}",
+                account_email=account_email,
+            )
 
         output = await self._run_cli_query(["-p", "/quota"], timeout=15.0)
         groups = self.parse_cli_quota_output(output)
         if groups:
-            self._cached_quota = QuotaResponse(groups=groups, description="Steam Deck CLI native quota")
+            self._cached_quota = QuotaResponse(
+                groups=groups,
+                description="Steam Deck CLI native quota",
+                account_email=account_email,
+            )
             self._last_quota_sync = time.time()
             return self._cached_quota
 
-        return self._cached_quota or QuotaResponse(groups=[], description="Failed to fetch Deck quota")
+        if self._cached_quota:
+            return self._cached_quota.model_copy(update={"account_email": account_email})
+        return QuotaResponse(
+            groups=[],
+            description="Failed to fetch Deck quota",
+            account_email=account_email,
+        )
 
     @staticmethod
     def parse_cli_quota_output(raw_text: str) -> list[QuotaGroup]:

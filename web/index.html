@@ -66,23 +66,120 @@
       letter-spacing: 0.3px;
       opacity: 0.78;
     }
+    #agy-splash .status {
+      margin-top: 10px;
+      font-size: 12px;
+      opacity: 0;
+      transition: opacity 0.2s ease-out;
+      text-align: center;
+      padding: 0 24px;
+    }
+    #agy-splash .status.visible {
+      opacity: 0.65;
+    }
+    #agy-splash .retry-btn {
+      display: none;
+      margin-top: 14px;
+      padding: 7px 16px;
+      border-radius: 8px;
+      border: 1px solid rgba(128, 128, 128, 0.32);
+      background: rgba(128, 128, 128, 0.12);
+      color: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #agy-splash .retry-btn.visible {
+      display: inline-block;
+    }
   </style>
 </head>
 <body>
   <div id="agy-splash">
     <img src="apple-touch-icon.png?v=2" alt="AGY Remote">
     <div class="title">AGY Remote</div>
+    <div id="agy-splash-status" class="status">正在加载工作台组件，请稍候...</div>
+    <button id="agy-splash-retry" class="retry-btn" type="button">刷新重试</button>
   </div>
   <script>
-    window.addEventListener('flutter-first-frame', function () {
-      var el = document.getElementById('agy-splash');
-      if (el) {
-        el.classList.add('fade-out');
-        setTimeout(function () {
-          if (el.parentNode) el.parentNode.removeChild(el);
-        }, 240);
+    (function () {
+      var dismissed = false;
+      function dismissSplash() {
+        if (dismissed) return;
+        dismissed = true;
+        var el = document.getElementById('agy-splash');
+        if (el) {
+          el.classList.add('fade-out');
+          setTimeout(function () {
+            if (el.parentNode) el.parentNode.removeChild(el);
+          }, 240);
+        }
       }
-    });
+
+      window.addEventListener('flutter-first-frame', dismissSplash);
+
+      // Cleanup legacy service workers so PWA windows never boot stale cached bootstrap scripts
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then(function (regs) {
+          regs.forEach(function (reg) { reg.unregister(); });
+        }).catch(function () {});
+      }
+
+      // Poll fallback in case flutter-first-frame fired early or was missed
+      var pollTimer = setInterval(function () {
+        if (dismissed) {
+          clearInterval(pollTimer);
+          return;
+        }
+        var view = document.querySelector('flutter-view, flt-glass-pane');
+        if (view && view.getBoundingClientRect().width > 0) {
+          dismissSplash();
+          clearInterval(pollTimer);
+        }
+      }, 250);
+
+      function showRetry(reasonText) {
+        if (dismissed) return;
+        var statusEl = document.getElementById('agy-splash-status');
+        var retryEl = document.getElementById('agy-splash-retry');
+        if (statusEl) {
+          if (reasonText) statusEl.textContent = reasonText;
+          statusEl.classList.add('visible');
+        }
+        if (retryEl) retryEl.classList.add('visible');
+      }
+
+      setTimeout(function () {
+        if (!dismissed) {
+          var statusEl = document.getElementById('agy-splash-status');
+          if (statusEl) statusEl.classList.add('visible');
+        }
+      }, 6000);
+
+      setTimeout(function () {
+        showRetry('加载时间较长，若仍无响应可点击下方刷新重试');
+      }, 12000);
+
+      window.addEventListener('error', function () {
+        showRetry('页面资源加载异常，请点击刷新重试');
+      });
+
+      var retryBtn = document.getElementById('agy-splash-retry');
+      if (retryBtn) {
+        retryBtn.addEventListener('click', function () {
+          var clearCaches = ('caches' in window)
+            ? caches.keys().then(function (keys) {
+                return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+              })
+            : Promise.resolve();
+          Promise.resolve(clearCaches).finally(function () {
+            var url = new URL(window.location.href);
+            url.searchParams.set('_r', String(Date.now()));
+            window.location.replace(url.toString());
+          });
+        });
+      }
+    })();
   </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>

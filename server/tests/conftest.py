@@ -108,7 +108,7 @@ class FakeEngineProvider(BaseEngineProvider):
         self.managed_running.discard(sid)
         return ActionAckResponse(ok=True, session_id=sid, message="Stopped")
 
-    async def fetch_quota(self) -> QuotaResponse:
+    async def fetch_quota(self, force: bool = False) -> QuotaResponse:
         return QuotaResponse(
             groups=[
                 QuotaGroup(
