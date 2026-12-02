@@ -36,6 +36,7 @@ import '../chat/tool_approval_card.dart';
 import '../sessions/archived_sessions_dialog.dart';
 import '../sessions/quota_drawer.dart';
 import '../settings/settings_view.dart';
+import '../workspace/btw_panel.dart';
 import '../workspace/change_review_sheet.dart';
 import '../workspace/file_viewer_sheet.dart';
 import '../workspace/session_artifacts_sheet.dart';
@@ -128,6 +129,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   int _automationsCountReqId = 0;
   final Map<String, bool> _processGroupExpandOverrides = <String, bool>{};
   Timer? _sessionKeepAliveTimer;
+  final Map<String, List<BtwMessageItem>> _btwHistoryByKey = <String, List<BtwMessageItem>>{};
+  final Set<String> _btwBusyKeys = <String>{};
 
   List<ReviewCommentItem> _commentsForSession(String sessionId) {
     if (sessionId.isEmpty || sessionId != _commentSessionId) return const [];
@@ -776,7 +779,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   Future<void> _handleSendMessage() async {
     final text = _inputController.text;
     final hubState = ref.read(hubControllerProvider);
-    if (text.trim().isEmpty && hubState.pendingAttachments.isEmpty) {
+    final trimmed = text.trim();
+    final btwMatch = RegExp(r'^/btw(?:\s+([\s\S]*))?$', caseSensitive: false).firstMatch(trimmed);
+    if (btwMatch != null && hubState.pendingAttachments.isEmpty) {
+      final q = (btwMatch.group(1) ?? '').trim();
+      _inputController.clear();
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      _openBtwPanel(hubState, isDark);
+      if (q.isNotEmpty) {
+        await _submitBtwQuestion(q);
+      }
+      return;
+    }
+    if (trimmed.isEmpty && hubState.pendingAttachments.isEmpty) {
       return;
     }
     final prefs = ref.read(composerPrefsProvider);
@@ -2688,6 +2703,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 onTap: () {
                   if (_rightPanelOpen) {
                     setState(() => _rightPanelOpen = false);
+                  } else if (_rightPanelTab == 3) {
+                    setState(() {
+                      _rightPanelOpen = true;
+                      _collapseSidebarIfTightForRightPanel();
+                    });
                   } else if (_rightPanelTab == 1) {
                     setState(() {
                       _rightPanelOpen = true;
@@ -3743,13 +3763,170 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     );
   }
 
+  String _btwKey(HubState hubState) => '${hubState.selectedNodeId}:${hubState.activeSessionId}';
+
+  void _openBtwPanel(HubState hubState, bool isDark) {
+    if (mounted && ResponsiveLayout.useSideWorkspacePanel(context)) {
+      setState(() {
+        _rightPanelOpen = true;
+        _rightPanelTab = 3;
+        _collapseSidebarIfTightForRightPanel();
+      });
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => Consumer(
+        builder: (_, sheetRef, __) {
+          final liveState = sheetRef.watch(hubControllerProvider);
+          return SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.78,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+                  child: Row(
+                    children: [
+                      const Text(
+                        '顺便问 (/btw)',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 20),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(child: _buildSideBtwPane(liveState, isDark)),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _submitBtwQuestion(String rawQuestion) async {
+    final question = rawQuestion.trim();
+    if (question.isEmpty) return;
+    final hubState = ref.read(hubControllerProvider);
+    final nodeId = hubState.selectedNodeId;
+    if (nodeId.isEmpty) {
+      _showSnack('请先选择节点', isError: true);
+      return;
+    }
+    if (!hubState.canWrite) {
+      _showSnack('当前节点为只读权限', isError: true);
+      return;
+    }
+    final key = _btwKey(hubState);
+    if (_btwBusyKeys.contains(key)) return;
+
+    final prevList = List<BtwMessageItem>.from(_btwHistoryByKey[key] ?? const []);
+    final historyForApi = prevList
+        .where((e) => !e.isError)
+        .map((e) => (role: e.role, content: e.content))
+        .toList();
+
+    setState(() {
+      _btwHistoryByKey[key] = [
+        ...prevList,
+        BtwMessageItem(role: 'user', content: question),
+      ];
+      _btwBusyKeys.add(key);
+    });
+
+    try {
+      final res = await ref.read(apiClientProvider).askBtw(
+            nodeId,
+            hubState.activeSessionId,
+            question: question,
+            model: hubState.effectiveSessionModel,
+            history: historyForApi,
+          );
+      if (!mounted) return;
+      setState(() {
+        final cur = List<BtwMessageItem>.from(_btwHistoryByKey[key] ?? const []);
+        cur.add(
+          BtwMessageItem(
+            role: 'assistant',
+            content: res.ok
+                ? res.answer
+                : (res.message.isNotEmpty ? res.message : '旁路提问未返回有效结果'),
+            model: res.model,
+            isError: !res.ok,
+          ),
+        );
+        _btwHistoryByKey[key] = cur;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        final cur = List<BtwMessageItem>.from(_btwHistoryByKey[key] ?? const []);
+        cur.add(
+          BtwMessageItem(
+            role: 'assistant',
+            content: '旁路提问失败: $e',
+            isError: true,
+          ),
+        );
+        _btwHistoryByKey[key] = cur;
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _btwBusyKeys.remove(key);
+        });
+      }
+    }
+  }
+
+  Widget _buildSideBtwPane(HubState hubState, bool isDark) {
+    final key = _btwKey(hubState);
+    final items = _btwHistoryByKey[key] ?? const <BtwMessageItem>[];
+    final isBusy = _btwBusyKeys.contains(key);
+    return BtwPanel(
+      isDark: isDark,
+      canWrite: hubState.canWrite && hubState.selectedNodeId.isNotEmpty,
+      isBusy: isBusy,
+      items: items,
+      onSendQuestion: _submitBtwQuestion,
+      onClear: () {
+        setState(() {
+          _btwHistoryByKey.remove(key);
+        });
+      },
+      onCopyToMainInput: (answer) {
+        final cur = _inputController.text.trim();
+        _inputController.text = cur.isEmpty ? answer : '$cur\n$answer';
+        _inputController.selection = TextSelection.collapsed(
+          offset: _inputController.text.length,
+        );
+      },
+    );
+  }
+
   Widget _buildRightWorkspacePanel({
     required HubState hubState,
     required HubController hubNotifier,
     required bool isDark,
     required bool canUseTerminal,
   }) {
-    final effectiveTab = (!canUseTerminal && _rightPanelTab == 2) ? 0 : _rightPanelTab.clamp(0, canUseTerminal ? 2 : 1);
+    final effectiveTab = (!canUseTerminal && _rightPanelTab == 2) ? 0 : _rightPanelTab.clamp(0, 3);
+    final stackIndex = switch (effectiveTab) {
+      0 => 0,
+      1 => 1,
+      2 => canUseTerminal ? 2 : 0,
+      3 => canUseTerminal ? 3 : 2,
+      _ => 0,
+    };
     final bgColor = isDark ? AppColors.darkSurface : AppColors.lightSurface;
     final headerBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
@@ -3893,6 +4070,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                               statusLive: _terminalLive,
                             ),
                           ],
+                          const SizedBox(width: 2),
+                          buildTabChip(
+                            tabIndex: 3,
+                            icon: Icons.bolt_rounded,
+                            label: '顺便问',
+                            showStatusDot: _btwBusyKeys.contains(_btwKey(hubState)),
+                            statusLive: true,
+                          ),
                         ],
                       ),
                     ),
@@ -3943,12 +4128,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ),
           Expanded(
             child: IndexedStack(
-              index: effectiveTab,
+              index: stackIndex,
               children: [
                 _buildSideFilePreviewPane(hubNotifier, isDark),
                 _buildSideReviewPane(hubState, hubNotifier),
                 if (canUseTerminal)
                   _buildSideTerminalPane(hubState, hubNotifier),
+                _buildSideBtwPane(hubState, isDark),
               ],
             ),
           ),

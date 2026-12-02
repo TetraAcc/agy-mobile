@@ -667,3 +667,21 @@ class AutomationLogsResponse(BaseModel):
     id: str
     log_file: str = ""
     lines: list[str] = Field(default_factory=list)
+
+
+class BtwHistoryItem(BaseModel):
+    role: str
+    content: str
+
+
+class BtwQuestionRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=16000)
+    model: str | None = None
+    history: list[BtwHistoryItem] = Field(default_factory=list)
+
+
+class BtwQuestionResponse(BaseModel):
+    ok: bool
+    answer: str = ""
+    model: str = ""
+    message: str = ""

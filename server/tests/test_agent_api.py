@@ -1134,3 +1134,53 @@ async def test_deck_session_model_persists_across_subsequent_turns(
     ack3 = await restarted.send_message(sid, "turn 3", model=None)
     assert ack3.ok
     assert "--model=claude-sonnet-4-6" in recorded_cmds[-1]
+
+
+def test_agent_btw_endpoint_runs_side_question_and_cleans_up(
+    tmp_agent_env: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sid = "main_sess_1"
+    app = create_agent_app(
+        tmp_agent_env["config"],
+        provider=tmp_agent_env["provider"],
+        registry=tmp_agent_env["registry"],
+    )
+    client = TestClient(app)
+
+    called: dict[str, str] = {}
+
+    async def _fake_ask_btw(
+        self,
+        target_sid: str,
+        question: str,
+        *,
+        model: str | None = None,
+        history: list | None = None,
+        timeout_seconds: float = 90.0,
+    ):
+        from agy_hub.common.schemas import BtwQuestionResponse
+
+        called["sid"] = target_sid
+        called["question"] = question
+        return BtwQuestionResponse(
+            ok=True,
+            answer="401 刷新时只有鉴权失败才踢下线",
+            model=model or "gemini-3.8-flash-high",
+        )
+
+    from agy_hub.agent.providers.base import BaseEngineProvider
+
+    monkeypatch.setattr(BaseEngineProvider, "ask_btw", _fake_ask_btw)
+    path = f"/agent/sessions/{sid}/btw"
+    resp = client.post(
+        path,
+        headers=_signed_headers("POST", path, can_write=True),
+        json={"question": "那503会掉线吗", "history": [{"role": "user", "content": "之前问的"}]},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True
+    assert "401" in body["answer"]
+    assert called["sid"] == sid
+    assert called["question"] == "那503会掉线吗"
