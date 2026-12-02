@@ -153,15 +153,18 @@ class TurnProcessGroup {
 class TurnProcessInfo {
   final Map<int, TurnProcessGroup> groupsByLeadIdx;
   final Map<int, TurnProcessGroup> groupsByMsgIdx;
+  final Set<int> intermediateIndices;
   final Set<int> finalReplyIndices;
 
   const TurnProcessInfo({
     this.groupsByLeadIdx = const <int, TurnProcessGroup>{},
     this.groupsByMsgIdx = const <int, TurnProcessGroup>{},
+    this.intermediateIndices = const <int>{},
     this.finalReplyIndices = const <int>{},
   });
 
   bool isProcessStep(int msgIdx) => groupsByMsgIdx.containsKey(msgIdx);
+  bool isIntermediateStep(int msgIdx) => intermediateIndices.contains(msgIdx);
 }
 
 bool _hasProcessContent(AgentMessage m) {
@@ -219,6 +222,7 @@ TurnProcessInfo computeTurnProcessInfo(
   if (messages.isEmpty) return const TurnProcessInfo();
   final groupsByLeadIdx = <int, TurnProcessGroup>{};
   final groupsByMsgIdx = <int, TurnProcessGroup>{};
+  final intermediateIndices = <int>{};
   final finalReplyIndices = <int>{};
 
   var i = 0;
@@ -272,17 +276,21 @@ TurnProcessInfo computeTurnProcessInfo(
     }
 
     if (stepIndices.isNotEmpty && (hasThinkingOrTools || hasInteraction)) {
-      final group = TurnProcessGroup(
-        leadIdx: stepIndices.first,
-        stepIndices: List<int>.unmodifiable(stepIndices),
-        totalToolCalls: totalToolCalls,
-        previewText: _buildProcessPreview(messages, stepIndices),
-        isLiveTurn: isLiveTailTurn,
-        forceExpanded: isLiveTailTurn || hasInteraction,
-      );
-      groupsByLeadIdx[group.leadIdx] = group;
-      for (final idx in stepIndices) {
-        groupsByMsgIdx[idx] = group;
+      intermediateIndices.addAll(stepIndices);
+      // Keep the active running turn expanded live in the chat stream; fold only after completion.
+      if (!isLiveTailTurn) {
+        final group = TurnProcessGroup(
+          leadIdx: stepIndices.first,
+          stepIndices: List<int>.unmodifiable(stepIndices),
+          totalToolCalls: totalToolCalls,
+          previewText: _buildProcessPreview(messages, stepIndices),
+          isLiveTurn: false,
+          forceExpanded: hasInteraction,
+        );
+        groupsByLeadIdx[group.leadIdx] = group;
+        for (final idx in stepIndices) {
+          groupsByMsgIdx[idx] = group;
+        }
       }
     }
 
@@ -292,6 +300,7 @@ TurnProcessInfo computeTurnProcessInfo(
   return TurnProcessInfo(
     groupsByLeadIdx: groupsByLeadIdx,
     groupsByMsgIdx: groupsByMsgIdx,
+    intermediateIndices: intermediateIndices,
     finalReplyIndices: finalReplyIndices,
   );
 }

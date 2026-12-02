@@ -182,6 +182,35 @@ void main() {
     expect(refreshCalls, 1);
     expect(recordedHeaders.last?['Authorization'], 'Bearer fresh_tok_1');
   });
+
+  test('ApiClient 刷新接口返回 503 瞬时故障时不清空凭证也不触发 onSessionExpired', () async {
+    final store = MemoryTokenStore(initialAccess: 'acc_old', initialRefresh: 'ref_valid');
+
+    var expiredCalled = false;
+    final dio = Dio();
+    dio.httpClientAdapter = MockHttpAdapter((options) async {
+      if (options.path == '/api/v2/nodes/win/sessions') {
+        return _jsonResp(401, {'detail': 'token expired'});
+      }
+      if (options.path == '/api/v2/auth/refresh') {
+        return _jsonResp(503, {'detail': 'gateway restarting'});
+      }
+      return _jsonResp(200, {});
+    });
+
+    final client = ApiClient(
+      serverConfig: const ServerConfig('http://127.0.0.1:8768'),
+      tokenStore: store,
+      dio: dio,
+      isWebOverride: false,
+      onSessionExpired: () => expiredCalled = true,
+    );
+
+    await expectLater(client.getSessionTree('win'), throwsA(isA<ApiException>()));
+    expect(expiredCalled, false);
+    expect(store.accessToken, 'acc_old');
+    expect(await store.readRefreshToken(), 'ref_valid');
+  });
 }
 
 class _FakeWsSink implements WebSocketSink {

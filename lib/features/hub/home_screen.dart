@@ -34,7 +34,6 @@ import '../chat/session_queue_bar.dart';
 import '../chat/session_steps_bar.dart';
 import '../chat/tool_approval_card.dart';
 import '../sessions/archived_sessions_dialog.dart';
-import '../sessions/new_session_dialog.dart';
 import '../sessions/quota_drawer.dart';
 import '../settings/settings_view.dart';
 import '../workspace/change_review_sheet.dart';
@@ -128,6 +127,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   int _enabledAutomationsCount = 0;
   int _automationsCountReqId = 0;
   final Map<String, bool> _processGroupExpandOverrides = <String, bool>{};
+  Timer? _sessionKeepAliveTimer;
 
   List<ReviewCommentItem> _commentsForSession(String sessionId) {
     if (sessionId.isEmpty || sessionId != _commentSessionId) return const [];
@@ -261,6 +261,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScrollChanged);
+    _sessionKeepAliveTimer = Timer.periodic(const Duration(minutes: 10), (_) {
+      if (!mounted) return;
+      unawaited(ref.read(apiClientProvider).ensureFreshSessionIfNeeded());
+    });
     _disposeWebPaste = PlatformBridge.registerWebDropAndPaste(_onPickedLocalFile);
     if (AndroidNativeBridge.isAndroidNative) {
       AndroidNativeBridge.ensureInitialized();
@@ -304,12 +308,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       notifier.handleAppPaused();
     } else if (state == AppLifecycleState.resumed) {
+      unawaited(ref.read(apiClientProvider).ensureFreshSessionIfNeeded());
       notifier.handleAppResumed();
     }
   }
 
   @override
   void dispose() {
+    _sessionKeepAliveTimer?.cancel();
     _shareSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _disposeWebPaste?.call();
@@ -940,12 +946,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     }
   }
 
-  void _showNewSessionDialog({
-    String? initialProjectName,
-    String? initialWorkspacePath,
-    String? initialRootId,
-  }) {
-    final hubState = ref.read(hubControllerProvider);
+  Widget _buildDraftOptionsRow(
+    BuildContext context,
+    HubState hubState,
+    HubController hubNotifier,
+    bool isDark,
+  ) {
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final primary = Theme.of(context).colorScheme.primary;
+
     final projectMap = <String, ({String workspacePath, String rootId})>{};
     for (final entry in hubState.projects.entries) {
       if (entry.value.isEmpty) continue;
@@ -961,36 +973,109 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       }
     }
 
-    final modelOptions =
-        hubState.availableModels.isNotEmpty ? hubState.availableModels : kAllOfficialModels;
-    final initialModel = modelOptions.any((m) => m.id == hubState.selectedModel)
-        ? hubState.selectedModel
-        : modelOptions.first.id;
+    final activeProjectLabel = hubState.draftProjectName.isNotEmpty
+        ? hubState.draftProjectName
+        : '默认目录 (scratch)';
 
-    showDialog(
-      context: context,
-      builder: (ctx) => NewSessionDialog(
-        initialMode: hubState.selectedMode,
-        initialModel: initialModel,
-        models: modelOptions,
-        availableProjects: projectMap,
-        initialProjectName: initialProjectName,
-        onStart: (prompt, mode, model, wsPath, rootId) async {
-          HapticFeedback.lightImpact();
-          final err = await ref.read(hubControllerProvider.notifier).createNewSession(
-                content: prompt,
-                mode: mode,
-                model: model,
-                workspacePath: wsPath ?? initialWorkspacePath,
-                rootId: rootId ?? initialRootId,
+    final modeLabel = switch (hubState.selectedMode) {
+      'plan' => '规划模式',
+      'fast' => '快速模式',
+      _ => '自动模式',
+    };
+
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        PopupMenuButton<String>(
+          key: const ValueKey('draft_project_picker'),
+          tooltip: '选择目标项目/工作区',
+          onSelected: (value) {
+            if (value == '__scratch__') {
+              hubNotifier.setDraftProject();
+              return;
+            }
+            final target = projectMap[value];
+            if (target != null) {
+              hubNotifier.setDraftProject(
+                projectName: value,
+                workspacePath: target.workspacePath,
+                rootId: target.rootId,
               );
-          if (err != null) {
-            _showSnack(err, isError: true);
-          } else {
-            _showSnack('已开启新对话，等待 Agent 响应...');
-          }
-        },
-      ),
+            }
+          },
+          itemBuilder: (_) => [
+            const PopupMenuItem<String>(
+              value: '__scratch__',
+              child: Text('默认目录 (scratch)'),
+            ),
+            for (final name in projectMap.keys)
+              PopupMenuItem<String>(
+                value: name,
+                child: Text(name, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: surface,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: hubState.draftProjectName.isNotEmpty ? primary.withValues(alpha: 0.45) : borderColor,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.folder_outlined,
+                  size: 14,
+                  color: hubState.draftProjectName.isNotEmpty ? primary : textSecondary,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  activeProjectLabel,
+                  style: TextStyle(fontSize: 12, color: textPrimary, fontWeight: FontWeight.w500),
+                ),
+                const SizedBox(width: 4),
+                Icon(Icons.expand_more_rounded, size: 15, color: textSecondary),
+              ],
+            ),
+          ),
+        ),
+        PopupMenuButton<String>(
+          key: const ValueKey('draft_mode_picker'),
+          tooltip: '选择执行模式',
+          onSelected: hubNotifier.setSelectedMode,
+          itemBuilder: (_) => const [
+            PopupMenuItem<String>(value: 'auto', child: Text('自动模式 (Auto)')),
+            PopupMenuItem<String>(value: 'plan', child: Text('规划模式 (Plan)')),
+            PopupMenuItem<String>(value: 'fast', child: Text('快速模式 (Fast)')),
+          ],
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: surface,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: borderColor),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.tune_rounded, size: 14, color: textSecondary),
+                const SizedBox(width: 6),
+                Text(
+                  modeLabel,
+                  style: TextStyle(fontSize: 12, color: textPrimary, fontWeight: FontWeight.w500),
+                ),
+                const SizedBox(width: 4),
+                Icon(Icons.expand_more_rounded, size: 15, color: textSecondary),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1008,17 +1093,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           return ModelPickerSheet(
             isDark: isDark,
             models: models,
-            activeModel: liveState.activeSessionModel,
+            activeModel: liveState.effectiveSessionModel,
             pendingModel: liveState.pendingSwitchModel,
             onSelectModel: (selectedId) {
               hubNotifier.setSessionPendingModel(selectedId);
               if (selectedId == null ||
                   selectedId.trim().isEmpty ||
                   selectedId == liveState.activeSessionModel) {
-                _showSnack('已恢复沿用当前会话模型');
+                _showSnack(
+                  liveState.activeSessionId.isEmpty ? '已恢复默认模型' : '已恢复沿用当前会话模型',
+                );
               } else {
                 final label = formatModelDisplayName(selectedId, models);
-                _showSnack('下一条消息将切换为 $label');
+                _showSnack(
+                  liveState.activeSessionId.isEmpty ? '已选择模型 $label' : '下一条消息将切换为 $label',
+                );
               }
             },
           );
@@ -2366,17 +2455,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         if (_showAutomationsView) {
           setState(() => _showAutomationsView = false);
         }
-        _showNewSessionDialog();
+        ref.read(hubControllerProvider.notifier).startNewSessionDraft();
       },
       onNewSessionInProject: (projName, wsPath, rootId) {
         if (_showAutomationsView) {
           setState(() => _showAutomationsView = false);
         }
-        _showNewSessionDialog(
-          initialProjectName: projName,
-          initialWorkspacePath: wsPath,
-          initialRootId: rootId,
-        );
+        ref.read(hubControllerProvider.notifier).startNewSessionDraft(
+              projectName: projName,
+              workspacePath: wsPath,
+              rootId: rootId,
+            );
       },
       projects: hubState.projects,
       generalSessions: hubState.generalSessions,
@@ -3179,15 +3268,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                       : hubState.selectedNodeId.isEmpty
                                           ? '尚未配置可用控制节点'
                                           : (hubState.activeSessionId.isEmpty
-                                              ? '点击左上角选择会话或新建任务'
+                                              ? '开始新对话'
                                               : '输入指令，开始远程协作'),
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
-                                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                                    fontSize: 13.5,
-                                    height: 1.5,
+                                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    height: 1.4,
                                   ),
                                 ),
+                                if (!(_isChatSearching && query.isNotEmpty) &&
+                                    hubState.selectedNodeId.isNotEmpty &&
+                                    hubState.activeSessionId.isEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '在下方直接输入消息，支持插入图片、粘贴截图或选择工作区文件',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                                      fontSize: 12.5,
+                                      height: 1.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  _buildDraftOptionsRow(context, hubState, hubNotifier, isDark),
+                                ],
                               ],
                             ),
                           ),
@@ -3347,10 +3453,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                         } else if (turnProcessInfo.isProcessStep(msgIdx)) {
                                           rowChild = const SizedBox.shrink();
                                         } else {
+                                          final isIntermediate =
+                                              turnProcessInfo.isIntermediateStep(msgIdx);
                                           rowChild = buildCardForIndex(
                                             msgIdx,
-                                            showFooterMeta: true,
-                                            isProcessStep: false,
+                                            showFooterMeta: !isIntermediate,
+                                            isProcessStep: isIntermediate,
                                           );
                                         }
                                       } else {
@@ -3566,7 +3674,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   )
                 : '',
             isModelSwitchPending: hubState.hasPendingModelSwitch,
-            onPickModel: (hubState.activeSessionId.isNotEmpty && hubState.canWrite)
+            onPickModel: (hubState.selectedNodeId.isNotEmpty && hubState.canWrite)
                 ? () => _showModelPicker(hubState, hubNotifier, isDark)
                 : null,
           ),

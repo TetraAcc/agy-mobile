@@ -1258,73 +1258,74 @@ class TurnProcessFoldCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
-        color: surface,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: borderColor),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            key: const ValueKey('turn_process_fold_toggle'),
-            onTap: onToggle,
-            borderRadius: BorderRadius.vertical(
-              top: const Radius.circular(10),
-              bottom: Radius.circular(isExpanded ? 0 : 10),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              child: Row(
-                children: [
-                  Icon(Icons.auto_awesome_outlined, size: 14, color: primary),
-                  const SizedBox(width: 8),
-                  Text(
-                    titleText,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: textPrimary,
-                    ),
-                  ),
-                  if (previewText.isNotEmpty) ...[
+      child: Material(
+        color: surface,
+        borderRadius: BorderRadius.circular(9.5),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              key: const ValueKey('turn_process_fold_toggle'),
+              mouseCursor: SystemMouseCursors.click,
+              onTap: onToggle,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                child: Row(
+                  children: [
+                    Icon(Icons.auto_awesome_outlined, size: 14, color: primary),
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        previewText,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: textTertiary,
-                        ),
+                    Text(
+                      titleText,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: textPrimary,
                       ),
                     ),
-                  ] else
-                    const Spacer(),
-                  const SizedBox(width: 6),
-                  Icon(
-                    isExpanded
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                    size: 16,
-                    color: textTertiary,
-                  ),
-                ],
+                    if (previewText.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          previewText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: textTertiary,
+                          ),
+                        ),
+                      ),
+                    ] else
+                      const Spacer(),
+                    const SizedBox(width: 6),
+                    Icon(
+                      isExpanded
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      size: 16,
+                      color: textTertiary,
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          if (isExpanded)
-            Container(
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: borderColor)),
+            if (isExpanded)
+              Container(
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: borderColor)),
+                ),
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: children,
+                ),
               ),
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: children,
-              ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

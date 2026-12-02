@@ -47,7 +47,7 @@ class GatewayConfig(BaseModel):
     internal_secret: str
     allowed_origins: list[str] = Field(default_factory=list)
     cookie_secure: bool = True
-    access_token_ttl_seconds: int = Field(default=1800, ge=60, le=86400)
+    access_token_ttl_seconds: int = Field(default=7200, ge=60, le=86400)
     refresh_token_ttl_seconds: int = Field(default=86400 * 30, ge=300)
     web_dir: str | None = None
     nodes: dict[str, NodeConfig] = Field(default_factory=dict)
