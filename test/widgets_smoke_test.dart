@@ -30,6 +30,7 @@ import 'package:agy_remote/features/sessions/archived_sessions_dialog.dart';
 import 'package:agy_remote/features/sessions/new_session_dialog.dart';
 import 'package:agy_remote/features/sessions/quota_drawer.dart';
 import 'package:agy_remote/features/settings/settings_view.dart';
+import 'package:agy_remote/features/workspace/btw_panel.dart';
 import 'package:agy_remote/features/workspace/change_review_sheet.dart';
 import 'package:agy_remote/features/workspace/file_viewer_sheet.dart';
 import 'package:agy_remote/features/workspace/session_artifacts_sheet.dart';
@@ -3983,6 +3984,60 @@ void main() {
     expect(find.text('思考过程 · 定位入口'), findsOneWidget);
     expect(find.byKey(const ValueKey('assistant_msg_timestamp')), findsOneWidget);
     expect(find.text('复制 Markdown'), findsOneWidget);
+  });
+
+  testWidgets('BtwPanel 支持旁路提问、渲染回答、填入主输入框与清空', (tester) async {
+    var items = <BtwMessageItem>[];
+    String? copiedToMain;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (ctx, setState) {
+              return BtwPanel(
+                isDark: true,
+                canWrite: true,
+                isBusy: false,
+                items: items,
+                onSendQuestion: (q) async {
+                  setState(() {
+                    items = [
+                      ...items,
+                      BtwMessageItem(role: 'user', content: q),
+                      const BtwMessageItem(
+                        role: 'assistant',
+                        content: '不会，503 会保留凭证。',
+                      ),
+                    ];
+                  });
+                },
+                onClear: () => setState(() => items = []),
+                onCopyToMainInput: (ans) => copiedToMain = ans,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('顺便问一句 (/btw)'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const ValueKey('btw_panel_input')), '503会掉线吗');
+    await tester.tap(find.byKey(const ValueKey('btw_panel_send_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('503会掉线吗'), findsOneWidget);
+    expect(find.textContaining('503 会保留凭证'), findsOneWidget);
+
+    await tester.tap(find.text('填入主输入框'));
+    expect(copiedToMain, '不会，503 会保留凭证。');
+
+    await tester.tap(find.text('清空'));
+    await tester.pumpAndSettle();
+    expect(find.text('顺便问一句 (/btw)'), findsOneWidget);
   });
 }
 

@@ -43,6 +43,8 @@ from agy_hub.common.schemas import (
     AutomationLogsResponse,
     AutomationToggleRequest,
     AutomationUpsertRequest,
+    BtwQuestionRequest,
+    BtwQuestionResponse,
     CreateSessionRequest,
     CreateSessionResponse,
     DeleteSessionResponse,
@@ -353,6 +355,27 @@ def create_agent_app(
         ack = await engine_provider.stop_session(clean_sid)
         await queue_manager.pause_if_non_empty(clean_sid)
         return ack
+
+    @app.post("/agent/sessions/{sid}/btw", response_model=BtwQuestionResponse)
+    async def ask_btw_side_question(
+        sid: str,
+        payload: BtwQuestionRequest,
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> BtwQuestionResponse:
+        clean_sid = (sid or "").strip()
+        if clean_sid and clean_sid != "_none":
+            try:
+                clean_sid = engine_provider.validate_session_id(clean_sid)
+            except InvalidSessionIdError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        else:
+            clean_sid = "_none"
+        return await engine_provider.ask_btw(
+            clean_sid,
+            payload.question,
+            model=payload.model,
+            history=payload.history,
+        )
 
     @app.get("/agent/sessions/{sid}/approvals", response_model=PendingApprovalsResponse)
     async def get_session_approvals(

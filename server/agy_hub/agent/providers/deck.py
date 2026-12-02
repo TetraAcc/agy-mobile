@@ -18,6 +18,8 @@ from agy_hub.agent.providers.base import BaseEngineProvider, mask_account_email
 from agy_hub.common.sandbox import RootRegistry
 from agy_hub.common.schemas import (
     ActionAckResponse,
+    BtwHistoryItem,
+    BtwQuestionResponse,
     CreateSessionResponse,
     ModelOption,
     ModelsResponse,
@@ -623,3 +625,70 @@ class DeckEngineProvider(BaseEngineProvider):
                 )
             )
         return list(groups_map.values())
+
+    async def ask_btw(
+        self,
+        session_id: str,
+        question: str,
+        *,
+        model: str | None = None,
+        history: list[BtwHistoryItem] | None = None,
+        timeout_seconds: float = 90.0,
+    ) -> BtwQuestionResponse:
+        if not self._agy_bin.exists():
+            return BtwQuestionResponse(
+                ok=False,
+                message=f"agy CLI not found: {self._agy_bin}",
+            )
+
+        prompt, ws_path = await self._build_btw_prompt_and_workspace(session_id, question, history)
+        chosen_model = (model or "").strip() or "gemini-3.8-flash-high"
+        target_cwd = self.default_workspace
+        if ws_path:
+            ws_candidate = Path(os.path.expanduser(ws_path))
+            if ws_candidate.exists() and ws_candidate.is_dir():
+                target_cwd = ws_candidate
+
+        before_dirs = await asyncio.to_thread(self._snapshot_brain_dirs_sync)
+        cmd = [str(self._agy_bin), "-p", prompt, *self._build_cli_flags(chosen_model, "fast")]
+        proc: asyncio.subprocess.Process | None = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                cwd=str(target_cwd) if target_cwd.exists() else None,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
+            )
+            stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
+            out_text = stdout_b.decode("utf-8", errors="replace").strip()
+            err_text = stderr_b.decode("utf-8", errors="replace").strip()
+            if proc.returncode != 0 and not out_text:
+                return BtwQuestionResponse(
+                    ok=False,
+                    model=chosen_model,
+                    message=err_text or f"agy CLI exited with code {proc.returncode}",
+                )
+            if not out_text:
+                return BtwQuestionResponse(
+                    ok=False,
+                    model=chosen_model,
+                    message=err_text or "未收到模型回复",
+                )
+            return BtwQuestionResponse(ok=True, answer=out_text, model=chosen_model)
+        except asyncio.TimeoutError:
+            if proc is not None and proc.returncode is None:
+                try:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                except Exception:
+                    pass
+            return BtwQuestionResponse(ok=False, model=chosen_model, message="旁路提问超时")
+        except Exception as exc:
+            return BtwQuestionResponse(ok=False, model=chosen_model, message=f"旁路提问失败: {exc}")
+        finally:
+            try:
+                after_dirs = await asyncio.to_thread(self._snapshot_brain_dirs_sync)
+                for added_sid in sorted(after_dirs - before_dirs):
+                    await self.delete_session(added_sid, purge_disk=True)
+            except Exception:
+                pass

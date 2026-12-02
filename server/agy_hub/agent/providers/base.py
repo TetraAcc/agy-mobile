@@ -22,6 +22,8 @@ from agy_hub.common.schemas import (
     ApprovalDecisionResponse,
     ArchivedSessionItem,
     ArchivedSessionsResponse,
+    BtwHistoryItem,
+    BtwQuestionResponse,
     CreateSessionResponse,
     DeleteSessionResponse,
     ModelOption,
@@ -1202,3 +1204,108 @@ class BaseEngineProvider(ABC):
             default_model=options[0].id if options else "",
             supports_mid_session_switch=True,
         )
+
+    async def _build_btw_prompt_and_workspace(
+        self,
+        session_id: str,
+        question: str,
+        history: list[BtwHistoryItem] | None = None,
+    ) -> tuple[str, str | None]:
+        """Build a compact read-only side-question prompt from recent session context."""
+        context_lines: list[str] = []
+        ws_path: str | None = None
+        clean_sid = (session_id or "").strip()
+        if clean_sid and clean_sid != "_none":
+            try:
+                valid_sid = self.validate_session_id(clean_sid)
+                msg_resp = await self.get_session_messages(valid_sid, limit=14)
+                ws_path = msg_resp.workspace_path or None
+                for step in msg_resp.messages[-8:]:
+                    text = (step.content or "").strip()
+                    if not text:
+                        continue
+                    speaker = "User" if (step.source == "USER_EXPLICIT" or step.msg_type == "USER_INPUT") else "Assistant"
+                    snippet = text[:700] + ("..." if len(text) > 700 else "")
+                    context_lines.append(f"[{speaker}] {snippet}")
+            except Exception:
+                pass
+
+        parts = [
+            "[SIDE QUESTION (/btw) — READ-ONLY CONTEXT]",
+            "请仅基于当前会话背景与工作区信息，直接、简明地回答用户的顺便提问。",
+            "严格要求：不要修改任何文件，不要执行破坏性命令，不需要冗长铺垫。",
+        ]
+        if ws_path:
+            parts.append(f"当前工作区: {ws_path}")
+        if context_lines:
+            parts.append("\n[当前会话最近上下文]\n" + "\n".join(context_lines))
+        if history:
+            btw_lines: list[str] = []
+            for item in history[-6:]:
+                role = "User" if item.role.strip().lower() == "user" else "Assistant"
+                c = (item.content or "").strip()
+                if c:
+                    btw_lines.append(f"[{role}] {c[:600]}")
+            if btw_lines:
+                parts.append("\n[本次 /btw 历史追问]\n" + "\n".join(btw_lines))
+
+        parts.append(f"\n[用户顺便提问]\n{question.strip()}")
+        return "\n".join(parts), ws_path
+
+    async def ask_btw(
+        self,
+        session_id: str,
+        question: str,
+        *,
+        model: str | None = None,
+        history: list[BtwHistoryItem] | None = None,
+        timeout_seconds: float = 90.0,
+    ) -> BtwQuestionResponse:
+        """Run an isolated side question via a temporary fast session and purge it afterwards."""
+        prompt, ws_path = await self._build_btw_prompt_and_workspace(session_id, question, history)
+        chosen_model = (model or "").strip() or "gemini-3.8-flash-high"
+        created = await self.create_session(
+            content=prompt,
+            model=chosen_model,
+            mode="fast",
+            workspace_path=ws_path,
+        )
+        if not created.ok or not created.session_id:
+            return BtwQuestionResponse(
+                ok=False,
+                model=chosen_model,
+                message=created.message or "创建旁路提问失败",
+            )
+
+        temp_sid = created.session_id
+        try:
+            deadline = time.monotonic() + timeout_seconds
+            last_answer = ""
+            saw_running = False
+            while time.monotonic() < deadline:
+                await asyncio.sleep(0.5)
+                try:
+                    msg_resp = await self.get_session_messages(temp_sid, limit=20)
+                except Exception:
+                    continue
+                if msg_resp.is_running:
+                    saw_running = True
+                for step in reversed(msg_resp.messages):
+                    is_user = step.source == "USER_EXPLICIT" or step.msg_type == "USER_INPUT"
+                    if not is_user and (step.content or "").strip():
+                        last_answer = step.content.strip()
+                        break
+                if last_answer and (not msg_resp.is_running or (saw_running and not msg_resp.is_running)):
+                    return BtwQuestionResponse(ok=True, answer=last_answer, model=chosen_model)
+            if last_answer:
+                return BtwQuestionResponse(ok=True, answer=last_answer, model=chosen_model)
+            return BtwQuestionResponse(
+                ok=False,
+                model=chosen_model,
+                message="旁路提问超时，未获取到完整回答",
+            )
+        finally:
+            try:
+                await self.delete_session(temp_sid, purge_disk=True)
+            except Exception:
+                pass

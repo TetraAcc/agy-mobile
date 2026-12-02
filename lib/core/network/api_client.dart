@@ -559,6 +559,39 @@ class ApiClient {
     );
   }
 
+  Future<({bool ok, String answer, String model, String message})> askBtw(
+    String nodeId,
+    String sessionId, {
+    required String question,
+    String? model,
+    List<({String role, String content})> history = const [],
+  }) async {
+    final targetSid = sessionId.trim().isNotEmpty ? sessionId.trim() : '_none';
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/sessions/$targetSid/btw',
+        data: {
+          'question': question,
+          if (model != null && model.isNotEmpty) 'model': model,
+          if (history.isNotEmpty)
+            'history': [
+              for (final h in history) {'role': h.role, 'content': h.content},
+            ],
+        },
+        options: Options(receiveTimeout: const Duration(seconds: 100)),
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (
+          ok: map['ok'] == true,
+          answer: map['answer']?.toString() ?? '',
+          model: map['model']?.toString() ?? '',
+          message: map['message']?.toString() ?? '',
+        );
+      },
+    );
+  }
+
   Future<SessionQueueData> getSessionQueue(String nodeId, String sessionId) async {
     return _exec(
       () => _dio.get<dynamic>('/api/v2/nodes/$nodeId/sessions/$sessionId/queue'),
