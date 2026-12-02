@@ -76,6 +76,9 @@ class HubState {
   final NodePowerStatus? nodePowerStatus;
   final bool isUpdatingNodePower;
   final int archivedSessionsCount;
+  final String draftProjectName;
+  final String draftWorkspacePath;
+  final String draftRootId;
 
   const HubState({
     this.nodes = const [],
@@ -114,10 +117,16 @@ class HubState {
     this.nodePowerStatus,
     this.isUpdatingNodePower = false,
     this.archivedSessionsCount = 0,
+    this.draftProjectName = '',
+    this.draftWorkspacePath = '',
+    this.draftRootId = 'scratch',
   });
 
-  String get effectiveSessionModel =>
-      pendingSwitchModel.isNotEmpty ? pendingSwitchModel : activeSessionModel;
+  String get effectiveSessionModel => pendingSwitchModel.isNotEmpty
+      ? pendingSwitchModel
+      : (activeSessionModel.isNotEmpty
+          ? activeSessionModel
+          : (activeSessionId.isEmpty ? selectedModel : ''));
 
   bool get hasPendingModelSwitch =>
       pendingSwitchModel.isNotEmpty && pendingSwitchModel != activeSessionModel;
@@ -196,6 +205,9 @@ class HubState {
     bool clearNodePowerStatus = false,
     bool? isUpdatingNodePower,
     int? archivedSessionsCount,
+    String? draftProjectName,
+    String? draftWorkspacePath,
+    String? draftRootId,
   }) {
     return HubState(
       nodes: nodes ?? this.nodes,
@@ -241,6 +253,9 @@ class HubState {
           : (nodePowerStatus ?? this.nodePowerStatus),
       isUpdatingNodePower: isUpdatingNodePower ?? this.isUpdatingNodePower,
       archivedSessionsCount: archivedSessionsCount ?? this.archivedSessionsCount,
+      draftProjectName: draftProjectName ?? this.draftProjectName,
+      draftWorkspacePath: draftWorkspacePath ?? this.draftWorkspacePath,
+      draftRootId: draftRootId ?? this.draftRootId,
     );
   }
 }
@@ -1354,7 +1369,7 @@ class HubController extends Notifier<HubState> {
   }) async {
     final nodeId = state.selectedNodeId;
     final sid = state.activeSessionId;
-    if (nodeId.isEmpty || sid.isEmpty) return '请先选择或新建一个会话';
+    if (nodeId.isEmpty) return '请先选择一个节点';
     if (!state.canWrite) return '当前节点为只读权限';
 
     final text = rawText.trim();
@@ -1368,6 +1383,24 @@ class HubController extends Notifier<HubState> {
         return a.isImage ? '[用户上传图片: $p]' : '[用户上传文件: $p]';
       }).join('\n');
       finalText = finalText.isEmpty ? refs : '$refs\n\n$finalText';
+    }
+
+    if (sid.isEmpty) {
+      final model = state.pendingSwitchModel.isNotEmpty
+          ? state.pendingSwitchModel
+          : state.selectedModel;
+      state = state.copyWith(pendingAttachments: const []);
+      final err = await createNewSession(
+        content: finalText,
+        mode: state.selectedMode,
+        model: model,
+        workspacePath: state.draftWorkspacePath.isNotEmpty ? state.draftWorkspacePath : null,
+        rootId: state.draftRootId.isNotEmpty ? state.draftRootId : 'scratch',
+      );
+      if (err != null && toSend.isNotEmpty) {
+        state = state.copyWith(pendingAttachments: toSend);
+      }
+      return err;
     }
 
     final current = state.currentNode;
@@ -2390,8 +2423,8 @@ class HubController extends Notifier<HubState> {
     required bool isImage,
   }) async {
     final nodeId = state.selectedNodeId;
-    final sid = state.activeSessionId;
-    if (nodeId.isEmpty || sid.isEmpty) return '请先选择会话后再上传附件';
+    if (nodeId.isEmpty) return '请先选择节点后再上传附件';
+    final sid = state.activeSessionId.isNotEmpty ? state.activeSessionId : 'draft_uploads';
     if (!state.canWrite) return '当前节点为只读权限';
 
     final att = UploadedAttachment(
@@ -2464,8 +2497,77 @@ class HubController extends Notifier<HubState> {
     }
   }
 
+  void startNewSessionDraft({
+    String? projectName,
+    String? workspacePath,
+    String? rootId,
+  }) {
+    final prevSid = state.activeSessionId;
+    if (prevSid.isNotEmpty && !prevSid.startsWith(creatingSessionPrefix)) {
+      _socket?.unsubscribe(prevSid);
+    }
+    _lastAskQuestionStep = -1;
+    final cleanProject = (projectName ?? '').trim();
+    final cleanWs = (workspacePath ?? '').trim();
+    final cleanRoot = (rootId != null && rootId.trim().isNotEmpty) ? rootId.trim() : 'scratch';
+    state = state.copyWith(
+      activeSessionId: '',
+      activeSessionTitle: cleanProject.isNotEmpty ? '新对话 · $cleanProject' : '新对话',
+      activeRootId: cleanRoot,
+      messages: const [],
+      hasMoreMessages: false,
+      clearNextBeforeStep: true,
+      isLoadingMessages: false,
+      isShowingCachedData: false,
+      clearActiveCacheUpdatedAt: true,
+      pendingAttachments: const [],
+      activeSessionModel: '',
+      clearPendingSwitchModel: true,
+      clearSessionChanges: true,
+      clearSessionQueue: true,
+      clearPendingApprovals: true,
+      draftProjectName: cleanProject,
+      draftWorkspacePath: cleanWs,
+      draftRootId: cleanRoot,
+    );
+  }
+
+  void setDraftProject({
+    String projectName = '',
+    String workspacePath = '',
+    String rootId = 'scratch',
+  }) {
+    final cleanProject = projectName.trim();
+    final cleanRoot = rootId.trim().isNotEmpty ? rootId.trim() : 'scratch';
+    state = state.copyWith(
+      activeSessionTitle: cleanProject.isNotEmpty ? '新对话 · $cleanProject' : '新对话',
+      activeRootId: cleanRoot,
+      draftProjectName: cleanProject,
+      draftWorkspacePath: workspacePath.trim(),
+      draftRootId: cleanRoot,
+    );
+  }
+
+  void setSelectedMode(String mode) {
+    final clean = mode.trim();
+    if (clean.isNotEmpty) {
+      state = state.copyWith(selectedMode: clean);
+    }
+  }
+
   void setSessionPendingModel(String? modelId) {
     final clean = (modelId ?? '').trim();
+    if (state.activeSessionId.isEmpty) {
+      if (clean.isNotEmpty) {
+        state = state.copyWith(
+          selectedModel: clean,
+          clearPendingSwitchModel: true,
+        );
+      } else {
+        state = state.copyWith(clearPendingSwitchModel: true);
+      }
+      return;
+    }
     if (clean.isEmpty || clean == state.activeSessionModel) {
       state = state.copyWith(clearPendingSwitchModel: true);
     } else {

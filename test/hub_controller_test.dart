@@ -298,6 +298,28 @@ class FakeApiClient extends ApiClient {
     );
   }
 
+  String? lastUploadSid;
+  String? lastCreatedContent;
+  String? lastCreatedWorkspace;
+
+  @override
+  Future<UploadResult> uploadFile(
+    String nodeId,
+    String sessionId, {
+    required String filename,
+    required Uint8List bytes,
+  }) async {
+    lastUploadSid = sessionId;
+    return UploadResult(
+      filename: filename,
+      rootId: 'brain',
+      path: '$sessionId/.user_uploaded/$filename',
+      absPath: '/brain/$sessionId/.user_uploaded/$filename',
+      isImage: filename.endsWith('.png'),
+      size: bytes.length,
+    );
+  }
+
   @override
   Future<(bool, String, String)> createSession(
     String nodeId, {
@@ -307,6 +329,8 @@ class FakeApiClient extends ApiClient {
     String? workspacePath,
     String? rootId,
   }) async {
+    lastCreatedContent = content;
+    lastCreatedWorkspace = workspacePath;
     if (pendingCreateSessionCompleter != null) {
       return pendingCreateSessionCompleter!.future;
     }
@@ -1668,5 +1692,67 @@ void main() {
     expect(state.selectedNodeId, 'deck');
     expect(state.pendingApprovals, isEmpty);
     expect(state.supportsToolApproval, false);
+  });
+
+  test('startNewSessionDraft 进入空白新对话窗口，支持直接上传图片并在发送时自动创建会话', () async {
+    SharedPreferences.setMockInitialValues({});
+    final api = FakeApiClient();
+    final container = ProviderContainer(
+      overrides: [
+        apiClientProvider.overrideWithValue(api),
+        tokenStoreProvider.overrideWithValue(MemoryTokenStore(initialAccess: 'tok')),
+        eventSocketFactoryProvider.overrideWithValue(({
+          required ServerConfig serverConfig,
+          required String nodeId,
+          required TokenStore tokenStore,
+          Future<bool> Function()? onRefreshAuth,
+        }) => FakeEventSocket(nodeId)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    const user = UserProfile(
+      id: 1,
+      username: 'tetra',
+      displayName: 'Tetra',
+      role: 'member',
+      defaultNode: 'win',
+      allowedNodes: ['win'],
+      nodePermissions: {
+        'win': UserPermissionGrant(nodeId: 'win', canWrite: true, canDelete: false),
+      },
+    );
+
+    final hub = container.read(hubControllerProvider.notifier);
+    await hub.initializeForUser(user);
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(hubControllerProvider).activeSessionId, 's1');
+
+    hub.startNewSessionDraft(
+      projectName: 'agy_mobile_app',
+      workspacePath: r'C:\repo\agy_mobile_app',
+      rootId: 'ws',
+    );
+    var state = container.read(hubControllerProvider);
+    expect(state.activeSessionId, '');
+    expect(state.messages, isEmpty);
+    expect(state.draftProjectName, 'agy_mobile_app');
+    expect(state.activeSessionTitle, '新对话 · agy_mobile_app');
+
+    final uploadErr = await hub.uploadAttachment(
+      filename: 'shot.png',
+      bytes: Uint8List.fromList([1, 2, 3, 4]),
+      isImage: true,
+    );
+    expect(uploadErr, isNull);
+    expect(api.lastUploadSid, 'draft_uploads');
+    expect(container.read(hubControllerProvider).pendingAttachments.length, 1);
+
+    final sendErr = await hub.sendMessage('帮我看下这张图');
+    expect(sendErr, isNull);
+    expect(api.lastCreatedWorkspace, r'C:\repo\agy_mobile_app');
+    expect(api.lastCreatedContent, contains('[用户上传图片: /brain/draft_uploads/.user_uploaded/shot.png]'));
+    expect(api.lastCreatedContent, contains('帮我看下这张图'));
+    expect(container.read(hubControllerProvider).pendingAttachments, isEmpty);
   });
 }

@@ -31,6 +31,12 @@ class DownloadCancelledException implements Exception {
   const DownloadCancelledException();
 }
 
+enum RefreshOutcome {
+  refreshed,
+  authInvalid,
+  transientError,
+}
+
 class ApiClient {
   final Dio _dio;
   final Dio _refreshDio;
@@ -38,7 +44,8 @@ class ApiClient {
   final bool isWebPlatform;
   ServerConfig _serverConfig;
   VoidCallback? onSessionExpired;
-  Completer<bool>? _refreshCompleter;
+  Completer<RefreshOutcome>? _refreshCompleter;
+  DateTime? _lastTokenSuccessAt;
 
   ApiClient({
     required ServerConfig serverConfig,
@@ -90,8 +97,8 @@ class ApiClient {
           final isAuthEndpoint = path.contains('/api/v2/auth/login') || path.contains('/api/v2/auth/refresh');
 
           if (status == 401 && !isAuthEndpoint && !alreadyRetried) {
-            final refreshed = await _tryRefreshLocked();
-            if (refreshed) {
+            final outcome = await _tryRefreshDetailedLocked();
+            if (outcome == RefreshOutcome.refreshed) {
               final retryOpts = err.requestOptions;
               retryOpts.extra['_retried'] = true;
               if (!isWebPlatform && tokenStore.accessToken != null) {
@@ -107,9 +114,10 @@ class ApiClient {
                   return;
                 }
               }
+            } else if (outcome == RefreshOutcome.authInvalid) {
+              await tokenStore.clear();
+              onSessionExpired?.call();
             }
-            await tokenStore.clear();
-            onSessionExpired?.call();
           }
           handler.next(err);
         },
@@ -117,47 +125,90 @@ class ApiClient {
     );
   }
 
-  Future<bool> refreshSessionLocked() => _tryRefreshLocked();
+  Future<bool> refreshSessionLocked() async =>
+      (await _tryRefreshDetailedLocked()) == RefreshOutcome.refreshed;
 
-  Future<bool> _tryRefreshLocked() async {
+  Future<RefreshOutcome> _tryRefreshDetailedLocked() async {
     if (_refreshCompleter != null) {
       return _refreshCompleter!.future;
     }
-    final completer = Completer<bool>();
+    final completer = Completer<RefreshOutcome>();
     _refreshCompleter = completer;
     try {
-      final result = await tryRefreshSession();
+      final result = await tryRefreshSessionDetailed();
       completer.complete(result);
       return result;
     } catch (_) {
-      completer.complete(false);
-      return false;
+      completer.complete(RefreshOutcome.transientError);
+      return RefreshOutcome.transientError;
     } finally {
       _refreshCompleter = null;
     }
   }
 
-  Future<bool> tryRefreshSession() async {
+  Future<void> ensureFreshSessionIfNeeded({
+    Duration maxAge = const Duration(minutes: 20),
+  }) async {
+    final last = _lastTokenSuccessAt;
+    if (last != null && DateTime.now().difference(last) < maxAge) {
+      return;
+    }
+    final outcome = await _tryRefreshDetailedLocked();
+    if (outcome == RefreshOutcome.authInvalid) {
+      await tokenStore.clear();
+      onSessionExpired?.call();
+    }
+  }
+
+  Future<bool> tryRefreshSession() async =>
+      (await tryRefreshSessionDetailed()) == RefreshOutcome.refreshed;
+
+  Future<RefreshOutcome> tryRefreshSessionDetailed() async {
     final storedRefresh = isWebPlatform ? null : await tokenStore.readRefreshToken();
     if (!isWebPlatform && (storedRefresh == null || storedRefresh.isEmpty)) {
-      return false;
+      return RefreshOutcome.authInvalid;
     }
-    try {
-      final resp = await _refreshDio.post<Map<String, dynamic>>(
-        '/api/v2/auth/refresh',
-        data: storedRefresh != null ? {'refresh_token': storedRefresh} : const <String, dynamic>{},
-      );
-      final data = resp.data;
-      if (resp.statusCode == 200 && data != null) {
-        final loginRes = LoginResult.fromJson(data);
-        await tokenStore.saveTokens(
-          accessToken: loginRes.tokens.accessToken,
-          refreshToken: loginRes.tokens.refreshToken,
+
+    Future<RefreshOutcome> attemptRefresh({required bool allowRotationRetry}) async {
+      try {
+        final resp = await _refreshDio.post<Map<String, dynamic>>(
+          '/api/v2/auth/refresh',
+          data: storedRefresh != null
+              ? {'refresh_token': storedRefresh}
+              : const <String, dynamic>{},
         );
-        return true;
+        final data = resp.data;
+        if (resp.statusCode == 200 && data != null) {
+          final loginRes = LoginResult.fromJson(data);
+          await tokenStore.saveTokens(
+            accessToken: loginRes.tokens.accessToken,
+            refreshToken: loginRes.tokens.refreshToken,
+          );
+          _lastTokenSuccessAt = DateTime.now();
+          return RefreshOutcome.refreshed;
+        }
+        return RefreshOutcome.transientError;
+      } on DioException catch (e) {
+        final code = e.response?.statusCode ?? 0;
+        if (code == 401 || code == 403) {
+          final detail = (e.response?.data is Map)
+              ? (e.response?.data['detail']?.toString() ?? '')
+              : '';
+          if (allowRotationRetry &&
+              isWebPlatform &&
+              detail.toLowerCase().contains('recently rotated')) {
+            await Future<void>.delayed(const Duration(milliseconds: 180));
+            return attemptRefresh(allowRotationRetry: false);
+          }
+          return RefreshOutcome.authInvalid;
+        }
+        return RefreshOutcome.transientError;
+      } catch (_) {
+        return RefreshOutcome.transientError;
       }
-    } catch (_) {}
-    return false;
+    }
+
+    return attemptRefresh(allowRotationRetry: true);
   }
 
   Never _throwDioError(DioException err) {
@@ -206,6 +257,7 @@ class ApiClient {
       accessToken: res.tokens.accessToken,
       refreshToken: res.tokens.refreshToken,
     );
+    _lastTokenSuccessAt = DateTime.now();
     return res;
   }
 

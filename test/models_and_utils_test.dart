@@ -842,11 +842,11 @@ void main() {
       expect(doneInfo.isProcessStep(3), false);
       expect(doneInfo.finalReplyIndices, {3});
 
-      // 运行中且最新一步带着 toolCalls 时，归入过程并强制展开
+      // 运行中 Turn 保持过程实时展开（不折叠进 groupsByLeadIdx），但仍标记为中间过程以隐藏多余尾栏
       final liveMsgs = msgs.sublist(0, 3);
       final liveInfo = computeTurnProcessInfo(liveMsgs, isActiveSessionRunning: true);
-      expect(liveInfo.groupsByLeadIdx[1]!.stepIndices, [1, 2]);
-      expect(liveInfo.groupsByLeadIdx[1]!.forceExpanded, true);
+      expect(liveInfo.groupsByLeadIdx, isEmpty);
+      expect(liveInfo.intermediateIndices, {1, 2});
       expect(liveInfo.finalReplyIndices, isEmpty);
     });
   });
