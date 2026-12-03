@@ -1755,4 +1755,60 @@ void main() {
     expect(api.lastCreatedContent, contains('帮我看下这张图'));
     expect(container.read(hubControllerProvider).pendingAttachments, isEmpty);
   });
+
+  test('handleNetworkOnline 在断开状态下立即触发重连并在已连接时不误重连', () async {
+    SharedPreferences.setMockInitialValues({});
+    final api = FakeApiClient();
+    final createdSockets = <String, FakeEventSocket>{};
+
+    final container = ProviderContainer(
+      overrides: [
+        apiClientProvider.overrideWithValue(api),
+        tokenStoreProvider.overrideWithValue(MemoryTokenStore(initialAccess: 'tok')),
+        eventSocketFactoryProvider.overrideWithValue(({
+          required ServerConfig serverConfig,
+          required String nodeId,
+          required TokenStore tokenStore,
+          Future<bool> Function()? onRefreshAuth,
+        }) {
+          final sock = FakeEventSocket(nodeId);
+          createdSockets[nodeId] = sock;
+          return sock;
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    const user = UserProfile(
+      id: 1,
+      username: 'tetra',
+      displayName: 'Tetra',
+      role: 'member',
+      defaultNode: 'win',
+      allowedNodes: ['win'],
+      nodePermissions: {
+        'win': UserPermissionGrant(nodeId: 'win', canWrite: true, canDelete: false),
+      },
+    );
+
+    final hub = container.read(hubControllerProvider.notifier);
+    await hub.initializeForUser(user);
+    await Future<void>.delayed(Duration.zero);
+
+    final sock = createdSockets['win']!;
+    expect(sock.currentState, WsConnState.connected);
+    expect(sock.reconnectCount, 0);
+
+    // 已连接时不误触发重连
+    hub.handleNetworkOnline();
+    expect(sock.reconnectCount, 0);
+
+    // 断开后恢复在线立即跳过退避重连
+    sock.simulateDisconnect();
+    await Future<void>.delayed(Duration.zero);
+    hub.handleNetworkOnline();
+    await Future<void>.delayed(Duration.zero);
+    expect(sock.reconnectCount, 1);
+    expect(sock.currentState, WsConnState.connected);
+  });
 }

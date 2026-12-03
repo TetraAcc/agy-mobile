@@ -412,7 +412,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
     });
 
-    testWidgets('进入末尾含超长 AI 回复的已有会话时，初始定位停在最后一条回复开头而非最底', (tester) async {
+    testWidgets('进入末尾含超长 AI 回复的已有会话时直接定位到对话末尾，切走再切回保留上次阅读位置', (tester) async {
       tester.view.physicalSize = const Size(420, 760);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -446,9 +446,27 @@ void main() {
 
       final controller = tester.widget<ListView>(find.byType(ListView).first).controller!;
       expect(controller.position.maxScrollExtent, greaterThan(600));
-      expect(controller.position.pixels, lessThan(controller.position.maxScrollExtent - 300));
-      expect(find.textContaining('【末条超长总结开头】'), findsOneWidget);
-      expect(find.text('回到底部'), findsOneWidget);
+      expect((controller.position.maxScrollExtent - controller.position.pixels).abs(), lessThanOrEqualTo(4.0));
+
+      // 用户上翻历史到 180 处，切去 sess-other 再切回 sess-4，应精准恢复到 180
+      controller.jumpTo(180);
+      await tester.pumpAndSettle();
+
+      fakeHub.state = fakeHub.state.copyWith(
+        activeSessionId: 'sess-other',
+        activeSessionTitle: '其他会话',
+        messages: [_makeUserMsg(1, 'hi'), _makeAiMsg(2, 'hello')],
+      );
+      await tester.pumpAndSettle();
+
+      fakeHub.state = fakeHub.state.copyWith(
+        activeSessionId: 'sess-4',
+        activeSessionTitle: '超长末条会话',
+        messages: msgs,
+      );
+      await tester.pumpAndSettle();
+
+      expect(controller.position.pixels, closeTo(180, 2.0));
       await tester.pump(const Duration(seconds: 2));
     });
   });

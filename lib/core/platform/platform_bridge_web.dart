@@ -171,6 +171,16 @@ VoidCallback implRegisterWebZoomShortcuts({
   };
 }
 
+VoidCallback implRegisterWebOnlineListener(VoidCallback onOnline) {
+  final onlineHandler = ((web.Event _) {
+    onOnline();
+  }).toJS;
+  web.window.addEventListener('online', onlineHandler);
+  return () {
+    web.window.removeEventListener('online', onlineHandler);
+  };
+}
+
 Future<Uint8List?> implReadLocalFileBytes(String path) async => null;
 
 Future<void> implDeleteLocalFile(String path) async {}

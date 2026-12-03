@@ -296,3 +296,37 @@ def test_http_and_ws_surface_conversation_db_quota_error_without_duplication(tmp
         msgs2 = resp2.json()["messages"]
         assert [m["step_index"] for m in msgs2] == [1, 2, 3]
         assert "Resets in 50m3s." in msgs2[2]["content"]
+
+
+def test_ws_query_param_auto_subscribe_and_replay(tmp_agent_env: dict) -> None:
+    brain_dir: Path = tmp_agent_env["brain_dir"]
+    sid = "ffffffff-ffff-4fff-8fff-fffffffffff6"
+    write_transcript_step(
+        brain_dir,
+        sid,
+        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "q0"},
+    )
+    write_transcript_step(
+        brain_dir,
+        sid,
+        {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "r1"},
+    )
+
+    app = create_agent_app(
+        tmp_agent_env["config"],
+        provider=tmp_agent_env["provider"],
+        registry=tmp_agent_env["registry"],
+    )
+    with TestClient(app) as client:
+        # Connect directly with session_id & since_step query params; do NOT send a subscribe frame
+        with client.websocket_connect(
+            f"/agent/ws/events?session_id={sid}&since_step=0",
+            headers=_ws_headers(),
+        ) as ws:
+            ev1 = ws.receive_json()
+            assert ev1["type"] == "step_upsert"
+            assert ev1["step"]["step_index"] == 1
+            assert ev1["step"]["content"] == "r1"
+            ev2 = ws.receive_json()
+            assert ev2["type"] == "session_status"
+            assert ev2["session_id"] == sid

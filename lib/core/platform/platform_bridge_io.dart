@@ -42,6 +42,10 @@ VoidCallback implRegisterWebZoomShortcuts({
   return () {};
 }
 
+VoidCallback implRegisterWebOnlineListener(VoidCallback onOnline) {
+  return () {};
+}
+
 Future<Uint8List?> implReadLocalFileBytes(String path) async {
   if (path.trim().isEmpty) return null;
   try {

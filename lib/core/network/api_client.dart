@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -147,7 +148,7 @@ class ApiClient {
   }
 
   Future<void> ensureFreshSessionIfNeeded({
-    Duration maxAge = const Duration(minutes: 20),
+    Duration maxAge = const Duration(minutes: 45),
   }) async {
     final last = _lastTokenSuccessAt;
     if (last != null && DateTime.now().difference(last) < maxAge) {
@@ -184,6 +185,9 @@ class ApiClient {
             accessToken: loginRes.tokens.accessToken,
             refreshToken: loginRes.tokens.refreshToken,
           );
+          if (!isWebPlatform) {
+            await tokenStore.saveCachedUserJson(jsonEncode(loginRes.user.toJson()));
+          }
           _lastTokenSuccessAt = DateTime.now();
           return RefreshOutcome.refreshed;
         }
@@ -257,6 +261,9 @@ class ApiClient {
       accessToken: res.tokens.accessToken,
       refreshToken: res.tokens.refreshToken,
     );
+    if (!isWebPlatform) {
+      await tokenStore.saveCachedUserJson(jsonEncode(res.user.toJson()));
+    }
     _lastTokenSuccessAt = DateTime.now();
     return res;
   }

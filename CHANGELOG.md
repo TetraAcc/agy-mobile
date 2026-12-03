@@ -4,6 +4,24 @@
 
 ---
 
+## [2.4.6] - 2026-12-03
+
+### Added
+- **Native App 长驻登录态与离线容错**：
+  - 网关区分 `flutter-native` 与 Web 会话：Native App 刷新采用 365 天滑动有效期且免轮换（防止弱网重试丢失凭证），Web 端复用检测仅吊销非 Native 会话，不再连坐踢掉手机/平板 App；
+  - 前端 `PlatformTokenStore` 持久化 `access_token` 与 `UserProfile` 缓存，`AuthController.restoreSession` 在冷启动遇到网络或网关瞬断时保持已登录状态。
+- **Android 平板自由浮窗 / 多窗口适配（联想 ZUI 等）**：
+  - `AndroidManifest.xml` 显式声明 `resizeableActivity="true"`、`<layout>` 自由窗口默认/最小尺寸及 `android.supports_size_changes="true"`，移除 `taskAffinity=""` 以兼容 ZUI 自由小窗调度。
+
+### Improved
+- **事件流 WebSocket 建连与推送速度优化**：
+  - Gateway WS 握手并行化与早期帧保序缓冲；Agent `/agent/ws/events` 支持查询参数免 RTT 预订阅与自适应轮询（`0.1s` 活跃 / `0.4s` 空闲）；
+  - 前端预订阅去重、亚秒级退避重连（`500ms` 起步）、Web `online` 事件恢复监听及冷启动并行预连复用。
+- **对话切换滚动定位记忆与代码清理**：
+  - 按会话记忆上次阅读位置（新进入默认底部，避免跳到中间不明位置）；清理废弃 `new_session_dialog.dart` 与冗余导入。
+
+---
+
 ## [2.4.5] - 2026-12-02
 
 ### Added

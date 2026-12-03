@@ -278,7 +278,7 @@ def create_gateway_app(
         raw_refresh = (payload.refresh_token if payload else None) or request.cookies.get(REFRESH_COOKIE_NAME)
         profile, tokens = auth_service.refresh(
             raw_refresh_token=raw_refresh,
-            device_info=request.headers.get("user-agent", ""),
+            device_info="",
         )
         auth_service.set_auth_cookies(response, tokens)
         return LoginResponse(ok=True, user=profile, tokens=tokens)
@@ -563,6 +563,7 @@ def create_gateway_app(
             ws_connector=ws_connector,
             node_id=node_id,
             on_session_subscription_change=notifier.on_ws_subscription_change,
+            upstream_query=websocket.url.query,
         )
 
     @app.websocket("/ws/v2/nodes/{node_id}/terminal")

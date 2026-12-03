@@ -847,6 +847,16 @@ def create_agent_app(
             await websocket.close(code=4401, reason="Invalid internal signature")
             return
         await websocket.accept()
+        init_sid = (websocket.query_params.get("session_id") or "").strip()
+        if init_sid:
+            init_since: int | None = None
+            raw_since = (websocket.query_params.get("since_step") or "").strip()
+            if raw_since:
+                try:
+                    init_since = int(raw_since)
+                except ValueError:
+                    init_since = None
+            await event_hub.subscribe(websocket, init_sid, since_step=init_since)
         try:
             while True:
                 raw_text = await websocket.receive_text()

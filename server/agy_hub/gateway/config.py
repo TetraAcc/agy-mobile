@@ -49,6 +49,7 @@ class GatewayConfig(BaseModel):
     cookie_secure: bool = True
     access_token_ttl_seconds: int = Field(default=7200, ge=60, le=86400)
     refresh_token_ttl_seconds: int = Field(default=86400 * 30, ge=300)
+    native_refresh_token_ttl_seconds: int = Field(default=86400 * 365, ge=300)
     web_dir: str | None = None
     nodes: dict[str, NodeConfig] = Field(default_factory=dict)
     max_login_failures: int = Field(default=5, ge=1, le=50)

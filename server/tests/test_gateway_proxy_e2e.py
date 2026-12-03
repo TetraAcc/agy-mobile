@@ -225,6 +225,24 @@ async def test_gateway_to_agent_e2e_http_ticket_ws_and_static_cache(tmp_agent_en
             live_evt = json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0))
             assert live_evt["type"] == "step_upsert"
             assert live_evt["step"]["content"] == "Live via GW proxy"
+
+        # Also verify query-parameter auto-subscribe through Gateway proxy without sending subscribe frame
+        async with websockets.connect(
+            f"ws://127.0.0.1:{gw_port}/ws/v2/nodes/win/events?session_id={sid}&since_step=50",
+            additional_headers={"Authorization": f"Bearer {tetra_token}"},
+        ) as ws2:
+            init_status = json.loads(await asyncio.wait_for(ws2.recv(), timeout=3.0))
+            assert init_status["type"] == "session_status"
+            assert init_status["session_id"] == sid
+
+            write_transcript_step(
+                brain_dir,
+                sid,
+                {"step_index": 51, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Query subscribe live"},
+            )
+            live_evt2 = json.loads(await asyncio.wait_for(ws2.recv(), timeout=3.0))
+            assert live_evt2["type"] == "step_upsert"
+            assert live_evt2["step"]["content"] == "Query subscribe live"
     finally:
         await _stop_uvicorn_server(gw_server, gw_task)
         await _stop_uvicorn_server(ag_server, ag_task)

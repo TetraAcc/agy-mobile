@@ -395,6 +395,23 @@ class HubDatabase:
         finally:
             self._close(conn)
 
+    def touch_refresh_session(self, session_id: str, new_expires_at: float) -> bool:
+        now = time.time()
+        conn = self._open()
+        try:
+            cur = conn.execute(
+                """
+                UPDATE refresh_sessions
+                SET last_used_at = ?, expires_at = ?
+                WHERE id = ? AND revoked_at IS NULL
+                """,
+                (now, new_expires_at, session_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            self._close(conn)
+
     def revoke_refresh_session_by_hash(self, token_hash: str) -> bool:
         now = time.time()
         conn = self._open()
@@ -408,7 +425,7 @@ class HubDatabase:
         finally:
             self._close(conn)
 
-    def revoke_all_user_sessions(self, username: str) -> int:
+    def revoke_all_user_sessions(self, username: str, *, exclude_native: bool = False) -> int:
         clean = username.strip().lower()
         now = time.time()
         conn = self._open()
@@ -416,10 +433,21 @@ class HubDatabase:
             row = conn.execute("SELECT id FROM users WHERE username = ?", (clean,)).fetchone()
             if not row:
                 return 0
-            cur = conn.execute(
-                "UPDATE refresh_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
-                (now, row["id"]),
-            )
+            if exclude_native:
+                cur = conn.execute(
+                    """
+                    UPDATE refresh_sessions
+                    SET revoked_at = ?
+                    WHERE user_id = ? AND revoked_at IS NULL
+                      AND LOWER(COALESCE(device_info, '')) NOT LIKE '%flutter-native%'
+                    """,
+                    (now, row["id"]),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE refresh_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+                    (now, row["id"]),
+                )
             conn.commit()
             return cur.rowcount
         finally:

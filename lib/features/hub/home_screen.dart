@@ -79,6 +79,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   int _searchJumpSeq = 0;
   String _lastSearchSessionId = '';
   VoidCallback? _disposeWebPaste;
+  VoidCallback? _disposeWebOnline;
   String _commentSessionId = '';
   List<ReviewCommentItem> _draftComments = const [];
   DateTime? _lastBackPressAt;
@@ -131,6 +132,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   Timer? _sessionKeepAliveTimer;
   final Map<String, List<BtwMessageItem>> _btwHistoryByKey = <String, List<BtwMessageItem>>{};
   final Set<String> _btwBusyKeys = <String>{};
+  final Map<String, ({bool isAtBottom, double offset})> _sessionScrollMemory = {};
 
   List<ReviewCommentItem> _commentsForSession(String sessionId) {
     if (sessionId.isEmpty || sessionId != _commentSessionId) return const [];
@@ -269,6 +271,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       unawaited(ref.read(apiClientProvider).ensureFreshSessionIfNeeded());
     });
     _disposeWebPaste = PlatformBridge.registerWebDropAndPaste(_onPickedLocalFile);
+    _disposeWebOnline = PlatformBridge.registerWebOnlineListener(
+      () => ref.read(hubControllerProvider.notifier).handleNetworkOnline(),
+    );
     if (AndroidNativeBridge.isAndroidNative) {
       AndroidNativeBridge.ensureInitialized();
       _shareSub = AndroidNativeBridge.incomingShares.listen(_enqueueIncomingShare);
@@ -322,6 +327,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     _shareSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _disposeWebPaste?.call();
+    _disposeWebOnline?.call();
     _scrollController.removeListener(_onScrollChanged);
     _scrollController.dispose();
     _chatSearchController.dispose();
@@ -495,50 +501,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       if (curState.activeSessionId != state.activeSessionId || curState.messages.isEmpty) {
         return;
       }
-      final lastMsg = curState.messages.last;
-      final lastId = chatMessageIdentity(lastMsg);
       final pos = _scrollController.position;
-      final lastCtx = _messageKeyFor(lastId).currentContext;
+      final memKey = '${curState.selectedNodeId}:${curState.activeSessionId}';
+      final mem = _sessionScrollMemory[memKey];
 
-      if (lastCtx == null) {
-        _scrollController.jumpTo(pos.maxScrollExtent);
-        if (attempt < 5) {
-          _positionInitialSession(curState, attempt: attempt + 1, seq: opSeq);
+      if (mem != null && !mem.isAtBottom) {
+        final target = mem.offset.clamp(0.0, pos.maxScrollExtent);
+        if ((pos.pixels - target).abs() > 2.0) {
+          _scrollController.jumpTo(target);
         }
+        if (attempt < 3 && pos.maxScrollExtent < mem.offset) {
+          _positionInitialSession(curState, attempt: attempt + 1, seq: opSeq);
+          return;
+        }
+        _syncScrollIndicators();
         return;
       }
 
-      final mustShowBottom = lastMsg.isUser ||
-          messageNeedsBottomAttention(lastMsg) ||
-          curState.pendingApprovals.isNotEmpty;
-      final viewportRender = _chatListViewportKey.currentContext?.findRenderObject();
-      final itemRender = lastCtx.findRenderObject();
-      if (!mustShowBottom &&
-          viewportRender is RenderBox &&
-          viewportRender.hasSize &&
-          itemRender is RenderBox &&
-          itemRender.hasSize) {
-        final isLongLast = itemRender.size.height + 32.0 > viewportRender.size.height;
-        if (isLongLast) {
-          final itemTopInViewport =
-              itemRender.localToGlobal(Offset.zero, ancestor: viewportRender).dy;
-          final target = computeRevealMessageScrollOffset(
-            currentOffset: pos.pixels,
-            maxScrollExtent: pos.maxScrollExtent,
-            viewportHeight: viewportRender.size.height,
-            itemTopInViewport: itemTopInViewport,
-            itemHeight: itemRender.size.height,
-            alignTopDirectly: true,
-          );
-          if (target != null) {
-            _scrollController.jumpTo(target);
-          }
-          _syncScrollIndicators();
-          return;
-        }
-      }
-
-      if ((pos.maxScrollExtent - pos.pixels).abs() > 4.0) {
+      if ((pos.maxScrollExtent - pos.pixels).abs() > 4.0 || pos.maxScrollExtent == 0) {
         _scrollController.jumpTo(pos.maxScrollExtent);
         if (attempt < 4) {
           _positionInitialSession(curState, attempt: attempt + 1, seq: opSeq);
@@ -605,6 +585,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final nextMsgs = next.messages;
 
     if (prevSid != nextSid) {
+      if (prevSid.isNotEmpty && prevMsgs.isNotEmpty && _scrollController.hasClients) {
+        final prevNode = prev?.selectedNodeId ?? next.selectedNodeId;
+        if (prevNode.isNotEmpty) {
+          final pos = _scrollController.position;
+          _sessionScrollMemory['$prevNode:$prevSid'] = (
+            isAtBottom: (pos.maxScrollExtent - pos.pixels) <= 48.0,
+            offset: pos.pixels,
+          );
+        }
+      }
       _scrollOpSeq++;
       _pendingPrependBaseMaxExtent = null;
       _pendingPrependBaseOffset = null;

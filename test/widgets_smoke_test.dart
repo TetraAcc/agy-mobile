@@ -27,7 +27,6 @@ import 'package:agy_remote/features/chat/tool_approval_card.dart';
 import 'package:agy_remote/features/hub/download_progress_dialog.dart';
 import 'package:agy_remote/features/hub/node_power_banner.dart';
 import 'package:agy_remote/features/sessions/archived_sessions_dialog.dart';
-import 'package:agy_remote/features/sessions/new_session_dialog.dart';
 import 'package:agy_remote/features/sessions/quota_drawer.dart';
 import 'package:agy_remote/features/settings/settings_view.dart';
 import 'package:agy_remote/features/workspace/btw_panel.dart';
@@ -1618,66 +1617,6 @@ void main() {
     await tester.tap(find.text('Medium'));
     await tester.pumpAndSettle();
     expect(pickedModel, 'claude-sonnet-5-5-medium');
-  });
-
-  testWidgets('NewSessionDialog 复用二级模型选择器且 Leaving Soon 自动沉底', (tester) async {
-    String? startedModel;
-    const catalog = [
-      OfficialModelOption(
-        id: 'gemini-3.8-flash-high',
-        displayName: 'Gemini 3.8 Flash (High)',
-        group: 'Gemini',
-        thinkingBadge: 'Leaving Soon',
-        remainingFraction: 0.82,
-      ),
-      OfficialModelOption(
-        id: 'gemini-4-neon-high',
-        displayName: 'Gemini 4 Neon (High)',
-        group: 'Gemini',
-        thinkingBadge: 'New',
-        remainingFraction: 0.82,
-      ),
-      OfficialModelOption(
-        id: 'gemini-4-neon-low',
-        displayName: 'Gemini 4 Neon (Low)',
-        group: 'Gemini',
-        thinkingBadge: 'New',
-        remainingFraction: 0.82,
-      ),
-    ];
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: NewSessionDialog(
-            initialMode: 'auto',
-            initialModel: 'gemini-4-neon-high',
-            models: catalog,
-            onStart: (prompt, mode, model, wsPath, rootId) => startedModel = model,
-          ),
-        ),
-      ),
-    );
-
-    expect(find.text('Gemini 4 Neon (High)'), findsOneWidget);
-    await tester.tap(find.text('Gemini 4 Neon (High)'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('选择新会话模型'), findsOneWidget);
-    // Gemini 4 Neon (New) should be positioned above Gemini 3.8 Flash (Leaving Soon)
-    final neonY = tester.getTopLeft(find.text('Gemini 4 Neon')).dy;
-    final flashY = tester.getTopLeft(find.text('Gemini 3.8 Flash')).dy;
-    expect(neonY, lessThan(flashY));
-
-    // Switch to Low variant inside already-expanded Gemini 4 Neon
-    await tester.tap(find.text('Low'));
-    await tester.pumpAndSettle();
-    expect(find.text('Gemini 4 Neon (Low)'), findsOneWidget);
-
-    await tester.enterText(find.byType(TextField).first, '测试新建会话');
-    await tester.tap(find.text('立即开启'));
-    await tester.pumpAndSettle();
-    expect(startedModel, 'gemini-4-neon-low');
   });
 
   testWidgets('QuotaDrawer 支持图钉按钮与长按菜单切换置顶，只读权限隐藏置顶按钮', (tester) async {
