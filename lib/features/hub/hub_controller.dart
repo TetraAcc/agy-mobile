@@ -284,6 +284,7 @@ class HubController extends Notifier<HubState> {
   String _subscribedSessionId = '';
   ({String nodeId, SessionItem item, String? projectName, DateTime createdAt})? _pendingCreatedSession;
   final Map<String, ({List<OfficialModelOption> models, String defaultModel})> _modelsByNode = {};
+  String _socketNodeId = '';
 
   static const String creatingSessionPrefix = '__creating_';
 
@@ -306,6 +307,7 @@ class HubController extends Notifier<HubState> {
 
   void _disposeSocketSync() {
     _subscribedSessionId = '';
+    _socketNodeId = '';
     _wsEventSub?.cancel();
     _wsEventSub = null;
     _wsStateSub?.cancel();
@@ -313,6 +315,64 @@ class HubController extends Notifier<HubState> {
     final old = _socket;
     _socket = null;
     old?.dispose();
+  }
+
+  int? _latestStepIndex(List<AgentMessage> messages) {
+    int? latest;
+    for (final m in messages) {
+      if (m.stepIndex >= 0 && (latest == null || m.stepIndex > latest)) {
+        latest = m.stepIndex;
+      }
+    }
+    return latest;
+  }
+
+  void _startSocketForNode(
+    String nodeId, {
+    String? initialSessionId,
+    int? initialSinceStep,
+  }) {
+    _disposeSocketSync();
+    _socketNodeId = nodeId;
+    final factory = ref.read(eventSocketFactoryProvider);
+    final socket = factory(
+      serverConfig: _api.serverConfig,
+      nodeId: nodeId,
+      tokenStore: _api.tokenStore,
+      onRefreshAuth: _api.refreshSessionLocked,
+    );
+    _socket = socket;
+
+    var hadConnectedOnce = false;
+    _wsStateSub = socket.connectionStates.listen((connState) {
+      if (_disposed || _socket != socket) return;
+      final prevState = state.wsState;
+      state = state.copyWith(wsState: connState);
+      if (connState == WsConnState.connected) {
+        final isReconnect = hadConnectedOnce && prevState != WsConnState.connected;
+        hadConnectedOnce = true;
+        if (state.offlineOutbox.isNotEmpty) {
+          unawaited(flushOfflineOutbox());
+        }
+        if (isReconnect) {
+          unawaited(refreshNodes());
+          unawaited(refreshSessionTree());
+          if (state.activeSessionId.isNotEmpty) {
+            unawaited(_syncActiveSessionSilent());
+          }
+        }
+      } else if (connState == WsConnState.disconnected &&
+          prevState == WsConnState.connected) {
+        unawaited(refreshNodes());
+      }
+    });
+    _wsEventSub = socket.events.listen(_onWsEvent);
+
+    final initSid = (initialSessionId ?? '').trim();
+    if (initSid.isNotEmpty) {
+      _subscribeSession(initSid, sinceStep: initialSinceStep);
+    }
+    unawaited(socket.connect());
   }
 
   void _subscribeSession(String sessionId, {int? sinceStep}) {
@@ -511,6 +571,12 @@ class HubController extends Notifier<HubState> {
 
       if (warmedNodeId.isNotEmpty) {
         _applyNodeCacheToState(warmedNodeId);
+        // Pre-connect event WebSocket in parallel with getNodes() using cached session context.
+        _startSocketForNode(
+          warmedNodeId,
+          initialSessionId: state.activeSessionId,
+          initialSinceStep: _latestStepIndex(state.messages),
+        );
       }
 
       List<HostNode> nodes = const [];
@@ -555,7 +621,12 @@ class HubController extends Notifier<HubState> {
       state = state.copyWith(isInitializing: false);
 
       if (targetNodeId.isNotEmpty) {
-        await _connectAndLoadNode(targetNodeId);
+        final canReuse = targetNodeId == warmedNodeId &&
+            _socket != null &&
+            _socketNodeId == targetNodeId;
+        await _connectAndLoadNode(targetNodeId, reuseExistingSocket: canReuse);
+      } else if (warmedNodeId.isNotEmpty) {
+        _disposeSocketSync();
       }
     } catch (_) {
       if (!_disposed) {
@@ -624,8 +695,8 @@ class HubController extends Notifier<HubState> {
           (!current.isOnline && !current.isLocal) ||
           state.wsState != WsConnState.connected;
       if (needsReconnect) {
-        await refreshNodes();
         unawaited(_socket?.reconnectNow());
+        unawaited(refreshNodes());
         await Future.wait([
           refreshSessionTree(autoSelectFirst: state.activeSessionId.isEmpty)
               .then((_) => refreshFileRoots()),
@@ -699,47 +770,21 @@ class HubController extends Notifier<HubState> {
     return null;
   }
 
-  Future<void> _connectAndLoadNode(String nodeId) async {
-    _disposeSocketSync();
+  Future<void> _connectAndLoadNode(
+    String nodeId, {
+    bool reuseExistingSocket = false,
+  }) async {
     _quotaTimer?.cancel();
     _powerPollTimer?.cancel();
     _powerPollIntervalSec = 0;
 
-    final factory = ref.read(eventSocketFactoryProvider);
-    final socket = factory(
-      serverConfig: _api.serverConfig,
-      nodeId: nodeId,
-      tokenStore: _api.tokenStore,
-      onRefreshAuth: _api.refreshSessionLocked,
-    );
-    _socket = socket;
-
-    var hadConnectedOnce = false;
-    _wsStateSub = socket.connectionStates.listen((connState) {
-      if (_disposed || _socket != socket) return;
-      final prevState = state.wsState;
-      state = state.copyWith(wsState: connState);
-      if (connState == WsConnState.connected) {
-        final isReconnect = hadConnectedOnce && prevState != WsConnState.connected;
-        hadConnectedOnce = true;
-        if (state.offlineOutbox.isNotEmpty) {
-          unawaited(flushOfflineOutbox());
-        }
-        if (isReconnect) {
-          unawaited(refreshNodes());
-          unawaited(refreshSessionTree());
-          if (state.activeSessionId.isNotEmpty) {
-            unawaited(_syncActiveSessionSilent());
-          }
-        }
-      } else if (connState == WsConnState.disconnected &&
-          prevState == WsConnState.connected) {
-        unawaited(refreshNodes());
-      }
-    });
-    _wsEventSub = socket.events.listen(_onWsEvent);
-
-    unawaited(socket.connect());
+    if (!reuseExistingSocket || _socket == null || _socketNodeId != nodeId) {
+      _startSocketForNode(
+        nodeId,
+        initialSessionId: state.activeSessionId,
+        initialSinceStep: _latestStepIndex(state.messages),
+      );
+    }
 
     _quotaTimer = Timer.periodic(const Duration(seconds: 60), (_) {
       if (!_disposed && state.selectedNodeId == nodeId) {
@@ -789,6 +834,15 @@ class HubController extends Notifier<HubState> {
       await _syncActiveSessionSilent();
     }
     _syncRunningNotification();
+  }
+
+  void handleNetworkOnline() {
+    if (_disposed || state.selectedNodeId.isEmpty) return;
+    final socket = _socket;
+    if (socket != null && socket.currentState != WsConnState.connected) {
+      unawaited(socket.reconnectNow());
+    }
+    unawaited(refreshNodes());
   }
 
   void _syncRunningNotification() {

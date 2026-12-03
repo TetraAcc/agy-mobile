@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -67,13 +69,36 @@ class AuthController extends Notifier<AuthState> {
 
   ApiClient get _api => ref.read(apiClientProvider);
 
+  Future<UserProfile?> _readCachedUser() async {
+    if (_api.isWebPlatform) return null;
+    try {
+      final raw = await _api.tokenStore.readCachedUserJson();
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return UserProfile.fromJson(decoded);
+      }
+      if (decoded is Map) {
+        return UserProfile.fromJson(Map<String, dynamic>.from(decoded));
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _cacheUserProfile(UserProfile profile) async {
+    if (_api.isWebPlatform) return;
+    try {
+      await _api.tokenStore.saveCachedUserJson(jsonEncode(profile.toJson()));
+    } catch (_) {}
+  }
+
   Future<void> restoreSession() async {
     final cfg = await ServerConfig.load();
     _api.updateServerConfig(cfg);
     state = state.copyWith(serverConfig: cfg, status: AuthStatus.checking, errorMessage: '');
 
     try {
-      if (kIsWeb) {
+      if (_api.isWebPlatform) {
         try {
           final me = await _api.getMe();
           state = state.copyWith(status: AuthStatus.authenticated, user: me, errorMessage: '');
@@ -87,14 +112,53 @@ class AuthController extends Notifier<AuthState> {
           }
         }
       } else {
-        final refreshed = await _api.tryRefreshSession();
-        if (refreshed) {
-          final me = await _api.getMe();
-          state = state.copyWith(status: AuthStatus.authenticated, user: me, errorMessage: '');
+        await _api.tokenStore.loadFromStorage();
+        final rt = await _api.tokenStore.readRefreshToken();
+        if (rt == null || rt.isEmpty) {
+          state = state.copyWith(status: AuthStatus.unauthenticated, clearUser: true);
+          return;
+        }
+
+        final outcome = await _api.tryRefreshSessionDetailed();
+        if (outcome == RefreshOutcome.refreshed) {
+          try {
+            final me = await _api.getMe();
+            await _cacheUserProfile(me);
+            state = state.copyWith(status: AuthStatus.authenticated, user: me, errorMessage: '');
+            return;
+          } on UnauthorizedException {
+            await _api.tokenStore.clear();
+            state = state.copyWith(status: AuthStatus.unauthenticated, clearUser: true);
+            return;
+          } catch (_) {
+            final cached = await _readCachedUser();
+            if (cached != null) {
+              state = state.copyWith(status: AuthStatus.authenticated, user: cached, errorMessage: '');
+              return;
+            }
+          }
+        } else if (outcome == RefreshOutcome.authInvalid) {
+          await _api.tokenStore.clear();
+          state = state.copyWith(status: AuthStatus.unauthenticated, clearUser: true);
+          return;
+        } else {
+          // Transient error (offline, gateway restarting, etc.): keep native user logged in with cached profile.
+          final cached = await _readCachedUser();
+          if (cached != null) {
+            state = state.copyWith(status: AuthStatus.authenticated, user: cached, errorMessage: '');
+            return;
+          }
+        }
+      }
+    } catch (_) {
+      if (!_api.isWebPlatform) {
+        final cached = await _readCachedUser();
+        if (cached != null) {
+          state = state.copyWith(status: AuthStatus.authenticated, user: cached, errorMessage: '');
           return;
         }
       }
-    } catch (_) {}
+    }
 
     state = state.copyWith(status: AuthStatus.unauthenticated, clearUser: true);
   }

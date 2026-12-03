@@ -154,7 +154,20 @@ class NodeEventSocket implements EventSocketClient {
       }
       if (_disposed || _manualClose) return;
 
-      final uri = Uri.parse('${serverConfig.wsBaseUrl}/ws/v2/nodes/$nodeId/events');
+      final initialSid = _subscribedSessionId;
+      final initialSince = (initialSid != null && initialSid.isNotEmpty)
+          ? _lastStepBySession[initialSid]
+          : null;
+      final subscribedViaQuery = initialSid != null && initialSid.isNotEmpty;
+      var uri = Uri.parse('${serverConfig.wsBaseUrl}/ws/v2/nodes/$nodeId/events');
+      if (subscribedViaQuery) {
+        uri = uri.replace(
+          queryParameters: {
+            'session_id': initialSid,
+            if (initialSince != null) 'since_step': '$initialSince',
+          },
+        );
+      }
       Map<String, dynamic>? headers;
       if (!isWebPlatform) {
         final tok = tokenStore.accessToken;
@@ -184,7 +197,7 @@ class NodeEventSocket implements EventSocketClient {
       );
 
       final sid = _subscribedSessionId;
-      if (sid != null && sid.isNotEmpty) {
+      if (sid != null && sid.isNotEmpty && (!subscribedViaQuery || sid != initialSid)) {
         _sendJson({
           'type': 'subscribe',
           'session_id': sid,
@@ -350,9 +363,10 @@ class NodeEventSocket implements EventSocketClient {
     if (_disposed || _manualClose) return;
 
     _reconnectTimer?.cancel();
-    final delaySec = min(15, 1 << min(_reconnectAttempts, 4));
+    const backoffMs = <int>[500, 1000, 2000, 4000, 8000, 12000];
+    final delayMs = backoffMs[min(_reconnectAttempts, backoffMs.length - 1)];
     _reconnectAttempts += 1;
-    _reconnectTimer = Timer(Duration(seconds: delaySec), () {
+    _reconnectTimer = Timer(Duration(milliseconds: delayMs), () {
       if (!_disposed && !_manualClose) {
         connect();
       }

@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from typing import Any, Callable
+from urllib.parse import parse_qs
 
 import httpx
 import websockets
@@ -152,25 +153,19 @@ async def proxy_ws_to_node(
     )
     connector = ws_connector or websockets.connect
 
-    try:
-        if ws_connector is None:
-            upstream_ctx = websockets.connect(
-                upstream_url,
-                additional_headers=signed_headers,
-                open_timeout=25.0,
-                ping_interval=25.0,
-                ping_timeout=30.0,
-            )
-        else:
-            upstream_ctx = ws_connector(upstream_url, additional_headers=signed_headers)
-        upstream_ws = await upstream_ctx.__aenter__()
-    except Exception as exc:
-        logger.warning("Upstream WS connection failed to %s: [%s] %s", upstream_url, type(exc).__name__, exc)
-        await client_ws.close(code=4502, reason="Node unreachable")
-        return
-
+    # Accept the client WebSocket immediately so client->gateway handshake overlaps
+    # with gateway->agent upstream connection, shaving a full round-trip latency.
     await client_ws.accept()
     subscribed_sids: set[str] = set()
+
+    if on_session_subscription_change is not None and node_id and upstream_query:
+        init_sid = (parse_qs(upstream_query).get("session_id") or [""])[0].strip()
+        if init_sid:
+            subscribed_sids.add(init_sid)
+            try:
+                on_session_subscription_change(node_id, init_sid, True)
+            except Exception:
+                pass
 
     def _track_client_command(raw_text: str) -> None:
         if on_session_subscription_change is None or not node_id:
@@ -200,6 +195,31 @@ async def proxy_ws_to_node(
                 except Exception:
                     pass
 
+    upstream_ctx: Any = None
+    upstream_ws: Any = None
+    upstream_failed = False
+    upstream_flushed = False
+    early_frames: list[str | bytes] = []
+
+    async def _connect_upstream() -> None:
+        nonlocal upstream_ctx, upstream_ws, upstream_failed
+        try:
+            if ws_connector is None:
+                upstream_ctx = websockets.connect(
+                    upstream_url,
+                    additional_headers=signed_headers,
+                    open_timeout=10.0,
+                    ping_interval=25.0,
+                    ping_timeout=30.0,
+                )
+            else:
+                upstream_ctx = ws_connector(upstream_url, additional_headers=signed_headers)
+            upstream_ws = await upstream_ctx.__aenter__()
+        except Exception as exc:
+            upstream_failed = True
+            upstream_ctx = None
+            logger.warning("Upstream WS connection failed to %s: [%s] %s", upstream_url, type(exc).__name__, exc)
+
     async def client_to_upstream() -> None:
         try:
             while True:
@@ -210,15 +230,23 @@ async def proxy_ws_to_node(
                 if "text" in msg and msg["text"] is not None:
                     text_payload = msg["text"]
                     _track_client_command(text_payload)
-                    await upstream_ws.send(text_payload)
+                    if not upstream_flushed or upstream_ws is None:
+                        early_frames.append(text_payload)
+                    else:
+                        await upstream_ws.send(text_payload)
                 elif "bytes" in msg and msg["bytes"] is not None:
-                    await upstream_ws.send(msg["bytes"])
+                    byte_payload = msg["bytes"]
+                    if not upstream_flushed or upstream_ws is None:
+                        early_frames.append(byte_payload)
+                    else:
+                        await upstream_ws.send(byte_payload)
         except WebSocketDisconnect:
             pass
         except Exception:
             pass
 
     async def upstream_to_client() -> None:
+        assert upstream_ws is not None
         try:
             async for payload in upstream_ws:
                 if isinstance(payload, bytes):
@@ -228,9 +256,34 @@ async def proxy_ws_to_node(
         except Exception:
             pass
 
+    t_connect = asyncio.create_task(_connect_upstream())
     t_up = asyncio.create_task(client_to_upstream())
-    t_down = asyncio.create_task(upstream_to_client())
+    t_down: asyncio.Task[None] | None = None
     try:
+        done_init, _ = await asyncio.wait({t_connect, t_up}, return_when=asyncio.FIRST_COMPLETED)
+        if t_up in done_init and t_connect not in done_init:
+            t_connect.cancel()
+            await asyncio.gather(t_connect, return_exceptions=True)
+            return
+
+        if upstream_failed or upstream_ws is None:
+            t_up.cancel()
+            await asyncio.gather(t_up, return_exceptions=True)
+            try:
+                await client_ws.close(code=4502, reason="Node unreachable")
+            except Exception:
+                pass
+            return
+
+        if t_up in done_init:
+            # Client already disconnected right as upstream finished connecting.
+            return
+
+        while early_frames:
+            await upstream_ws.send(early_frames.pop(0))
+        upstream_flushed = True
+
+        t_down = asyncio.create_task(upstream_to_client())
         done, pending = await asyncio.wait({t_up, t_down}, return_when=asyncio.FIRST_COMPLETED)
         for task in pending:
             task.cancel()
@@ -238,6 +291,10 @@ async def proxy_ws_to_node(
         for task in done:
             _ = task.exception() if not task.cancelled() else None
     finally:
+        for task in (t_connect, t_up, t_down):
+            if task is not None and not task.done():
+                task.cancel()
+        await asyncio.gather(*(t for t in (t_connect, t_up, t_down) if t is not None), return_exceptions=True)
         if on_session_subscription_change is not None and node_id:
             for sid in list(subscribed_sids):
                 try:
@@ -245,10 +302,11 @@ async def proxy_ws_to_node(
                 except Exception:
                     pass
         subscribed_sids.clear()
-        try:
-            await upstream_ctx.__aexit__(None, None, None)
-        except Exception:
-            pass
+        if upstream_ctx is not None:
+            try:
+                await upstream_ctx.__aexit__(None, None, None)
+            except Exception:
+                pass
         try:
             await client_ws.close()
         except Exception:

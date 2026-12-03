@@ -35,6 +35,9 @@ class PlatformBridge {
         onResetZoom: onResetZoom,
       );
 
+  static VoidCallback registerWebOnlineListener(VoidCallback onOnline) =>
+      impl.implRegisterWebOnlineListener(onOnline);
+
   static Future<Uint8List?> readLocalFileBytes(String path) =>
       impl.implReadLocalFileBytes(path);
 

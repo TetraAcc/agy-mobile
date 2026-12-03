@@ -16,6 +16,14 @@ class UserPermissionGrant {
       canDelete: json['can_delete'] == true,
     );
   }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'node_id': nodeId,
+      'can_write': canWrite,
+      'can_delete': canDelete,
+    };
+  }
 }
 
 class UserProfile {
@@ -65,6 +73,19 @@ class UserProfile {
       allowedNodes: rawAllowed.map((e) => e.toString()).toList(),
       nodePermissions: perms,
     );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'username': username,
+      'display_name': displayName,
+      'role': role,
+      'is_active': isActive,
+      'default_node': defaultNode,
+      'allowed_nodes': allowedNodes,
+      'node_permissions': nodePermissions.map((k, v) => MapEntry(k, v.toJson())),
+    };
   }
 }
 

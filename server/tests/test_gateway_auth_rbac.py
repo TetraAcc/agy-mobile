@@ -298,3 +298,66 @@ def test_gateway_app_latest_release_cache_and_fallback(tmp_path: Path) -> None:
         assert df["error"] != ""
 
     db.close()
+
+
+def test_native_app_refresh_does_not_rotate_and_survives_web_reuse_revocation(tmp_path: Path) -> None:
+    import time
+
+    client, db = _setup_gateway(tmp_path)
+    with client:
+        # 1. Native app login
+        native_login = client.post(
+            "/api/v2/auth/login",
+            json={"username": "admin_u", "password": "AdminPassword!123", "device_info": "flutter-native"},
+        )
+        assert native_login.status_code == 200
+        native_rt = native_login.json()["tokens"]["refresh_token"]
+
+        # Refresh twice with the same native refresh token (sliding TTL, no rotation)
+        client.cookies.clear()
+        r1 = client.post("/api/v2/auth/refresh", json={"refresh_token": native_rt})
+        assert r1.status_code == 200
+        assert r1.json()["tokens"]["refresh_token"] == native_rt
+
+        client.cookies.clear()
+        r2 = client.post("/api/v2/auth/refresh", json={"refresh_token": native_rt})
+        assert r2.status_code == 200
+        assert r2.json()["tokens"]["refresh_token"] == native_rt
+
+        sessions = db.list_user_sessions("admin_u")
+        native_sessions = [s for s in sessions if "flutter-native" in s.device_info and s.revoked_at is None]
+        assert len(native_sessions) == 1
+        assert native_sessions[0].expires_at - time.time() > 86400 * 300
+
+        # 2. Web login + reuse detection must NOT revoke the native session
+        client.cookies.clear()
+        web_login = client.post(
+            "/api/v2/auth/login",
+            json={"username": "admin_u", "password": "AdminPassword!123", "device_info": "flutter-web"},
+        )
+        assert web_login.status_code == 200
+        web_rt1 = web_login.json()["tokens"]["refresh_token"]
+
+        client.cookies.clear()
+        web_r1 = client.post("/api/v2/auth/refresh", json={"refresh_token": web_rt1})
+        assert web_r1.status_code == 200
+        web_rt2 = web_r1.json()["tokens"]["refresh_token"]
+        assert web_rt2 != web_rt1
+
+        # Replay old web_rt1 -> revokes web_rt2, but native_rt keeps working
+        client.cookies.clear()
+        assert client.post("/api/v2/auth/refresh", json={"refresh_token": web_rt1}).status_code == 401
+        client.cookies.clear()
+        assert client.post("/api/v2/auth/refresh", json={"refresh_token": web_rt2}).status_code == 401
+
+        client.cookies.clear()
+        native_still_ok = client.post("/api/v2/auth/refresh", json={"refresh_token": native_rt})
+        assert native_still_ok.status_code == 200
+        assert native_still_ok.json()["tokens"]["refresh_token"] == native_rt
+
+        # 3. Explicit logout revokes native session
+        client.cookies.clear()
+        assert client.post("/api/v2/auth/logout", json={"refresh_token": native_rt}).status_code == 200
+        client.cookies.clear()
+        assert client.post("/api/v2/auth/refresh", json={"refresh_token": native_rt}).status_code == 401
+    db.close()

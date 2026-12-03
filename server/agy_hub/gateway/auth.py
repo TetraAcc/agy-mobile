@@ -23,6 +23,11 @@ ACCESS_COOKIE_NAME = "agy_access"
 REFRESH_COOKIE_NAME = "agy_refresh"
 
 
+def is_native_device_info(device_info: str | None) -> bool:
+    """Return True when the session belongs to the native mobile/desktop Flutter client."""
+    return "flutter-native" in (device_info or "").strip().lower()
+
+
 class AuthService:
     def __init__(self, db: HubDatabase, config: GatewayConfig) -> None:
         self.db = db
@@ -85,7 +90,12 @@ class AuthService:
         )
         raw_refresh = generate_refresh_token()
         session_id = secrets.token_hex(16)
-        expires_at = time.time() + self.config.refresh_token_ttl_seconds
+        ttl = (
+            self.config.native_refresh_token_ttl_seconds
+            if is_native_device_info(device_info)
+            else self.config.refresh_token_ttl_seconds
+        )
+        expires_at = time.time() + ttl
         self.db.create_refresh_session(
             session_id=session_id,
             user_id=profile.id,
@@ -111,13 +121,36 @@ class AuthService:
         if not profile or not profile.is_active:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account inactive or missing")
 
-        # Refresh token reuse detection: if already revoked, revoke all sessions for that user
+        is_native = is_native_device_info(session.get("device_info"))
+
+        # Refresh token reuse detection: web sessions revoke only non-native sessions;
+        # native sessions never revoke other devices on a revoked token.
         if session["revoked_at"] is not None:
-            self.db.revoke_all_user_sessions(profile.username)
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token reuse detected")
+            if not is_native:
+                self.db.revoke_all_user_sessions(profile.username, exclude_native=True)
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token reuse detected")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token revoked")
 
         if session["expires_at"] <= time.time():
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token expired")
+
+        if is_native:
+            new_expires_at = time.time() + self.config.native_refresh_token_ttl_seconds
+            if not self.db.touch_refresh_session(session["id"], new_expires_at):
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh session revoked")
+            new_access = issue_access_token(
+                user_id=profile.id,
+                username=profile.username,
+                display_name=profile.display_name,
+                role=profile.role,
+                signing_secret=self.config.signing_secret,
+                ttl_seconds=self.config.access_token_ttl_seconds,
+            )
+            return profile, TokenPair(
+                access_token=new_access,
+                refresh_token=raw_refresh_token,
+                expires_in=self.config.access_token_ttl_seconds,
+            )
 
         new_raw_refresh = generate_refresh_token()
         new_session_id = secrets.token_hex(16)

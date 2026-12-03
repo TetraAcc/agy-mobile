@@ -6,8 +6,12 @@ import 'package:agy_remote/core/config/server_config.dart';
 import 'package:agy_remote/core/network/api_client.dart';
 import 'package:agy_remote/core/network/token_store.dart';
 import 'package:agy_remote/core/realtime/node_event_socket.dart';
+import 'package:agy_remote/features/auth/auth_controller.dart';
+import 'package:agy_remote/models/models.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 typedef MockHandler = Future<ResponseBody> Function(RequestOptions options);
@@ -210,6 +214,102 @@ void main() {
     expect(expiredCalled, false);
     expect(store.accessToken, 'acc_old');
     expect(await store.readRefreshToken(), 'ref_valid');
+  });
+
+  test('NodeEventSocket 建连前调用 subscribe 会带入 URI query 参数并避免建连后重复发送', () async {
+    final store = MemoryTokenStore(initialAccess: 'tok_1');
+    final recordedUris = <Uri>[];
+    final createdChannels = <_FakeWsChannel>[];
+
+    final socket = NodeEventSocket(
+      serverConfig: const ServerConfig('https://agy.example.com'),
+      nodeId: 'win',
+      tokenStore: store,
+      isWebOverride: true,
+      connector: (uri, {headers}) {
+        recordedUris.add(uri);
+        final ch = _FakeWsChannel();
+        createdChannels.add(ch);
+        return ch;
+      },
+    );
+    addTearDown(socket.dispose);
+
+    socket.subscribe('s1', sinceStep: 5);
+    await socket.connect();
+
+    expect(recordedUris.length, 1);
+    expect(recordedUris.first.queryParameters['session_id'], 's1');
+    expect(recordedUris.first.queryParameters['since_step'], '5');
+
+    final sink = createdChannels.first.sink as _FakeWsSink;
+    expect(sink.sent.where((e) => e.toString().contains('"subscribe"')), isEmpty);
+
+    socket.subscribe('s2', sinceStep: 9);
+    expect(
+      sink.sent.any((e) => e.toString().contains('"type":"subscribe"') && e.toString().contains('"session_id":"s2"')),
+      true,
+    );
+  });
+
+  test('AuthController.restoreSession 在 Native 端瞬时故障时保留缓存登录态，401 才退出', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+
+    var refreshStatus = 503;
+    final dio = Dio();
+    dio.httpClientAdapter = MockHttpAdapter((opts) async {
+      if (opts.path == '/api/v2/auth/refresh') {
+        return _jsonResp(refreshStatus, {'detail': 'upstream unavailable'});
+      }
+      return _jsonResp(404, {'detail': 'not found'});
+    });
+
+    final cachedUserJson = jsonEncode(
+      const UserProfile(
+        id: 1,
+        username: 'tetra',
+        displayName: 'Tetra',
+        role: 'admin',
+        defaultNode: 'win',
+        allowedNodes: ['win'],
+        nodePermissions: {'win': UserPermissionGrant(nodeId: 'win', canWrite: true, canDelete: true)},
+      ).toJson(),
+    );
+    final store = MemoryTokenStore(
+      initialAccess: 'cached_access',
+      initialRefresh: 'native_rt_1',
+      initialCachedUserJson: cachedUserJson,
+    );
+    final client = ApiClient(
+      serverConfig: const ServerConfig('https://agy.example.com'),
+      tokenStore: store,
+      dio: dio,
+      isWebOverride: false,
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        tokenStoreProvider.overrideWithValue(store),
+        apiClientProvider.overrideWithValue(client),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    // 503 transient failure: keep authenticated using cached user profile
+    await container.read(authControllerProvider.notifier).restoreSession();
+    final stateAfter503 = container.read(authControllerProvider);
+    expect(stateAfter503.status, AuthStatus.authenticated);
+    expect(stateAfter503.user?.username, 'tetra');
+    expect(await store.readRefreshToken(), 'native_rt_1');
+
+    // 401 authInvalid: clear credentials and move to unauthenticated
+    refreshStatus = 401;
+    await container.read(authControllerProvider.notifier).restoreSession();
+    final stateAfter401 = container.read(authControllerProvider);
+    expect(stateAfter401.status, AuthStatus.unauthenticated);
+    expect(stateAfter401.user, isNull);
+    expect(await store.readRefreshToken(), isNull);
   });
 }
 

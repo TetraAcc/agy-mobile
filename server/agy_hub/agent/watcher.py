@@ -440,7 +440,13 @@ class SessionEventHub:
                                     ).model_dump_json(),
                                 )
 
-                await asyncio.sleep(self.poll_interval)
+                if is_running or bool(steps):
+                    sleep_sec = min(self.poll_interval, 0.1)
+                elif self.poll_interval >= 0.25:
+                    sleep_sec = 0.4
+                else:
+                    sleep_sec = self.poll_interval
+                await asyncio.sleep(sleep_sec)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
