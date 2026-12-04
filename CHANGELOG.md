@@ -4,6 +4,22 @@
 
 ---
 
+## [2.4.7] - 2026-12-04
+
+### Added
+- **移动端与 Web 端多选上传**：
+  - `PlatformBridge.pickFiles` 底层切换至 `FilePicker.pickFiles(...)`，支持手机/平板端与桌面端一次多选多张图片或多份本地文件，Web 端同步放开多图粘贴与多文件拖拽；
+  - `HomeScreen` 对多选附件通过 `Future.wait` 并发上传并弹出汇总轻提示，避免连续 Toast 遮挡输入框。
+
+### Fixed
+- **Deck 绑定账号实时同步**：
+  - `DeckEngineProvider._read_account_email_sync` 改为优先扫描最新 `agy` CLI 日志（`log/cli-*.log` / `cli.log`）中的 `applyAuthResult: email=...` 并脱敏返回，再回退旧 `google_accounts.json`，并在 `fetch_quota(force=True)` 执行 `/quota` 后重新读取，解决切换 Deck 账号后配额刷新但账号显示不更新的问题。
+- **Deck 默认目录归属与新建交付物绑定**：
+  - 后端过滤 `default-cli-project` / `CLI Project` 伪项目名及节点主目录路径，Deck 选「默认目录 (scratch)」新建对话统一归入通用会话（`general_sessions`），保留真实子目录项目归属；
+  - 延长 `DeckEngineProvider.create_session` 探测新建 `brain/<sid>` 的等待上限（最多 10 秒，命中即返）及前端匿名新建绑定轮询（15 次），解决新建默认目录对话错入 `CLI Project` 或停留在假 ID `creating:...` 导致交付物/生成文件不可见的问题。
+
+---
+
 ## [2.4.6] - 2026-12-03
 
 ### Added

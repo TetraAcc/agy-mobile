@@ -682,9 +682,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   }
 
   Future<void> _pickAndUpload({required bool imagesOnly}) async {
-    final picked = await PlatformBridge.pickFile(imagesOnly: imagesOnly);
-    if (picked != null) {
-      await _onPickedLocalFile(picked);
+    final picked = await PlatformBridge.pickFiles(imagesOnly: imagesOnly);
+    if (picked.isEmpty || !mounted) return;
+    if (picked.length == 1) {
+      await _onPickedLocalFile(picked.single);
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    final notifier = ref.read(hubControllerProvider.notifier);
+    final errors = await Future.wait(
+      picked.map(
+        (f) => notifier.uploadAttachment(
+          filename: f.filename,
+          bytes: f.bytes,
+          isImage: f.isImage,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    final failCount = errors.where((e) => e != null).length;
+    final okCount = picked.length - failCount;
+    if (failCount == 0) {
+      _showSnack('📎 已添加 $okCount 个附件');
+    } else if (okCount > 0) {
+      _showSnack('📎 已添加 $okCount 个附件，$failCount 个上传失败', isError: true);
+    } else {
+      _showSnack(errors.first ?? '附件上传失败', isError: true);
     }
   }
 
@@ -965,6 +988,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
     final projectMap = <String, ({String workspacePath, String rootId})>{};
     for (final entry in hubState.projects.entries) {
+      final lowName = entry.key.trim().toLowerCase();
+      if (lowName == 'cli project' || lowName == 'default-cli-project') {
+        continue;
+      }
       if (entry.value.isEmpty) continue;
       final firstWithWs = entry.value.firstWhere(
         (s) => s.workspacePath.isNotEmpty,

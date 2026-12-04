@@ -18,6 +18,9 @@ class PlatformBridge {
   static Future<PickedLocalFile?> pickFile({required bool imagesOnly}) =>
       impl.implPickFile(imagesOnly: imagesOnly);
 
+  static Future<List<PickedLocalFile>> pickFiles({required bool imagesOnly}) =>
+      impl.implPickFiles(imagesOnly: imagesOnly);
+
   static Future<void> openExternalUrl(String url) => impl.implOpenExternalUrl(url);
 
   static Future<void> triggerDownload(String url, String filename) =>

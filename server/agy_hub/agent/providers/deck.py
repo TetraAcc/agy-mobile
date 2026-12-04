@@ -308,7 +308,7 @@ class DeckEngineProvider(BaseEngineProvider):
                 start_new_session=True,
             )
             detected_sid = ""
-            for _ in range(15):
+            for _ in range(50):
                 await asyncio.sleep(0.2)
                 after_dirs = await asyncio.to_thread(self._snapshot_brain_dirs_sync)
                 added = sorted(after_dirs - before_dirs)
@@ -529,9 +529,34 @@ class DeckEngineProvider(BaseEngineProvider):
             return await super().fetch_models()
 
     def _read_account_email_sync(self) -> str:
-        """Read and immediately mask active account email from ~/.gemini/google_accounts.json."""
+        """Read active account from latest agy CLI log, falling back to google_accounts.json."""
+        cli_root = self._brain_dir.parent
+        log_candidates: list[Path] = []
+        log_dir = cli_root / "log"
+        try:
+            if log_dir.is_dir():
+                log_files = [p for p in log_dir.glob("cli-*.log") if p.is_file() and not p.is_symlink()]
+                log_files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+                log_candidates.extend(log_files[:5])
+        except Exception:
+            pass
+        cli_log = cli_root / "cli.log"
+        if cli_log.is_file():
+            log_candidates.append(cli_log)
+
+        for log_path in log_candidates:
+            try:
+                content = log_path.read_text(encoding="utf-8", errors="replace")
+                matches = re.findall(r"applyAuthResult:\s*email=([^\s,]+)", content)
+                for raw_email in reversed(matches):
+                    cleaned = raw_email.strip()
+                    if cleaned and "@" in cleaned:
+                        return mask_account_email(cleaned)
+            except Exception:
+                continue
+
         candidates = [
-            self._brain_dir.parent.parent / "google_accounts.json",
+            cli_root.parent / "google_accounts.json",
             Path(os.path.expanduser("~/.gemini/google_accounts.json")),
         ]
         for acct_path in candidates:
@@ -562,6 +587,9 @@ class DeckEngineProvider(BaseEngineProvider):
             )
 
         output = await self._run_cli_query(["-p", "/quota"], timeout=15.0)
+        latest_account = await asyncio.to_thread(self._read_account_email_sync)
+        if latest_account:
+            account_email = latest_account
         groups = self.parse_cli_quota_output(output)
         if groups:
             self._cached_quota = QuotaResponse(
