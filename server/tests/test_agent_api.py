@@ -1461,3 +1461,132 @@ async def test_deck_run_cli_query_skips_systemd_run_on_windows(
     out = await provider._run_cli_query(["models"])
     assert "gemini-3.8-flash" in out
     assert calls == [(str(agy_bin), "models")]
+
+
+@pytest.mark.asyncio
+async def test_ide_ask_btw_uses_native_side_question_rpc_and_ignores_inherited_steps(
+    tmp_path: Path,
+) -> None:
+    import httpx
+    from agy_hub.agent.config import AgentConfig
+    from agy_hub.agent.providers.windows import IdeEngineProvider
+    from agy_hub.common.sandbox import RootRegistry
+
+    parent_sid = "11111111-1111-4111-8111-111111111111"
+    side_cid = "99999999-9999-4999-8999-999999999999"
+    rpc_log: list[tuple[str, dict]] = []
+    state = {"sent": False, "deleted": False}
+
+    def _rpc_handler(request: httpx.Request) -> httpx.Response:
+        method = request.url.path.rsplit("/", 1)[-1]
+        body = json.loads(request.content.decode("utf-8")) if request.content else {}
+        rpc_log.append((method, body))
+        if method == "StartCascade":
+            assert body["baseTrajectoryIdentifier"] == {"cascadeId": parent_sid}
+            assert body["source"] == "CORTEX_TRAJECTORY_SOURCE_INTERACTIVE_CASCADE"
+            assert body["trajectoryType"] == "CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION"
+            return httpx.Response(200, json={"cascadeId": side_cid})
+        if method == "GetCascadeTrajectorySteps":
+            inherited = [
+                {"type": "CORTEX_STEP_TYPE_USER_INPUT", "status": "CORTEX_STEP_STATUS_DONE"},
+                {
+                    "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+                    "status": "CORTEX_STEP_STATUS_DONE",
+                    "plannerResponse": {"modifiedResponse": "这是父会话的旧回答，绝不能误读"},
+                },
+            ]
+            if not state["sent"]:
+                return httpx.Response(200, json={"steps": inherited})
+            return httpx.Response(
+                200,
+                json={
+                    "steps": inherited
+                    + [
+                        {"type": "CORTEX_STEP_TYPE_USER_INPUT", "status": "CORTEX_STEP_STATUS_DONE"},
+                        {
+                            "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+                            "status": "CORTEX_STEP_STATUS_DONE",
+                            "plannerResponse": {"modifiedResponse": "这是原版侧边 /btw 的新回答"},
+                        },
+                    ]
+                },
+            )
+        if method == "SendUserCascadeMessage":
+            assert body["cascadeId"] == side_cid
+            assert "父会话在做什么" in body["messageText"]
+            state["sent"] = True
+            return httpx.Response(200, json={})
+        if method == "DeleteCascadeTrajectory":
+            assert body["cascadeId"] == side_cid
+            state["deleted"] = True
+            return httpx.Response(200, json={})
+        return httpx.Response(404)
+
+    cfg = AgentConfig(
+        platform="windows",
+        engine="ide",
+        internal_secret=TEST_INTERNAL_SECRET,
+        brain_dir=str(tmp_path / "brain"),
+        db_path=str(tmp_path / "conversation_summaries.db"),
+        daemon_dir=str(tmp_path / "daemon"),
+        default_workspace=str(tmp_path),
+    )
+    provider = IdeEngineProvider(cfg, RootRegistry(), http_client=httpx.AsyncClient(transport=httpx.MockTransport(_rpc_handler)))
+    provider._discover_hub_sync = lambda: {"port": 19999, "csrf_token": "csrf-xyz", "pid": 1234}  # type: ignore[method-assign]
+
+    resp = await provider.ask_btw(parent_sid, "父会话在做什么？")
+    assert resp.ok is True
+    assert resp.answer == "这是原版侧边 /btw 的新回答"
+    assert state["deleted"] is True
+
+
+@pytest.mark.asyncio
+async def test_session_tree_hides_temporary_btw_sessions(tmp_path: Path) -> None:
+    from agy_hub.agent.config import AgentConfig
+    from agy_hub.common.sandbox import RootRegistry
+
+    brain_dir = tmp_path / "brain"
+    normal_sid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"
+    btw_sid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2"
+    (brain_dir / normal_sid).mkdir(parents=True)
+    (brain_dir / btw_sid).mkdir(parents=True)
+
+    db_path = tmp_path / "conversation_summaries.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """
+        CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT,
+            preview TEXT,
+            workspace_uris TEXT,
+            last_modified_time TEXT,
+            project_id TEXT,
+            status TEXT,
+            not_fully_idle INTEGER
+        )
+        """
+    )
+    conn.execute("CREATE TABLE conversations_fts (conversation_id TEXT, project TEXT)")
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (normal_sid, "正常主会话", "hello", "[]", "2026-12-04 10:00:00+00:00", "outside-of-project", "CASCADE_RUN_STATUS_IDLE", 0),
+    )
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (btw_sid, "[SIDE QUESTION (/btw) — READ-ONLY CONTEXT]", "[request-id: btw-123]", "[]", "2026-12-04 10:01:00+00:00", "outside-of-project", "CASCADE_RUN_STATUS_RUNNING", 1),
+    )
+    conn.commit()
+    conn.close()
+
+    cfg = AgentConfig(
+        platform="deck",
+        engine="cli",
+        internal_secret=TEST_INTERNAL_SECRET,
+        brain_dir=str(brain_dir),
+        db_path=str(db_path),
+        default_workspace=str(tmp_path),
+    )
+    provider = DeckEngineProvider(cfg, RootRegistry())
+    tree = await provider.get_session_tree()
+    assert [s.id for s in tree.general_sessions] == [normal_sid]

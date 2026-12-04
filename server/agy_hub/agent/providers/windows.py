@@ -26,6 +26,8 @@ from agy_hub.common.schemas import (
     ActionAckResponse,
     ApprovalDecisionRequest,
     ApprovalDecisionResponse,
+    BtwHistoryItem,
+    BtwQuestionResponse,
     CreateSessionResponse,
     DeleteSessionResponse,
     ModelOption,
@@ -1155,6 +1157,166 @@ class WindowsEngineProvider(BaseEngineProvider):
             message=f"{action_word}步骤 #{decision.step_index} 的工具调用",
             remaining_approvals=remaining,
         )
+
+    async def ask_btw(
+        self,
+        session_id: str,
+        question: str,
+        *,
+        model: str | None = None,
+        history: list[BtwHistoryItem] | None = None,
+        timeout_seconds: float = 90.0,
+    ) -> BtwQuestionResponse:
+        """Run a native Side Question trajectory branched from the parent session via Connect-RPC."""
+        clean_sid = (session_id or "").strip()
+        if not clean_sid or clean_sid == "_none":
+            return await super().ask_btw(
+                session_id,
+                question,
+                model=model,
+                history=history,
+                timeout_seconds=timeout_seconds,
+            )
+
+        valid_sid = self.validate_session_id(clean_sid)
+        chosen_model = (model or "").strip() or "gemini-3.8-flash-high"
+
+        try:
+            start_resp = await self._rpc_post(
+                "StartCascade",
+                {
+                    "baseTrajectoryIdentifier": {"cascadeId": valid_sid},
+                    "source": "CORTEX_TRAJECTORY_SOURCE_INTERACTIVE_CASCADE",
+                    "trajectoryType": "CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION",
+                },
+                timeout=8.0,
+            )
+        except Exception as exc:
+            logger.debug("Native StartCascade for /btw failed (%s), falling back to base ask_btw", exc)
+            start_resp = None
+
+        side_cid = str((start_resp or {}).get("cascadeId") or "").strip()
+        if not side_cid:
+            return await super().ask_btw(
+                valid_sid,
+                question,
+                model=model,
+                history=history,
+                timeout_seconds=timeout_seconds,
+            )
+
+        completed = False
+        try:
+            init_len = 0
+            try:
+                init_resp = await self._rpc_post(
+                    "GetCascadeTrajectorySteps",
+                    {"cascadeId": side_cid},
+                    timeout=5.0,
+                )
+                if isinstance(init_resp, dict) and isinstance(init_resp.get("steps"), list):
+                    init_len = len(init_resp["steps"])
+            except Exception:
+                init_len = 0
+
+            prompt_parts = [
+                "[SIDE QUESTION (/btw) — READ-ONLY] 请仅基于当前父对话上下文直接、简明地回答用户的顺便提问，不要修改任何文件。"
+            ]
+            if history:
+                hist_lines: list[str] = []
+                for item in history[-6:]:
+                    role = "User" if item.role.strip().lower() == "user" else "Assistant"
+                    c = (item.content or "").strip()
+                    if c:
+                        hist_lines.append(f"[{role}] {c[:600]}")
+                if hist_lines:
+                    prompt_parts.append("[本次 /btw 历史追问]\n" + "\n".join(hist_lines))
+            prompt_parts.append(question.strip())
+            prompt_text = "\n\n".join(prompt_parts)
+
+            base_payload: dict[str, Any] = {
+                "cascadeId": side_cid,
+                "messageText": prompt_text,
+                "items": [{"text": prompt_text}],
+            }
+            requested_model = await self._resolve_model_or_alias(chosen_model)
+            send_payload = dict(base_payload)
+            if requested_model:
+                send_payload["cascadeConfig"] = {
+                    "plannerConfig": {"requestedModel": requested_model},
+                }
+
+            try:
+                await self._rpc_post("SendUserCascadeMessage", send_payload, timeout=8.0)
+            except httpx.HTTPStatusError as exc:
+                if requested_model and 400 <= exc.response.status_code < 500:
+                    await self._rpc_post("SendUserCascadeMessage", base_payload, timeout=8.0)
+                else:
+                    raise
+
+            deadline = time.monotonic() + timeout_seconds
+            last_partial = ""
+            while time.monotonic() < deadline:
+                await asyncio.sleep(0.4)
+                try:
+                    steps_resp = await self._rpc_post(
+                        "GetCascadeTrajectorySteps",
+                        {"cascadeId": side_cid},
+                        timeout=5.0,
+                    )
+                except Exception:
+                    continue
+                steps = steps_resp.get("steps") if isinstance(steps_resp, dict) else None
+                if not isinstance(steps, list):
+                    continue
+
+                tail = steps[init_len:]
+                last_user_idx = -1
+                for idx, step in enumerate(tail):
+                    if isinstance(step, dict) and step.get("type") == "CORTEX_STEP_TYPE_USER_INPUT":
+                        last_user_idx = idx
+                scan_slice = tail[last_user_idx + 1 :] if last_user_idx >= 0 else tail
+
+                for step in reversed(scan_slice):
+                    if not isinstance(step, dict):
+                        continue
+                    stype = str(step.get("type") or "")
+                    sstatus = str(step.get("status") or "")
+                    if stype == "CORTEX_STEP_TYPE_PLANNER_RESPONSE":
+                        pr = step.get("plannerResponse") or {}
+                        ans = str(pr.get("modifiedResponse") or pr.get("response") or "").strip()
+                        if ans:
+                            last_partial = ans
+                        if sstatus == "CORTEX_STEP_STATUS_DONE" and ans:
+                            completed = True
+                            return BtwQuestionResponse(ok=True, answer=ans, model=chosen_model)
+                        if sstatus == "CORTEX_STEP_STATUS_ERROR":
+                            err_msg = str(pr.get("errorMessage") or "旁路提问执行失败").strip()
+                            completed = True
+                            return BtwQuestionResponse(ok=False, model=chosen_model, message=err_msg)
+                        break
+
+            if last_partial:
+                completed = True
+                return BtwQuestionResponse(ok=True, answer=last_partial, model=chosen_model)
+            return BtwQuestionResponse(ok=False, model=chosen_model, message="旁路提问超时，未获取到完整回答")
+        except Exception as exc:
+            logger.warning("Native side-question ask_btw failed for %s: %s", valid_sid, exc)
+            return BtwQuestionResponse(ok=False, model=chosen_model, message=f"旁路提问失败: {exc}")
+        finally:
+            if not completed:
+                try:
+                    await self._rpc_post("CancelCascadeInvocation", {"cascadeId": side_cid}, timeout=3.0)
+                except Exception:
+                    pass
+            try:
+                await self._rpc_post("DeleteCascadeTrajectory", {"cascadeId": side_cid}, timeout=5.0)
+            except Exception:
+                pass
+            try:
+                await asyncio.to_thread(self._purge_session_files_sync, side_cid)
+            except Exception:
+                pass
 
 
 IdeEngineProvider = WindowsEngineProvider

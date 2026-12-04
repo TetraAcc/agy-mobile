@@ -681,7 +681,12 @@ class BaseEngineProvider(ABC):
             else:
                 display_title = "新任务"
 
-        if "汇报给主代理" in display_title:
+        raw_preview = str(preview or "").strip()
+        if (
+            "汇报给主代理" in display_title
+            or "[SIDE QUESTION (/btw)" in display_title
+            or "[SIDE QUESTION (/btw)" in raw_preview
+        ):
             return None
 
         fallback_name, proj_path = parse_project_name_and_path(ws_uris)
