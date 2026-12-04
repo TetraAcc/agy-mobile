@@ -299,3 +299,34 @@ def test_gateway_power_blocks_local_gateway_and_allows_normal_node_members(tmp_p
         ro_hdr = {"Authorization": f"Bearer {ro_login.json()['tokens']['access_token']}"}
         r_ro = client.post("/api/v2/nodes/win/power/schedule", headers=ro_hdr, json={"action": "shutdown"})
         assert r_ro.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_default_power_executor_dispatches_by_host_os_not_provider_platform(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import agy_hub.agent.power as power_mod
+
+    launched: list[tuple[str, ...]] = []
+
+    class _FakeProc:
+        returncode = 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"", b""
+
+    async def _fake_exec(*cmd: str, **kwargs: Any) -> _FakeProc:
+        launched.append(cmd)
+        return _FakeProc()
+
+    monkeypatch.setattr(power_mod.asyncio, "create_subprocess_exec", _fake_exec)
+
+    # Even if a Windows host runs the CLI provider ("deck"), shutdown must use Windows commands.
+    monkeypatch.setattr(power_mod.sys, "platform", "win32")
+    await power_mod.default_power_executor("deck", "shutdown")
+    assert launched[-1][0] == "shutdown"
+
+    # Even if a Linux host receives "windows" as platform_name, it must use systemctl.
+    monkeypatch.setattr(power_mod.sys, "platform", "linux")
+    await power_mod.default_power_executor("windows", "sleep")
+    assert launched[-1] == ("systemctl", "suspend")

@@ -9,7 +9,11 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
+import subprocess
+import sys
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -34,15 +38,54 @@ logger = logging.getLogger(__name__)
 
 class DeckEngineProvider(BaseEngineProvider):
     platform_name = "deck"
+    engine_type = "cli"
+
+    @staticmethod
+    def _discover_agy_bin(explicit: str | None = None) -> Path:
+        if explicit:
+            return Path(os.path.expanduser(explicit))
+        if sys.platform == "win32":
+            for name in ("agy.exe", "agy"):
+                found = shutil.which(name)
+                if found and Path(found).suffix.lower() not in (".cmd", ".bat"):
+                    return Path(found)
+            candidates: list[Path] = [Path.home() / ".local" / "bin" / "agy.exe"]
+            local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+            if local_app_data:
+                candidates.append(Path(local_app_data) / "Programs" / "antigravity" / "bin" / "agy.exe")
+            for cand in candidates:
+                if cand.is_file():
+                    return cand
+            return Path.home() / ".local" / "bin" / "agy.exe"
+
+        found = shutil.which("agy")
+        if found:
+            return Path(found)
+        for cand in (
+            Path.home() / ".local" / "bin" / "agy",
+            Path("/usr/local/bin/agy"),
+        ):
+            if cand.is_file():
+                return cand
+        return Path.home() / ".local" / "bin" / "agy"
 
     def __init__(self, config: AgentConfig, registry: RootRegistry) -> None:
-        self._brain_dir = Path(os.path.expanduser(config.brain_dir or "~/.gemini/antigravity-cli/brain")).resolve()
-        self._db_path = Path(
-            os.path.expanduser(config.db_path or "~/.gemini/antigravity-cli/conversation_summaries.db")
-        ).resolve()
-        self._default_workspace = Path(os.path.expanduser(config.default_workspace or "~/")).resolve()
-        default_bin = shutil.which("agy") or os.path.expanduser("~/.local/bin/agy")
-        self._agy_bin = Path(os.path.expanduser(config.agy_bin or default_bin))
+        self._brain_dir = (
+            Path(os.path.expanduser(config.brain_dir)).resolve()
+            if config.brain_dir
+            else (Path.home() / ".gemini" / "antigravity-cli" / "brain").resolve()
+        )
+        self._db_path = (
+            Path(os.path.expanduser(config.db_path)).resolve()
+            if config.db_path
+            else (Path.home() / ".gemini" / "antigravity-cli" / "conversation_summaries.db").resolve()
+        )
+        self._default_workspace = (
+            Path(os.path.expanduser(config.default_workspace)).resolve()
+            if config.default_workspace
+            else Path.home().resolve()
+        )
+        self._agy_bin = self._discover_agy_bin(config.agy_bin)
         self._settings_path = self._brain_dir.parent / "settings.json"
         self._running_procs: dict[str, asyncio.subprocess.Process] = {}
         self._anonymous_procs: set[asyncio.subprocess.Process] = set()
@@ -54,6 +97,8 @@ class DeckEngineProvider(BaseEngineProvider):
         self._last_models_sync: float = 0.0
         self._models_lock = asyncio.Lock()
         self._session_models: dict[str, str] = {}
+        self._auth_error_message: str = ""
+        self._auth_error_ts: float = 0.0
         super().__init__(config, registry)
 
     @property
@@ -68,12 +113,140 @@ class DeckEngineProvider(BaseEngineProvider):
     def default_workspace(self) -> Path:
         return self._default_workspace
 
+    @staticmethod
+    def _subprocess_spawn_kwargs() -> dict[str, object]:
+        """Return OS-appropriate subprocess isolation flags for Windows and POSIX."""
+        if sys.platform == "win32":
+            flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            return {"creationflags": flags} if flags else {}
+        return {"start_new_session": True}
+
+    @staticmethod
+    def _terminate_process(proc: asyncio.subprocess.Process, *, force: bool = False) -> None:
+        """Terminate a managed subprocess (and its POSIX process group or Windows process tree)."""
+        if sys.platform != "win32" and hasattr(os, "killpg"):
+            sig = signal.SIGKILL if force else signal.SIGTERM
+            try:
+                pgid = os.getpgid(proc.pid)
+                os.killpg(pgid, sig)
+                return
+            except ProcessLookupError:
+                return
+            except Exception:
+                pass
+        if sys.platform == "win32" and force and isinstance(proc, asyncio.subprocess.Process):
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid > 0:
+                try:
+                    subprocess.run(
+                        ["taskkill", "/PID", str(pid), "/T", "/F"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=3.0,
+                        check=False,
+                    )
+                except Exception:
+                    pass
+        if force:
+            proc.kill()
+        else:
+            proc.terminate()
+
+    def _is_btw_owned_session_sync(self, session_id: str, btw_nonce: str) -> bool:
+        """Verify that a newly observed brain dir actually belongs to this specific /btw run."""
+        if not btw_nonce or session_id in self._running_procs:
+            return False
+        try:
+            sid = self.validate_session_id(session_id)
+        except Exception:
+            return False
+
+        logs_dir = self.brain_dir / sid / ".system_generated" / "logs"
+        for name in ("transcript_full.jsonl", "transcript.jsonl"):
+            path = logs_dir / name
+            try:
+                if path.is_file():
+                    text = path.read_text(encoding="utf-8", errors="replace")
+                    if btw_nonce in text:
+                        return True
+                    # Non-empty transcript without our nonce belongs to another session.
+                    if text.strip():
+                        return False
+            except OSError:
+                continue
+
+        if self.db_path.is_file():
+            conn: sqlite3.Connection | None = None
+            try:
+                conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=1.0)
+                row = conn.execute(
+                    "SELECT title, preview FROM conversation_summaries WHERE conversation_id = ?",
+                    (sid,),
+                ).fetchone()
+                if row is not None:
+                    combined = " ".join(str(col or "") for col in row)
+                    if btw_nonce in combined:
+                        return True
+                    if combined.strip():
+                        return False
+            except Exception:
+                pass
+            finally:
+                if conn is not None:
+                    conn.close()
+        return False
+
     def is_managed_process_running(self, session_id: str) -> bool:
         proc = self._running_procs.get(session_id)
         return proc is not None and proc.returncode is None
 
+    def _is_unsupported_windows_batch(self) -> bool:
+        return sys.platform == "win32" and self._agy_bin.suffix.lower() in (".cmd", ".bat")
+
     async def is_engine_alive(self) -> bool:
-        return self._agy_bin.exists()
+        alive, _, _ = await self.get_engine_health_detail()
+        return alive
+
+    @staticmethod
+    def _is_auth_error_text(text: str) -> bool:
+        low = (text or "").lower()
+        return any(
+            token in low
+            for token in (
+                "authentication required",
+                "not authenticated",
+                "unauthenticated",
+                "login required",
+                "not logged in",
+                "please run 'agy login'",
+                "no credentials",
+                "failed to unlock keyring",
+                "keyring error",
+                "cannot unlock keyring",
+            )
+        )
+
+    def _record_cli_auth_outcome(self, *, ok: bool, error_text: str = "") -> None:
+        if ok:
+            self._auth_error_message = ""
+            self._auth_error_ts = 0.0
+            return
+        if error_text and self._is_auth_error_text(error_text):
+            self._auth_error_message = error_text.strip()[:300]
+            self._auth_error_ts = time.time()
+
+    async def get_engine_health_detail(self) -> tuple[bool, str, str]:
+        if not self._agy_bin.exists():
+            return False, "missing_binary", f"agy CLI not found: {self._agy_bin}"
+        if self._is_unsupported_windows_batch():
+            return (
+                False,
+                "invalid_binary",
+                f"Windows .cmd/.bat wrapper is unsupported; configure native agy.exe: {self._agy_bin}",
+            )
+        if self._auth_error_message and (time.time() - self._auth_error_ts) < 300.0:
+            return False, "auth_required", self._auth_error_message
+        return True, "ok", ""
 
     def _build_cli_flags(self, model: str | None, mode: str = "auto") -> list[str]:
         cli_mode = mode if mode in ("auto", "accept-edits", "plan") else "auto"
@@ -116,6 +289,8 @@ class DeckEngineProvider(BaseEngineProvider):
                 sig_val = getattr(signal, sig_name, None)
                 if sig_val is not None:
                     stopped_codes.add(-int(sig_val))
+            if proc.returncode == 0:
+                self._record_cli_auth_outcome(ok=True)
             if proc.returncode not in stopped_codes:
                 if key and self._running_procs.get(key) not in (None, proc):
                     return
@@ -126,6 +301,7 @@ class DeckEngineProvider(BaseEngineProvider):
                 if is_interrupted_only and key and await self.is_session_running(key):
                     logger.info("Ignoring interrupted Deck CLI exit while session %s remains active", key)
                     return
+                self._record_cli_auth_outcome(ok=False, error_text=summary)
                 logger.warning("Deck CLI exited abnormally (session=%s rc=%s): %s", key, proc.returncode, summary)
                 if key and summary:
                     if key in self._recent_cli_errors:
@@ -224,6 +400,12 @@ class DeckEngineProvider(BaseEngineProvider):
         self._recent_cli_errors.pop(sid, None)
         if not self._agy_bin.exists():
             return ActionAckResponse(ok=False, session_id=sid, message=f"agy CLI not found: {self._agy_bin}")
+        if self._is_unsupported_windows_batch():
+            return ActionAckResponse(
+                ok=False,
+                session_id=sid,
+                message=f"Windows .cmd/.bat wrapper is unsupported; configure native agy.exe: {self._agy_bin}",
+            )
 
         target_cwd = self.default_workspace
         if workspace_path:
@@ -239,7 +421,7 @@ class DeckEngineProvider(BaseEngineProvider):
                 cwd=str(target_cwd) if target_cwd.exists() else None,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
+                **self._subprocess_spawn_kwargs(),
             )
             prev_proc = self._running_procs.get(sid)
             if prev_proc is not None and prev_proc is not proc and prev_proc.returncode is None:
@@ -290,6 +472,12 @@ class DeckEngineProvider(BaseEngineProvider):
     ) -> CreateSessionResponse:
         if not self._agy_bin.exists():
             return CreateSessionResponse(ok=False, session_id="", message=f"agy CLI not found: {self._agy_bin}")
+        if self._is_unsupported_windows_batch():
+            return CreateSessionResponse(
+                ok=False,
+                session_id="",
+                message=f"Windows .cmd/.bat wrapper is unsupported; configure native agy.exe: {self._agy_bin}",
+            )
 
         target_cwd = self.default_workspace
         if workspace_path:
@@ -305,7 +493,7 @@ class DeckEngineProvider(BaseEngineProvider):
                 cwd=str(target_cwd) if target_cwd.exists() else None,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
+                **self._subprocess_spawn_kwargs(),
             )
             detected_sid = ""
             for _ in range(50):
@@ -350,17 +538,11 @@ class DeckEngineProvider(BaseEngineProvider):
         self._stopped_procs.add(proc)
         self._recent_cli_errors.pop(sid, None)
         try:
-            if hasattr(os, "killpg"):
-                os.killpg(proc.pid, signal.SIGTERM)
-            else:
-                proc.terminate()
+            self._terminate_process(proc, force=False)
             try:
                 await asyncio.wait_for(proc.wait(), timeout=3.0)
             except TimeoutError:
-                if hasattr(os, "killpg"):
-                    os.killpg(proc.pid, signal.SIGKILL)
-                else:
-                    proc.kill()
+                self._terminate_process(proc, force=True)
                 await proc.wait()
             return ActionAckResponse(ok=True, session_id=sid, message="Managed process group terminated")
         except ProcessLookupError:
@@ -369,11 +551,12 @@ class DeckEngineProvider(BaseEngineProvider):
             return ActionAckResponse(ok=False, session_id=sid, message=f"Failed to stop process: {exc}")
 
     async def _run_cli_query(self, args: list[str], timeout: float = 15.0) -> str:
-        """Run a short read-only agy CLI query via systemd-run first, falling back to direct execution."""
-        for cmd in (
-            ["systemd-run", "--user", "--pipe", str(self._agy_bin), *args],
-            [str(self._agy_bin), *args],
-        ):
+        """Run a short read-only agy CLI query, using systemd-run on Linux when available."""
+        commands: list[list[str]] = []
+        if sys.platform != "win32" and shutil.which("systemd-run"):
+            commands.append(["systemd-run", "--user", "--pipe", str(self._agy_bin), *args])
+        commands.append([str(self._agy_bin), *args])
+        for cmd in commands:
             try:
                 proc = await asyncio.create_subprocess_exec(
                     *cmd,
@@ -385,7 +568,11 @@ class DeckEngineProvider(BaseEngineProvider):
                 if not candidate and cmd[0] != "systemd-run":
                     candidate = stderr_b.decode("utf-8", errors="replace").strip()
                 if proc.returncode == 0 and candidate:
+                    self._record_cli_auth_outcome(ok=True)
                     return candidate
+                err_text = stderr_b.decode("utf-8", errors="replace").strip() or candidate
+                if err_text and self._is_auth_error_text(err_text):
+                    self._record_cli_auth_outcome(ok=False, error_text=err_text)
             except Exception:
                 continue
         return ""
@@ -668,8 +855,22 @@ class DeckEngineProvider(BaseEngineProvider):
                 ok=False,
                 message=f"agy CLI not found: {self._agy_bin}",
             )
+        if self._is_unsupported_windows_batch():
+            return BtwQuestionResponse(
+                ok=False,
+                message=f"Windows .cmd/.bat wrapper is unsupported; configure native agy.exe: {self._agy_bin}",
+            )
 
         prompt, ws_path = await self._build_btw_prompt_and_workspace(session_id, question, history)
+        btw_nonce = f"btw-{uuid.uuid4().hex[:12]}"
+        if prompt.startswith("[SIDE QUESTION (/btw)") and "\n" in prompt:
+            first_line, rest = prompt.split("\n", 1)
+            if first_line.endswith("]"):
+                tagged_prompt = f"{first_line[:-1]} | request-id: {btw_nonce}]\n{rest}"
+            else:
+                tagged_prompt = f"[request-id: {btw_nonce}]\n{prompt}"
+        else:
+            tagged_prompt = f"[request-id: {btw_nonce}]\n{prompt}"
         chosen_model = (model or "").strip() or "gemini-3.8-flash-high"
         target_cwd = self.default_workspace
         if ws_path:
@@ -678,7 +879,7 @@ class DeckEngineProvider(BaseEngineProvider):
                 target_cwd = ws_candidate
 
         before_dirs = await asyncio.to_thread(self._snapshot_brain_dirs_sync)
-        cmd = [str(self._agy_bin), "-p", prompt, *self._build_cli_flags(chosen_model, "fast")]
+        cmd = [str(self._agy_bin), "-p", tagged_prompt, *self._build_cli_flags(chosen_model, "fast")]
         proc: asyncio.subprocess.Process | None = None
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -686,28 +887,38 @@ class DeckEngineProvider(BaseEngineProvider):
                 cwd=str(target_cwd) if target_cwd.exists() else None,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
+                **self._subprocess_spawn_kwargs(),
             )
             stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
             out_text = stdout_b.decode("utf-8", errors="replace").strip()
             err_text = stderr_b.decode("utf-8", errors="replace").strip()
             if proc.returncode != 0 and not out_text:
+                self._record_cli_auth_outcome(ok=False, error_text=err_text)
                 return BtwQuestionResponse(
                     ok=False,
                     model=chosen_model,
                     message=err_text or f"agy CLI exited with code {proc.returncode}",
                 )
             if not out_text:
+                self._record_cli_auth_outcome(ok=False, error_text=err_text)
                 return BtwQuestionResponse(
                     ok=False,
                     model=chosen_model,
                     message=err_text or "未收到模型回复",
                 )
+            self._record_cli_auth_outcome(ok=True)
             return BtwQuestionResponse(ok=True, answer=out_text, model=chosen_model)
         except asyncio.TimeoutError:
             if proc is not None and proc.returncode is None:
                 try:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                    self._terminate_process(proc, force=False)
+                    await asyncio.wait_for(proc.wait(), timeout=2.0)
+                except asyncio.TimeoutError:
+                    try:
+                        self._terminate_process(proc, force=True)
+                        await asyncio.wait_for(proc.wait(), timeout=1.0)
+                    except Exception:
+                        pass
                 except Exception:
                     pass
             return BtwQuestionResponse(ok=False, model=chosen_model, message="旁路提问超时")
@@ -717,6 +928,13 @@ class DeckEngineProvider(BaseEngineProvider):
             try:
                 after_dirs = await asyncio.to_thread(self._snapshot_brain_dirs_sync)
                 for added_sid in sorted(after_dirs - before_dirs):
-                    await self.delete_session(added_sid, purge_disk=True)
-            except Exception:
-                pass
+                    if added_sid in self._running_procs:
+                        continue
+                    owned = await asyncio.to_thread(self._is_btw_owned_session_sync, added_sid, btw_nonce)
+                    if owned:
+                        await self.archive_session(added_sid, purge_disk=True)
+            except Exception as exc:
+                logger.debug("Failed to clean temporary /btw dirs: %s", exc)
+
+
+CliEngineProvider = DeckEngineProvider

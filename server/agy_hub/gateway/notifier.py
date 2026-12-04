@@ -397,7 +397,7 @@ class DiscordNotificationMonitor:
         if not self.is_enabled:
             return False, "网关未配置任何通知渠道（discord_webhook_url / ntfy_url）"
         online_names = [
-            cfg.name for nid, cfg in self.config.nodes.items() if self.registry.is_node_online(nid)
+            cfg.name for nid, cfg in list(self.config.nodes.items()) if self.registry.is_node_online(nid)
         ]
         node_summary = "、".join(online_names) if online_names else "暂无在线节点"
         results: list[tuple[bool, str]] = []
@@ -454,7 +454,7 @@ class DiscordNotificationMonitor:
             return
         now = float(self._time_fn())
 
-        for node_id, node_cfg in self.config.nodes.items():
+        for node_id, node_cfg in list(self.config.nodes.items()):
             if not self.registry.is_node_online(node_id):
                 continue
             if not self.discord_enabled and not self._is_ntfy_node_allowed(node_id):

@@ -86,6 +86,7 @@ class BaseEngineProvider(ABC):
     """Abstract base for Windows and Steam Deck Antigravity engines."""
 
     platform_name: str = "base"
+    engine_type: str = "base"
     supports_tool_approval: bool = False
 
     def __init__(self, config: AgentConfig, registry: RootRegistry) -> None:
@@ -1025,6 +1026,11 @@ class BaseEngineProvider(ABC):
     async def is_engine_alive(self) -> bool:
         """Check whether the underlying Antigravity engine is available."""
 
+    async def get_engine_health_detail(self) -> tuple[bool, str, str]:
+        """Return (engine_alive, engine_status, engine_message)."""
+        alive = await self.is_engine_alive()
+        return alive, ("ok" if alive else "offline"), ""
+
     @abstractmethod
     async def send_message(
         self,
@@ -1326,6 +1332,6 @@ class BaseEngineProvider(ABC):
             )
         finally:
             try:
-                await self.delete_session(temp_sid, purge_disk=True)
-            except Exception:
-                pass
+                await self.archive_session(temp_sid, purge_disk=True)
+            except Exception as exc:
+                logger.debug("Failed to purge temporary /btw session %s: %s", temp_sid, exc)

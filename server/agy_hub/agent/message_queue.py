@@ -226,7 +226,9 @@ class SessionMessageQueueManager:
             return True
 
     async def _send_single_item(self, sid: str, item: QueuedMessageItem) -> ActionAckResponse:
-        if self.provider.platform_name == "deck" and self.provider.is_managed_process_running(sid):
+        if (
+            self.provider.engine_type == "cli" or self.provider.platform_name == "deck"
+        ) and self.provider.is_managed_process_running(sid):
             await self.provider.stop_session(sid)
         return await self.provider.send_message(sid, content=item.content, model=item.model)
 

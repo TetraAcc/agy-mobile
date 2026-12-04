@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import sys
 import time
 from typing import Awaitable, Callable, Literal
 
@@ -20,8 +21,9 @@ PowerExecutor = Callable[[str, PowerAction], Awaitable[None]]
 
 
 async def default_power_executor(platform_name: str, action: PowerAction) -> None:
-    """Invoke native OS shutdown/sleep command on Windows or Linux/Steam Deck."""
-    if platform_name == "windows":
+    """Invoke native OS shutdown/sleep command based on the actual host OS."""
+    is_windows = sys.platform == "win32"
+    if is_windows:
         if action == "sleep":
             cmd = [
                 "powershell",
@@ -42,7 +44,13 @@ async def default_power_executor(platform_name: str, action: PowerAction) -> Non
     else:
         cmd = ["systemctl", "suspend"] if action == "sleep" else ["systemctl", "poweroff"]
 
-    logger.warning("Executing node power action=%s platform=%s cmd=%s", action, platform_name, cmd)
+    logger.warning(
+        "Executing node power action=%s provider_platform=%s os=%s cmd=%s",
+        action,
+        platform_name,
+        sys.platform,
+        cmd,
+    )
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdout=asyncio.subprocess.PIPE,

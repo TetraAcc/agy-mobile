@@ -4,6 +4,23 @@
 
 ---
 
+## [Unreleased]
+
+### Added
+- **OS 与执行引擎解耦（Windows/Linux × IDE/CLI）**：
+  - `AgentConfig` 新增 `engine`（`auto | ide | cli`）并将 `platform` 放宽支持 `linux`，`server.py agent` 新增 `--engine` 参数；
+  - `IdeEngineProvider`（`WindowsEngineProvider`）支持 Linux `~/.config/Antigravity/app_storage.json`、`/proc/{pid}/exe` 与 `PATH` 自动探测，`CliEngineProvider`（`DeckEngineProvider`）支持 Windows 原生 `agy.exe` 探测；
+  - `/internal/health` 与网关 `NodeStatus` 补充 `engine`、`os`、`engine_status`、`engine_message`，支持零开销 CLI 鉴权失败感知（`auth_required` / `missing_binary` / `invalid_binary`）。
+- **网关节点热管理与公网隧道适配**：
+  - 公网 HTTPS 隧道节点未显式配置探测超时时自动采用 `5.0s`；
+  - 新增管理员节点热管理接口 `PUT/DELETE /api/v2/admin/nodes/{node_id}` 与 `GET /api/v2/admin/nodes?include_all=true`，支持原子写回 `gateway_config.json`、并发迭代快照保护、协议白名单及本机 `is_local` 防护。
+
+### Fixed
+- 修复 `ask_btw` 清理逻辑误调不存在的 `delete_session` 导致临时会话长期残留的问题，并增加 `request-id` 归属校验以消除并发新建会话被误删的竞态。
+- 修复 `DeckEngineProvider` 在 Windows 下 `start_new_session` / `os.killpg` / `systemd-run` 的跨平台兼容问题，显式拦截 `.cmd`/`.bat` 包装器，并在 `default_power_executor` 改用真实宿主机 OS 判定电源指令。
+
+---
+
 ## [2.4.7] - 2026-12-04
 
 ### Added

@@ -324,6 +324,17 @@ class HubDatabase:
         finally:
             self._close(conn)
 
+    def revoke_node_for_all_users(self, node_id: str) -> int:
+        clean_node = node_id.strip()
+        conn = self._open()
+        try:
+            cur = conn.execute("DELETE FROM user_node_permissions WHERE node_id = ?", (clean_node,))
+            conn.execute("UPDATE users SET default_node = '' WHERE default_node = ?", (clean_node,))
+            conn.commit()
+            return int(cur.rowcount or 0)
+        finally:
+            self._close(conn)
+
     def create_refresh_session(
         self,
         session_id: str,
