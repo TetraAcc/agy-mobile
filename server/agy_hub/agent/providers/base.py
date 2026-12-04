@@ -58,6 +58,8 @@ _NON_PROJECT_DIRS = {
     "workspace",
     "antigravity",
     "outside-of-project",
+    "default-cli-project",
+    "cli project",
     "scratch",
 }
 
@@ -615,7 +617,9 @@ class BaseEngineProvider(ABC):
                 try:
                     p_rows = cur.execute(
                         f"SELECT {id_col}, project_id FROM conversation_summaries "
-                        "WHERE project_id IS NOT NULL AND project_id != '' AND project_id != 'outside-of-project'"
+                        "WHERE project_id IS NOT NULL AND project_id != '' "
+                        "AND project_id != 'outside-of-project' "
+                        "AND project_id != 'default-cli-project'"
                     ).fetchall()
                     for p_cid, p_pid in p_rows:
                         if p_cid in convo_to_project and p_pid not in pid_to_project:
@@ -680,16 +684,32 @@ class BaseEngineProvider(ABC):
             return None
 
         fallback_name, proj_path = parse_project_name_and_path(ws_uris)
+        is_default_home_ws = False
+        if proj_path:
+            try:
+                is_default_home_ws = (
+                    Path(os.path.expanduser(proj_path)).resolve() == self.default_workspace.resolve()
+                )
+            except Exception:
+                is_default_home_ws = False
+        if is_default_home_ws:
+            fallback_name = None
+
+        pid_str = str(pid or "").strip()
         final_project: str | None = None
         if cid_str in convo_to_project:
             final_project = convo_to_project[cid_str]
-        elif pid and str(pid) != "outside-of-project" and str(pid) in pid_to_project:
-            final_project = pid_to_project[str(pid)]
+        elif pid_str and pid_str not in ("outside-of-project", "default-cli-project") and pid_str in pid_to_project:
+            final_project = pid_to_project[pid_str]
         elif fallback_name:
             final_project = fallback_name
 
-        if final_project and final_project.lower() in _NON_PROJECT_DIRS:
-            final_project = None
+        if final_project and final_project.strip().lower() in _NON_PROJECT_DIRS:
+            final_project = (
+                fallback_name
+                if fallback_name and fallback_name.strip().lower() not in _NON_PROJECT_DIRS
+                else None
+            )
 
         ws_root_id = ""
         if proj_path:

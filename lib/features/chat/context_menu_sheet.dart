@@ -99,7 +99,7 @@ class ContextMenuSheet extends StatelessWidget {
                   context,
                   icon: Icons.upload_file_rounded,
                   title: '添加本地文件',
-                  subtitle: '从电脑/手机选择并上传本地代码、文档或配置',
+                  subtitle: '选择本地代码、文档或配置批量上传（支持多选）',
                   onTap: () {
                     Navigator.pop(context);
                     onPickFile();
@@ -109,7 +109,7 @@ class ContextMenuSheet extends StatelessWidget {
                   context,
                   icon: Icons.image_outlined,
                   title: '上传图片',
-                  subtitle: '选择本地图片上传 (Web 端支持 Ctrl+V / 拖拽)',
+                  subtitle: '选择本地图片批量上传 (支持多选，Web 支持 Ctrl+V / 拖拽)',
                   onTap: () {
                     Navigator.pop(context);
                     onPickImage();

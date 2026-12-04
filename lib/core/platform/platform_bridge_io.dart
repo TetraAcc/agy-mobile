@@ -9,16 +9,24 @@ import 'platform_bridge.dart';
 
 const _imageExts = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
 
-Future<PickedLocalFile?> implPickFile({required bool imagesOnly}) async {
-  final file = await FilePicker.pickFile(
+Future<List<PickedLocalFile>> implPickFiles({required bool imagesOnly}) async {
+  final files = await FilePicker.pickFiles(
     type: imagesOnly ? FileType.image : FileType.any,
   );
-  if (file == null) return null;
-  final bytes = await file.readAsBytes();
-  if (bytes.isEmpty) return null;
-  final ext = file.extension?.toLowerCase() ?? '';
-  final isImg = imagesOnly || _imageExts.contains(ext);
-  return PickedLocalFile(filename: file.name, bytes: bytes, isImage: isImg);
+  final results = <PickedLocalFile>[];
+  for (final file in files) {
+    final bytes = await file.readAsBytes();
+    if (bytes.isEmpty) continue;
+    final ext = file.extension?.toLowerCase() ?? '';
+    final isImg = imagesOnly || _imageExts.contains(ext);
+    results.add(PickedLocalFile(filename: file.name, bytes: bytes, isImage: isImg));
+  }
+  return results;
+}
+
+Future<PickedLocalFile?> implPickFile({required bool imagesOnly}) async {
+  final files = await implPickFiles(imagesOnly: imagesOnly);
+  return files.isEmpty ? null : files.first;
 }
 
 Future<void> implOpenExternalUrl(String url) async {

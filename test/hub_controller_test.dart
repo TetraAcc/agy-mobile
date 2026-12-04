@@ -1811,4 +1811,64 @@ void main() {
     expect(sock.reconnectCount, 1);
     expect(sock.currentState, WsConnState.connected);
   });
+
+  test('uploadAttachment 支持多张图片并发批量上传并按序保留附件列表', () async {
+    SharedPreferences.setMockInitialValues({});
+    final api = FakeApiClient();
+
+    final container = ProviderContainer(
+      overrides: [
+        apiClientProvider.overrideWithValue(api),
+        tokenStoreProvider.overrideWithValue(MemoryTokenStore(initialAccess: 'tok')),
+        eventSocketFactoryProvider.overrideWithValue(({
+          required ServerConfig serverConfig,
+          required String nodeId,
+          required TokenStore tokenStore,
+          Future<bool> Function()? onRefreshAuth,
+        }) =>
+            FakeEventSocket(nodeId)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    const user = UserProfile(
+      id: 1,
+      username: 'tetra',
+      displayName: 'Tetra',
+      role: 'member',
+      defaultNode: 'win',
+      allowedNodes: ['win'],
+      nodePermissions: {
+        'win': UserPermissionGrant(nodeId: 'win', canWrite: true, canDelete: false),
+      },
+    );
+
+    final hub = container.read(hubControllerProvider.notifier);
+    await hub.initializeForUser(user);
+    await Future<void>.delayed(Duration.zero);
+
+    final errors = await Future.wait([
+      hub.uploadAttachment(
+        filename: 'img1.png',
+        bytes: Uint8List.fromList([1, 2, 3]),
+        isImage: true,
+      ),
+      hub.uploadAttachment(
+        filename: 'img2.jpg',
+        bytes: Uint8List.fromList([4, 5, 6]),
+        isImage: true,
+      ),
+      hub.uploadAttachment(
+        filename: 'img3.webp',
+        bytes: Uint8List.fromList([7, 8, 9]),
+        isImage: true,
+      ),
+    ]);
+
+    expect(errors.every((e) => e == null), true);
+    final pending = container.read(hubControllerProvider).pendingAttachments;
+    expect(pending.length, 3);
+    expect(pending.map((a) => a.filename).toList(), ['img1.png', 'img2.jpg', 'img3.webp']);
+    expect(pending.every((a) => !a.isUploading && !a.hasError && a.isImage), true);
+  });
 }

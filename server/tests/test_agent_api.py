@@ -1000,6 +1000,15 @@ async def test_quota_masked_account_and_force_refresh(tmp_path: Path, monkeypatc
         calls += 1
         assert args == ["-p", "/quota"]
         pct = 90 if calls == 1 else 85
+        if calls >= 2:
+            # Simulate agy CLI switching account without updating stale google_accounts.json
+            log_dir = cli_dir / "log"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / "cli-20261204_105534.log").write_text(
+                "I1204 10:55:34.231462 1 server_oauth.go:221] "
+                "applyAuthResult: email=yoshidarashi@gmail.com, authMethod=consumer, quotaProject=\n",
+                encoding="utf-8",
+            )
         return f"Gemini Models\tFive Hour Limit Remaining\t{pct}%\t2026-12-01T11:29:37Z\n"
 
     monkeypatch.setattr(deck, "_run_cli_query", fake_cli)
@@ -1015,7 +1024,7 @@ async def test_quota_masked_account_and_force_refresh(tmp_path: Path, monkeypatc
 
     q3_forced = await deck.fetch_quota(force=True)
     assert calls == 2
-    assert q3_forced.account_email == "li***@gmail.com"
+    assert q3_forced.account_email == "yo***@gmail.com"
     assert abs(q3_forced.groups[0].buckets[0].remaining_fraction - 0.85) < 1e-6
 
     # Windows: combines RetrieveUserQuotaSummary with GetUserStatus masked email & tier
@@ -1184,3 +1193,86 @@ def test_agent_btw_endpoint_runs_side_question_and_cleans_up(
     assert "401" in body["answer"]
     assert called["sid"] == sid
     assert called["question"] == "那503会掉线吗"
+
+
+@pytest.mark.asyncio
+async def test_deck_default_cli_project_maps_to_general_sessions_and_preserves_subproject(
+    tmp_path: Path,
+) -> None:
+    import sqlite3
+    from agy_hub.agent.config import AgentConfig
+    from agy_hub.agent.providers.deck import DeckEngineProvider
+    from agy_hub.common.sandbox import RootRegistry
+
+    home_dir = tmp_path / "deck_home"
+    home_dir.mkdir(parents=True)
+    res_dir = home_dir / "Resources"
+    res_dir.mkdir()
+    brain_dir = home_dir / ".gemini" / "antigravity-cli" / "brain"
+    sid_default = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1"
+    sid_proj = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2"
+    (brain_dir / sid_default).mkdir(parents=True)
+    (brain_dir / sid_proj).mkdir(parents=True)
+
+    db_path = home_dir / ".gemini" / "antigravity-cli" / "conversation_summaries.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """
+        CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT,
+            preview TEXT,
+            workspace_uris TEXT,
+            last_modified_time TEXT,
+            project_id TEXT,
+            status TEXT,
+            not_fully_idle INTEGER
+        )
+        """
+    )
+    conn.execute("CREATE TABLE conversations_fts (conversation_id TEXT, project TEXT)")
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            sid_default,
+            "默认目录会话",
+            "p1",
+            f'["{home_dir.as_uri()}"]',
+            "2026-12-04 01:49:07+00:00",
+            "default-cli-project",
+            "CASCADE_RUN_STATUS_IDLE",
+            0,
+        ),
+    )
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            sid_proj,
+            "子项目会话",
+            "p2",
+            f'["{res_dir.as_uri()}"]',
+            "2026-12-04 01:48:07+00:00",
+            "default-cli-project",
+            "CASCADE_RUN_STATUS_IDLE",
+            0,
+        ),
+    )
+    conn.execute("INSERT INTO conversations_fts VALUES (?, ?)", (sid_default, "CLI Project"))
+    conn.execute("INSERT INTO conversations_fts VALUES (?, ?)", (sid_proj, "CLI Project"))
+    conn.commit()
+    conn.close()
+
+    cfg = AgentConfig(
+        platform="deck",
+        internal_secret=TEST_INTERNAL_SECRET,
+        brain_dir=str(brain_dir),
+        db_path=str(db_path),
+        default_workspace=str(home_dir),
+    )
+    provider = DeckEngineProvider(cfg, RootRegistry())
+    tree = await provider.get_session_tree()
+
+    assert "CLI Project" not in tree.projects
+    assert [s.id for s in tree.general_sessions] == [sid_default]
+    assert "Resources" in tree.projects
+    assert [s.id for s in tree.projects["Resources"]] == [sid_proj]

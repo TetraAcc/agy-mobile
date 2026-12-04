@@ -1050,8 +1050,15 @@ class HubController extends Notifier<HubState> {
             state = state.copyWith(activeSessionTitle: '暂无会话');
           }
         } else {
-          if (matched.title != state.activeSessionTitle) {
-            state = state.copyWith(activeSessionTitle: matched.title);
+          final nextTitle = matched.title != state.activeSessionTitle ? matched.title : null;
+          final nextRoot = matched.rootId.isNotEmpty && matched.rootId != state.activeRootId
+              ? matched.rootId
+              : null;
+          if (nextTitle != null || nextRoot != null) {
+            state = state.copyWith(
+              activeSessionTitle: nextTitle,
+              activeRootId: nextRoot,
+            );
           }
           if (state.isShowingCachedData || _subscribedSessionId != state.activeSessionId) {
             await _syncActiveSessionSilent(ensureSubscribed: true);
@@ -1059,8 +1066,17 @@ class HubController extends Notifier<HubState> {
         }
       } else if (state.activeSessionId.isNotEmpty) {
         final matched = _findSessionById(state.activeSessionId, tree.projects, tree.generalSessions);
-        if (matched != null && matched.title != state.activeSessionTitle) {
-          state = state.copyWith(activeSessionTitle: matched.title);
+        if (matched != null) {
+          final nextTitle = matched.title != state.activeSessionTitle ? matched.title : null;
+          final nextRoot = matched.rootId.isNotEmpty && matched.rootId != state.activeRootId
+              ? matched.rootId
+              : null;
+          if (nextTitle != null || nextRoot != null) {
+            state = state.copyWith(
+              activeSessionTitle: nextTitle,
+              activeRootId: nextRoot,
+            );
+          }
         }
       }
     } catch (_) {}
@@ -2194,7 +2210,7 @@ class HubController extends Notifier<HubState> {
     required String model,
     required AgentMessage optimisticUserMsg,
   }) async {
-    for (var attempt = 0; attempt < 5; attempt++) {
+    for (var attempt = 0; attempt < 15; attempt++) {
       await refreshSessionTree(autoSelectFirst: false);
       if (_disposed || state.selectedNodeId != nodeId || state.activeSessionId != pendingSid) {
         final cleaned = Set<String>.from(state.runningSessionIds)..remove(pendingSid);
@@ -2226,9 +2242,10 @@ class HubController extends Notifier<HubState> {
         _subscribeSession(found.id);
         _syncRunningNotification();
         unawaited(_hydrateCreatedSessionSilently(nodeId, found.id, optimisticUserMsg));
+        unawaited(refreshSessionChanges());
         return;
       }
-      await Future<void>.delayed(const Duration(milliseconds: 1400));
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
     }
     if (!_disposed && state.activeSessionId == pendingSid) {
       final cleaned = Set<String>.from(state.runningSessionIds)..remove(pendingSid);
