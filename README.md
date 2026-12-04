@@ -1,18 +1,19 @@
-# AGY Remote Hub (v2.4.2)
+# AGY Remote Hub (v2.4.7)
 
 > **Google Antigravity 跨平台多节点远程协同控制中心**  
-> 分离式 **Edge Gateway + 无状态 Node Agent** 后端架构与 **v2.4.x 全新重构的 Flutter 三端（Web 桌面工作台 / iOS PWA / Android 原生）** 客户端，支持多用户长期共存、细粒度节点权限隔离、实时按需事件订阅、四维 Diff 审查、受控文件沙箱、原生 Automations 调度与多渠道状态推送。
+> 分离式 **Edge Gateway + 无状态 Node Agent** 后端架构与 **v2.4.x 全新重构的 Flutter 三端（Web 桌面工作台 / iOS PWA / Android 原生）** 客户端，支持多用户长期共存、细粒度节点权限隔离、Windows/Linux × IDE/CLI 引擎解耦、实时按需事件订阅、四维 Diff 审查、受控文件沙箱、原生 Automations 调度与多渠道状态推送。
 
 ---
 
-## v2.4.x 亮点：前端完全重构与工作台精细打磨
+## v2.4.x 亮点：三栏桌面工作台、旁路提问与多机运维地基
 
-在 `v2.4.0` – `v2.4.2` 中，我们对前端桌面工作台与视觉系统进行了全面重构：
+在 `v2.4.0` – `v2.4.7` 及最新服务端地基更新中，我们对前端工作台、交互体验与多节点引擎层进行了系统升级：
 - **三层视觉色阶体系**：深色模式升级为 **Graphite Ink**（`#0D1014` 侧栏轨 / `#13171D` 主画布 / `#181D25` 浮层表面 / `#1E242E` 卡片），浅色模式升级为 **Crisp Gallery Stone**（`#F2F4F7` / `#FFFFFF` / `#F7F9FB`），Web 启动过渡页背景色与工作台无缝衔接；
-- **全高三栏桌面工作台与三选项卡工作区**：宽屏（`>= 900px`）移除冗余全局 AppBar，左侧会话轨（`280px`）、中央对话流（`780px` 专注阅读列）与右侧工作区（`文件与预览` / `评审` / `远程终端` 三选项卡）从顶部 `y = 0` 全高贯通，顶栏统一 `54px` 高度并随滚动浮现细分隔线，Diff 评审直达右栏；
-- **中/日-英字体隔离与交付物过滤**：支持主语言（中/日）与次语言（`Inter` / `AgyMono`）独立配字并在连接节点后静默预加载；`Artifacts` 自动过滤临时构建与隐藏目录，仅展示真实用户交付物、类型徽章与摘要；
-- **清晰信息层级与移动端精简**：桌面侧栏支持按需展开全局搜索、「新建会话」提升为强调色主按钮，保留可点击展开的多模型详细配额；移动端移除顶栏多余节点按钮，保持单手友好的抽屉、长按菜单与响应式两级设置体验；
-- **聚焦态悬浮输入坞**：重构 `BottomInputBar` 为圆角悬浮输入坞，提供聚焦强调边框反馈与轻量阴影，并与嵌入式「审查变更」横幅自然贴合。
+- **全高三栏桌面工作台与三选项卡工作区**：宽屏（`>= 900px`）移除冗余全局 AppBar，左侧会话轨（`280px`）、中央对话流（`780px` 专注阅读列）与右侧工作区（`文件与预览` / `评审` / `顺便问` / `远程终端`）从顶部 `y = 0` 全高贯通，顶栏统一 `54px` 高度并随滚动浮现细分隔线；
+- **执行过程折叠、「顺便问 (`/btw`)」与空白窗口多选上传**：回合内中间思考与工具调用自动聚合折叠（运行中实时展开）；支持不打断主对话的 `/btw` 上下文旁路提问与临时会话自动清理；支持在空白新对话草稿窗口直接贴图、拖拽、多选图片/文件并发上传；
+- **Native 长驻登录态与平板自由浮窗**：Native 端采用 365 天免轮换长驻刷新与弱网容错恢复，适配 Android 平板自由浮窗 / 多窗口调度；
+- **OS 与执行引擎解耦（Win/Linux × IDE/CLI）与热运维地基**：`AgentConfig` 与 `--engine auto|ide|cli` 将操作系统与后端引擎解耦，支持 Linux 桌面 IDE（`~/.config/Antigravity/app_storage.json` 与 `/proc/{pid}/exe` 探测）与 Windows CLI（原生 `agy.exe` 探测与进程树清理）；`/internal/health` 与网关 `NodeStatus` 暴露 `engine` / `os` / `engine_status`（含 CLI 鉴权状态感知）；网关支持公网 HTTPS 隧道 `5.0s` 自适应探测超时与管理员节点热管理接口（`PUT/DELETE /api/v2/admin/nodes/{node_id}`）；
+- **中/日-英字体隔离与交付物过滤**：支持主语言（中/日）与次语言（`Inter` / `AgyMono`）独立配字并在连接节点后静默预加载；`Artifacts` 自动过滤临时构建与隐藏目录，仅展示真实用户交付物、类型徽章与摘要。
 
 ---
 
@@ -81,19 +82,19 @@ agy_mobile_app/
 │   └── main.dart                  # 应用入口（edgeToEdge 与主题注入）
 ├── server/
 │   ├── agy_hub/
-│   │   ├── __init__.py            # 统一后端版本号（2.4.2）
+│   │   ├── __init__.py            # 统一后端版本号（2.4.7）
 │   │   ├── common/                # Schemas、scrypt/HMAC/Ticket、RootRegistry 沙箱、Office 预览、按轮次 Diff、Transcript 解析
-│   │   ├── gateway/               # Edge Gateway App、hub.db、AuthService、NodeRegistry、Discord/ntfy 通知、反代、CLI
-│   │   └── agent/                 # Node Agent App、HMAC 验签、SessionEventHub、PTY 终端、Automations、Windows/Deck Provider
+│   │   ├── gateway/               # Edge Gateway App、hub.db、AuthService、NodeRegistry、节点热管理、Discord/ntfy 通知、反代、CLI
+│   │   └── agent/                 # Node Agent App、HMAC 验签、SessionEventHub、PTY 终端、Automations、IDE/CLI EngineProvider
 │   ├── deploy/                    # systemd 单元模板与 Windows Task Scheduler 注册脚本
-│   ├── tests/                     # pytest 单元与端到端测试套件
+│   ├── tests/                     # pytest 单元与端到端测试套件（90+ 测试用例）
 │   ├── gateway_config.example.json
 │   ├── agent_config.example.json
 │   ├── pyproject.toml
 │   └── server.py                  # 统一 CLI 入口（gateway / agent / user）
-├── test/                          # Flutter 单元与组件测试套件（110+ 测试用例）
+├── test/                          # Flutter 单元与组件测试套件（120+ 测试用例）
 ├── web/                           # Web / iOS PWA 入口（apple-touch-icon、Graphite/Stone 自适应启动页、manifest.json）
-├── pubspec.yaml                   # Flutter 工程配置（v2.4.2+5024）
+├── pubspec.yaml                   # Flutter 工程配置（v2.4.7+5029）
 ├── README.md
 ├── CHANGELOG.md
 └── HANDOVER.md
@@ -127,15 +128,15 @@ copy agent_config.example.json agent_config.json
 
 ### 2. 启动后端服务
 
-- **Windows 节点（Node Agent）**：
+- **Windows 节点（Node Agent，默认自动/IDE 引擎，亦可通过 `--engine cli` 切换 CLI）**：
   ```powershell
-  .\server\.venv\Scripts\python.exe server\server.py agent --platform windows --config agent_config.json --host 0.0.0.0 --port 8765
+  .\server\.venv\Scripts\python.exe server\server.py agent --platform windows --engine auto --config agent_config.json --host 0.0.0.0 --port 8765
   ```
   后台自启托管请使用 [install_windows_task.ps1](server/deploy/install_windows_task.ps1) 注册计划任务（默认仅监听 `127.0.0.1`；如需供 Tailscale 远端网关访问，调用时显式传入 `-BindHost <Tailscale_IP>`）。
 
-- **Steam Deck / Linux 入口机（本地 Agent + Edge Gateway）**：
+- **Steam Deck / Linux 节点（支持 `--engine cli` 无头 CLI 或 `--engine ide` 桌面版 IDE，加 Edge Gateway）**：
   ```bash
-  .venv/bin/python -u server.py agent --platform deck --config agent_config.json --host 127.0.0.1 --port 8769
+  .venv/bin/python -u server.py agent --platform linux --engine auto --config agent_config.json --host 127.0.0.1 --port 8769
   .venv/bin/python -u server.py gateway --config gateway_config.json --host 0.0.0.0 --port 8768
   ```
   生产环境请参考 [agy-agent-deck.service](server/deploy/agy-agent-deck.service) 与 [agy-gateway.service](server/deploy/agy-gateway.service)。
@@ -152,12 +153,12 @@ flutter test
 .\server\.venv\Scripts\python.exe -m pytest server\tests -q
 
 # 构建 Web / PWA 生产产物（Gateway 自动优先挂载 ../build/web）
-flutter build web --release --dart-define=APP_VERSION=v2.4.2+5024
+flutter build web --release --dart-define=APP_VERSION=v2.4.7+5029
 ```
 
 ### 4. Android APK 云端构建（GitHub Actions）
 
-- 工作流位置：[build-android.yml](.github/workflows/build-android.yml)，支持在 GitHub Actions 页面一键触发（`workflow_dispatch`）或推送 `v*` 标签自动发布 Release，仅编译现代设备适用的单一 **`android-arm64`** 正式 APK（输出 `agy-remote-v2.4.2-bXXXX.apk` 与 `SHA256SUMS.txt`），构建号按 `5000 + GITHUB_RUN_NUMBER` 自动递增以确保可无损覆盖升级。
+- 工作流位置：[build-android.yml](.github/workflows/build-android.yml)，支持在 GitHub Actions 页面一键触发（`workflow_dispatch`）或推送 `v*` 标签自动发布 Release，仅编译现代设备适用的单一 **`android-arm64`** 正式 APK（输出 `agy-remote-v2.4.7-bXXXX.apk` 与 `SHA256SUMS.txt`），构建号按 `5000 + GITHUB_RUN_NUMBER` 自动递增以确保可无损覆盖升级。
 - 仓库 `Settings -> Secrets and variables -> Actions` 可选配置：
   - `ANDROID_KEYSTORE_BASE64`：`.jks` / `.keystore` 文件的 Base64 编码字符串
   - `ANDROID_KEYSTORE_PASSWORD`：Keystore 密码
