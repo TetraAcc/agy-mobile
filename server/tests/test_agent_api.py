@@ -1276,3 +1276,188 @@ async def test_deck_default_cli_project_maps_to_general_sessions_and_preserves_s
     assert [s.id for s in tree.general_sessions] == [sid_default]
     assert "Resources" in tree.projects
     assert [s.id for s in tree.projects["Resources"]] == [sid_proj]
+
+
+@pytest.mark.asyncio
+async def test_deck_ask_btw_cleanup_does_not_delete_concurrent_session(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import re
+    import agy_hub.agent.providers.deck as deck_mod
+    from agy_hub.agent.config import AgentConfig
+    from agy_hub.common.sandbox import RootRegistry
+
+    brain_dir = tmp_path / "brain"
+    brain_dir.mkdir(parents=True)
+    agy_bin = tmp_path / "agy"
+    agy_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    cfg = AgentConfig(
+        platform="deck",
+        internal_secret=TEST_INTERNAL_SECRET,
+        brain_dir=str(brain_dir),
+        db_path=str(tmp_path / "conversation_summaries.db"),
+        default_workspace=str(tmp_path),
+        agy_bin=str(agy_bin),
+    )
+    provider = DeckEngineProvider(cfg, RootRegistry())
+
+    main_sid = "11111111-1111-4111-8111-111111111111"
+    (brain_dir / main_sid).mkdir()
+    write_transcript_step(
+        brain_dir,
+        main_sid,
+        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "主会话上下文"},
+    )
+
+    btw_sid = "22222222-2222-4222-8222-222222222222"
+    concurrent_sid = "33333333-3333-4333-8333-333333333333"
+    other_btw_sid = "44444444-4444-4444-8444-444444444444"
+
+    class _FakeBtwProc:
+        pid = 4242
+        returncode = 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"ok answer", b""
+
+    async def _fake_exec(*cmd: str, **kwargs: object) -> _FakeBtwProc:
+        prompt_arg = cmd[cmd.index("-p") + 1]
+        m = re.search(r"request-id:\s*(btw-[a-f0-9]+)", prompt_arg)
+        assert m is not None
+        nonce = m.group(1)
+
+        # Simulate three sessions appearing concurrently during this /btw execution:
+        write_transcript_step(
+            brain_dir,
+            btw_sid,
+            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": f"[request-id: {nonce}]\n问一下"},
+        )
+        write_transcript_step(
+            brain_dir,
+            concurrent_sid,
+            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "用户在主列表新建的真实会话"},
+        )
+        write_transcript_step(
+            brain_dir,
+            other_btw_sid,
+            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "[request-id: btw-other999999]\n另一个btw"},
+        )
+        return _FakeBtwProc()
+
+    monkeypatch.setattr(deck_mod.asyncio, "create_subprocess_exec", _fake_exec)
+
+    resp = await provider.ask_btw(main_sid, "测试并发安全")
+    assert resp.ok is True
+    assert resp.answer == "ok answer"
+    # Only the session owned by this /btw invocation should be purged.
+    assert not (brain_dir / btw_sid).exists()
+    assert (brain_dir / concurrent_sid).exists()
+    assert (brain_dir / other_btw_sid).exists()
+    assert (brain_dir / main_sid).exists()
+
+
+@pytest.mark.asyncio
+async def test_deck_ask_btw_timeout_uses_safe_windows_termination(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import agy_hub.agent.providers.deck as deck_mod
+    from agy_hub.agent.config import AgentConfig
+    from agy_hub.common.sandbox import RootRegistry
+
+    brain_dir = tmp_path / "brain"
+    brain_dir.mkdir(parents=True)
+    agy_bin = tmp_path / "agy.exe"
+    agy_bin.write_text("stub", encoding="utf-8")
+
+    cfg = AgentConfig(
+        platform="deck",
+        internal_secret=TEST_INTERNAL_SECRET,
+        brain_dir=str(brain_dir),
+        db_path=str(tmp_path / "conversation_summaries.db"),
+        default_workspace=str(tmp_path),
+        agy_bin=str(agy_bin),
+    )
+    provider = DeckEngineProvider(cfg, RootRegistry())
+
+    terminated: list[str] = []
+
+    class _HangingProc:
+        pid = 5151
+        returncode: int | None = None
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            await asyncio.sleep(5)
+            return b"", b""
+
+        def terminate(self) -> None:
+            terminated.append("terminate")
+            self.returncode = 1
+
+        def kill(self) -> None:
+            terminated.append("kill")
+            self.returncode = 1
+
+        async def wait(self) -> int:
+            return 1
+
+    observed_kwargs: list[dict[str, object]] = []
+
+    async def _fake_exec(*cmd: str, **kwargs: object) -> _HangingProc:
+        observed_kwargs.append(dict(kwargs))
+        return _HangingProc()
+
+    monkeypatch.setattr(deck_mod.sys, "platform", "win32")
+    monkeypatch.setattr(deck_mod.asyncio, "create_subprocess_exec", _fake_exec)
+
+    resp = await provider.ask_btw("_none", "会超时吗", timeout_seconds=0.05)
+    assert resp.ok is False
+    assert "超时" in resp.message
+    assert terminated == ["terminate"]
+    assert "start_new_session" not in observed_kwargs[0]
+
+
+@pytest.mark.asyncio
+async def test_deck_run_cli_query_skips_systemd_run_on_windows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import agy_hub.agent.providers.deck as deck_mod
+    from agy_hub.agent.config import AgentConfig
+    from agy_hub.common.sandbox import RootRegistry
+
+    agy_bin = tmp_path / "agy.exe"
+    agy_bin.write_text("stub", encoding="utf-8")
+    cfg = AgentConfig(
+        platform="deck",
+        internal_secret=TEST_INTERNAL_SECRET,
+        brain_dir=str(tmp_path / "brain"),
+        db_path=str(tmp_path / "conversation_summaries.db"),
+        default_workspace=str(tmp_path),
+        agy_bin=str(agy_bin),
+    )
+    provider = DeckEngineProvider(cfg, RootRegistry())
+
+    calls: list[tuple[str, ...]] = []
+
+    class _OkProc:
+        returncode = 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"gemini-3.8-flash\tGemini 3.8 Flash\n", b""
+
+    async def _fake_exec(*cmd: str, **kwargs: object) -> _OkProc:
+        calls.append(cmd)
+        return _OkProc()
+
+    monkeypatch.setattr(deck_mod.sys, "platform", "win32")
+    monkeypatch.setattr(deck_mod.shutil, "which", lambda name: "/usr/bin/systemd-run")
+    monkeypatch.setattr(deck_mod.asyncio, "create_subprocess_exec", _fake_exec)
+
+    out = await provider._run_cli_query(["models"])
+    assert "gemini-3.8-flash" in out
+    assert calls == [(str(agy_bin), "models")]

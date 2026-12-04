@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class UserPermissionGrant(BaseModel):
@@ -81,6 +81,10 @@ class NodeStatus(BaseModel):
     version: str = ""
     can_write: bool = False
     can_delete: bool = False
+    engine: str = ""
+    os: str = ""
+    engine_status: str = ""
+    engine_message: str = ""
 
 
 class NodeUpdateStatusResponse(BaseModel):
@@ -151,6 +155,29 @@ class AppReleaseResponse(BaseModel):
 class NodesResponse(BaseModel):
     nodes: list[NodeStatus] = Field(default_factory=list)
     default_node: str = ""
+
+
+class AdminNodeUpsertRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    base_url: str = Field(..., min_length=1)
+    is_local: bool = False
+    health_timeout_seconds: float | None = Field(default=None, gt=0.1, le=30.0)
+    grant_to_self: bool = True
+
+    @field_validator("base_url")
+    @classmethod
+    def _validate_base_url(cls, value: str) -> str:
+        from agy_hub.gateway.config import normalize_node_base_url
+
+        return normalize_node_base_url(value)
+
+
+class AdminNodeMutateResponse(BaseModel):
+    ok: bool
+    node_id: str
+    persisted: bool = False
+    node: NodeStatus | None = None
+    message: str = ""
 
 
 class SessionSummary(BaseModel):

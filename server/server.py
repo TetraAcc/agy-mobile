@@ -27,7 +27,18 @@ def main(argv: list[str] | None = None) -> int:
 
     p_ag = subparsers.add_parser("agent", help="Run stateless Node Agent server")
     p_ag.add_argument("--config", default="agent_config.json", help="Path to agent config JSON")
-    p_ag.add_argument("--platform", choices=["auto", "windows", "deck"], default=None, help="Override platform")
+    p_ag.add_argument(
+        "--platform",
+        choices=["auto", "windows", "deck", "linux"],
+        default=None,
+        help="Override platform",
+    )
+    p_ag.add_argument(
+        "--engine",
+        choices=["auto", "ide", "cli"],
+        default=None,
+        help="Override engine backend (auto, ide, cli)",
+    )
     p_ag.add_argument("--host", default=None, help="Override bind host")
     p_ag.add_argument("--port", type=int, default=None, help="Override bind port")
 
@@ -62,6 +73,8 @@ def main(argv: list[str] | None = None) -> int:
         updates: dict[str, object] = {}
         if args.platform:
             updates["platform"] = args.platform
+        if args.engine:
+            updates["engine"] = args.engine
         if args.host:
             updates["host"] = args.host
         if args.port:

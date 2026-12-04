@@ -2,12 +2,50 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import re
+import urllib.parse
 from pathlib import Path
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from agy_hub.common.security import validate_secret
+
+
+def _is_public_tunnel_url(base_url: str) -> bool:
+    """Return True when base_url is an HTTPS public/tunnel endpoint rather than localhost/LAN."""
+    parsed = urllib.parse.urlparse(base_url)
+    if parsed.scheme.lower() != "https":
+        return False
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host == "localhost":
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        return not (ip.is_private or ip.is_loopback or ip.is_link_local)
+    except ValueError:
+        return True
+
+
+def normalize_node_base_url(value: str) -> str:
+    """Normalize and validate an HTTP/HTTPS node base_url."""
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("base_url must not be empty")
+    if "://" not in cleaned:
+        if re.match(r"^[A-Za-z0-9.\[\]-]+(:\d+)?$", cleaned):
+            cleaned = f"http://{cleaned}"
+        else:
+            raise ValueError("base_url must start with http:// or https://")
+    parsed = urllib.parse.urlparse(cleaned)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise ValueError("base_url scheme must be http or https")
+    if not (parsed.hostname or "").strip():
+        raise ValueError("base_url must include a valid host")
+    if parsed.query or parsed.fragment:
+        raise ValueError("base_url must not contain query parameters or fragments")
+    return cleaned.rstrip("/")
 
 
 class NodeConfig(BaseModel):
@@ -19,10 +57,13 @@ class NodeConfig(BaseModel):
     @field_validator("base_url")
     @classmethod
     def _normalize_base_url(cls, value: str) -> str:
-        cleaned = value.strip().rstrip("/")
-        if "://" not in cleaned:
-            cleaned = f"http://{cleaned}"
-        return cleaned
+        return normalize_node_base_url(value)
+
+    @model_validator(mode="after")
+    def _default_public_tunnel_timeout(self) -> "NodeConfig":
+        if "health_timeout_seconds" not in self.model_fields_set and _is_public_tunnel_url(self.base_url):
+            self.health_timeout_seconds = 5.0
+        return self
 
 
 def normalize_discord_webhook_url(raw: str) -> str:
@@ -146,6 +187,24 @@ def persist_gateway_notification_settings(config: GatewayConfig, updates: dict[s
     for key, value in updates.items():
         if key in _ALLOWED_NOTIFY_CONFIG_KEYS:
             data[key] = value
+    tmp_path = cfg_path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp_path.replace(cfg_path)
+    return True
+
+
+def persist_gateway_nodes(config: GatewayConfig) -> bool:
+    """Persist config.nodes atomically to the active gateway_config.json file."""
+    raw_path = (config.config_file_path or "").strip()
+    if not raw_path:
+        return False
+    cfg_path = Path(raw_path)
+    if not cfg_path.is_file():
+        return False
+    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        return False
+    data["nodes"] = {nid: node.model_dump(mode="json") for nid, node in config.nodes.items()}
     tmp_path = cfg_path.with_suffix(".json.tmp")
     tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     tmp_path.replace(cfg_path)

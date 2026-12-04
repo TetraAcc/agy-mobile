@@ -8,7 +8,9 @@ import json
 import logging
 import os
 import re
+import shutil
 import socket
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -49,7 +51,64 @@ _MODEL_ALIAS_MAP = {
 
 class WindowsEngineProvider(BaseEngineProvider):
     platform_name = "windows"
+    engine_type = "ide"
     supports_tool_approval = True
+
+    @staticmethod
+    def _discover_app_storage_path(explicit: str | None = None) -> Path:
+        if explicit:
+            return Path(os.path.expanduser(explicit))
+        if sys.platform == "win32":
+            return Path.home() / "AppData" / "Roaming" / "Antigravity" / "app_storage.json"
+        xdg_cfg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        base_cfg = Path(os.path.expanduser(xdg_cfg)) if xdg_cfg else (Path.home() / ".config")
+        return base_cfg / "Antigravity" / "app_storage.json"
+
+    @staticmethod
+    def _discover_language_server_exe(
+        explicit: str | None = None,
+        hub: dict[str, Any] | None = None,
+    ) -> Path:
+        if explicit:
+            return Path(os.path.expanduser(explicit))
+        if sys.platform == "win32":
+            candidates: list[Path] = []
+            local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+            if local_app_data:
+                candidates.append(Path(local_app_data) / "Programs" / "antigravity" / "resources" / "bin" / "language_server.exe")
+            candidates.append(Path.home() / "AppData" / "Local" / "Programs" / "antigravity" / "resources" / "bin" / "language_server.exe")
+            for cand in candidates:
+                if cand.is_file():
+                    return cand
+            for name in ("language_server.exe", "language_server"):
+                found = shutil.which(name)
+                if found:
+                    return Path(found)
+            return Path.home() / "AppData" / "Local" / "Programs" / "antigravity" / "resources" / "bin" / "language_server.exe"
+
+        # Linux: inspect active hub pid first if available, then PATH and common install locations
+        pid = hub.get("pid") if isinstance(hub, dict) else None
+        if isinstance(pid, int) and pid > 0:
+            proc_exe = Path(f"/proc/{pid}/exe")
+            try:
+                resolved = proc_exe.resolve(strict=True)
+                if resolved.is_file():
+                    return resolved
+            except OSError:
+                pass
+        for name in ("language_server", "language_server_linux_x64"):
+            found = shutil.which(name)
+            if found:
+                return Path(found)
+        for cand in (
+            Path("/usr/share/antigravity/resources/app/extensions/antigravity/bin/language_server_linux_x64"),
+            Path("/usr/share/antigravity/resources/bin/language_server"),
+            Path("/opt/antigravity/resources/bin/language_server"),
+            Path.home() / ".local" / "share" / "antigravity" / "resources" / "bin" / "language_server",
+        ):
+            if cand.is_file():
+                return cand
+        return Path("/usr/share/antigravity/resources/bin/language_server")
 
     def __init__(
         self,
@@ -57,23 +116,28 @@ class WindowsEngineProvider(BaseEngineProvider):
         registry: RootRegistry,
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
-        self._brain_dir = Path(os.path.expanduser(config.brain_dir or r"~\.gemini\antigravity\brain")).resolve()
-        self._db_path = Path(
-            os.path.expanduser(config.db_path or r"~\.gemini\antigravity\conversation_summaries.db")
-        ).resolve()
-        self._default_workspace = Path(
-            os.path.expanduser(config.default_workspace or r"~\.gemini\antigravity\scratch")
-        ).resolve()
-        self._daemon_dir = Path(os.path.expanduser(config.daemon_dir or r"~\.gemini\antigravity\daemon")).resolve()
-        self._ls_exe = Path(
-            os.path.expanduser(
-                config.language_server_exe
-                or r"~\AppData\Local\Programs\antigravity\resources\bin\language_server.exe"
-            )
+        self._brain_dir = (
+            Path(os.path.expanduser(config.brain_dir)).resolve()
+            if config.brain_dir
+            else (Path.home() / ".gemini" / "antigravity" / "brain").resolve()
         )
-        self._app_storage_path = Path(
-            os.path.expanduser(config.app_storage_path or r"~\AppData\Roaming\Antigravity\app_storage.json")
+        self._db_path = (
+            Path(os.path.expanduser(config.db_path)).resolve()
+            if config.db_path
+            else (Path.home() / ".gemini" / "antigravity" / "conversation_summaries.db").resolve()
         )
+        self._default_workspace = (
+            Path(os.path.expanduser(config.default_workspace)).resolve()
+            if config.default_workspace
+            else (Path.home() / ".gemini" / "antigravity" / "scratch").resolve()
+        )
+        self._daemon_dir = (
+            Path(os.path.expanduser(config.daemon_dir)).resolve()
+            if config.daemon_dir
+            else (Path.home() / ".gemini" / "antigravity" / "daemon").resolve()
+        )
+        self._ls_exe = self._discover_language_server_exe(config.language_server_exe)
+        self._app_storage_path = self._discover_app_storage_path(config.app_storage_path)
         self._owned_client = http_client is None
         self._http_client = http_client or httpx.AsyncClient(timeout=6.0)
         self._hub_cache: dict[str, Any] | None = None
@@ -195,6 +259,11 @@ class WindowsEngineProvider(BaseEngineProvider):
             return True
         except Exception:
             return False
+
+    async def get_engine_health_detail(self) -> tuple[bool, str, str]:
+        if await self.is_engine_alive():
+            return True, "ok", ""
+        return False, "ide_not_running", "Antigravity IDE LanguageServer is not running"
 
     def get_pinned_order(self) -> list[str]:
         if not self._app_storage_path.exists():
@@ -565,8 +634,10 @@ class WindowsEngineProvider(BaseEngineProvider):
         except Exception as exc:
             logger.warning("SendUserCascadeMessage failed (%s), falling back to agentapi", exc)
 
+        hub = await asyncio.to_thread(self._discover_hub_sync)
+        if not self._ls_exe.exists() and not self.config.language_server_exe:
+            self._ls_exe = self._discover_language_server_exe(hub=hub)
         if self._ls_exe.exists():
-            hub = await asyncio.to_thread(self._discover_hub_sync)
             sub_env = self._build_agentapi_env(hub)
             proc = await asyncio.create_subprocess_exec(
                 str(self._ls_exe),
@@ -682,8 +753,10 @@ class WindowsEngineProvider(BaseEngineProvider):
             except Exception as exc:
                 logger.warning("CreateConversation RPC failed (%s), falling back to agentapi", exc)
 
+        if not self._ls_exe.exists() and not self.config.language_server_exe:
+            self._ls_exe = self._discover_language_server_exe(hub=hub)
         if not self._ls_exe.exists():
-            return CreateSessionResponse(ok=False, session_id="", message="language_server.exe not found")
+            return CreateSessionResponse(ok=False, session_id="", message=f"language_server not found: {self._ls_exe}")
 
         run_cwd = target_cwd or self.default_workspace
         cmd = [str(self._ls_exe), "agentapi", "new-conversation", f"--model={model_flag}", content]
@@ -1082,3 +1155,6 @@ class WindowsEngineProvider(BaseEngineProvider):
             message=f"{action_word}步骤 #{decision.step_index} 的工具调用",
             remaining_approvals=remaining,
         )
+
+
+IdeEngineProvider = WindowsEngineProvider

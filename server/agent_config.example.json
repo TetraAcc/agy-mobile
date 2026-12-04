@@ -1,5 +1,6 @@
 {
   "platform": "auto",
+  "engine": "auto",
   "host": "127.0.0.1",
   "port": 8765,
   "internal_secret": "REPLACE_WITH_32_PLUS_CHAR_INTERNAL_SECRET",

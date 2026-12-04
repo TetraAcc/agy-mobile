@@ -17,6 +17,8 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from agy_hub import __version__
 from agy_hub.common.schemas import (
+    AdminNodeMutateResponse,
+    AdminNodeUpsertRequest,
     AppReleaseResponse,
     DownloadTicketRequest,
     DownloadTicketResponse,
@@ -33,7 +35,9 @@ from agy_hub.common.security import issue_file_ticket, verify_file_ticket
 from agy_hub.gateway.auth import REFRESH_COOKIE_NAME, AuthService
 from agy_hub.gateway.config import (
     GatewayConfig,
+    NodeConfig,
     normalize_discord_webhook_url,
+    persist_gateway_nodes,
     persist_gateway_notification_settings,
     resolve_web_dir,
 )
@@ -399,11 +403,94 @@ def create_gateway_app(
         return {"ok": ok, "message": message}
 
     # Admin user & node governance endpoints
+    _NODE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$")
+
     @app.get("/api/v2/admin/nodes", response_model=NodesResponse)
-    async def admin_list_nodes(_admin: UserProfile = Depends(require_admin)) -> NodesResponse:
+    async def admin_list_nodes(
+        include_all: bool = Query(default=False),
+        _admin: UserProfile = Depends(require_admin),
+    ) -> NodesResponse:
         if enable_monitor:
             await registry.probe_all()
-        return NodesResponse(nodes=registry.get_visible_nodes(_admin), default_node=_admin.default_node)
+        nodes = registry.get_all_nodes() if include_all else registry.get_visible_nodes(_admin)
+        return NodesResponse(nodes=nodes, default_node=_admin.default_node)
+
+    @app.put("/api/v2/admin/nodes/{node_id}", response_model=AdminNodeMutateResponse)
+    async def admin_upsert_node(
+        node_id: str,
+        payload: AdminNodeUpsertRequest,
+        _admin: UserProfile = Depends(require_admin),
+    ) -> AdminNodeMutateResponse:
+        clean_id = node_id.strip()
+        if not _NODE_ID_RE.match(clean_id):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid node_id format (use 1-48 chars: A-Z, a-z, 0-9, _ or -)",
+            )
+        existing = config.nodes.get(clean_id)
+        if existing is not None and existing.is_local and not payload.is_local:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot clear is_local flag on local gateway node",
+            )
+        if (
+            (existing is None or not existing.is_local)
+            and payload.is_local
+            and any(n.is_local for nid, n in list(config.nodes.items()) if nid != clean_id)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A local gateway node already exists",
+            )
+
+        node_kwargs: dict[str, Any] = {
+            "name": payload.name.strip(),
+            "base_url": payload.base_url,
+            "is_local": payload.is_local,
+        }
+        if payload.health_timeout_seconds is not None:
+            node_kwargs["health_timeout_seconds"] = payload.health_timeout_seconds
+        node_cfg = NodeConfig(**node_kwargs)
+
+        config.nodes[clean_id] = node_cfg
+        registry.upsert_node(clean_id, node_cfg)
+        persisted = persist_gateway_nodes(config)
+
+        if payload.grant_to_self and clean_id not in _admin.node_permissions:
+            hub_db.grant_node(_admin.username, clean_id, can_write=True, can_delete=True)
+
+        await registry.probe_node(clean_id)
+        node_status = registry.get_node_status(clean_id, can_write=True, can_delete=True)
+        return AdminNodeMutateResponse(
+            ok=True,
+            node_id=clean_id,
+            persisted=persisted,
+            node=node_status,
+            message="节点已更新并完成探测",
+        )
+
+    @app.delete("/api/v2/admin/nodes/{node_id}", response_model=AdminNodeMutateResponse)
+    async def admin_delete_node(
+        node_id: str,
+        _admin: UserProfile = Depends(require_admin),
+    ) -> AdminNodeMutateResponse:
+        clean_id = node_id.strip()
+        node_cfg = config.nodes.get(clean_id)
+        if node_cfg is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
+        if node_cfg.is_local:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete local gateway node")
+
+        config.nodes.pop(clean_id, None)
+        registry.remove_node(clean_id)
+        persisted = persist_gateway_nodes(config)
+        revoked = hub_db.revoke_node_for_all_users(clean_id)
+        return AdminNodeMutateResponse(
+            ok=True,
+            node_id=clean_id,
+            persisted=persisted,
+            message=f"节点已移除（同步清理 {revoked} 条授权）",
+        )
 
     @app.get("/api/v2/admin/users")
     async def admin_list_users(_admin: UserProfile = Depends(require_admin)) -> dict[str, Any]:

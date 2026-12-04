@@ -33,15 +33,50 @@ class NodeRegistryManager:
                 "engine_alive": False,
                 "last_seen": 0.0,
                 "version": "",
+                "engine": "",
+                "os": "",
+                "engine_status": "",
+                "engine_message": "",
             }
             for nid in nodes
         }
         self._task: asyncio.Task[None] | None = None
 
+    def upsert_node(self, node_id: str, node_cfg: NodeConfig) -> None:
+        self.nodes[node_id] = node_cfg
+        self._cache.setdefault(
+            node_id,
+            {
+                "online": False,
+                "engine_alive": False,
+                "last_seen": 0.0,
+                "version": "",
+                "engine": "",
+                "os": "",
+                "engine_status": "",
+                "engine_message": "",
+            },
+        )
+
+    def remove_node(self, node_id: str) -> bool:
+        existed = node_id in self.nodes
+        self.nodes.pop(node_id, None)
+        self._cache.pop(node_id, None)
+        return existed
+
     async def probe_node(self, node_id: str) -> dict[str, Any]:
         cfg = self.nodes.get(node_id)
         if not cfg:
-            return {"online": False, "engine_alive": False, "last_seen": 0.0, "version": ""}
+            return {
+                "online": False,
+                "engine_alive": False,
+                "last_seen": 0.0,
+                "version": "",
+                "engine": "",
+                "os": "",
+                "engine_status": "",
+                "engine_message": "",
+            }
         now = time.time()
         try:
             resp = await self.http_client.get(
@@ -55,6 +90,10 @@ class NodeRegistryManager:
                     "engine_alive": bool(data.get("engine_alive", False)),
                     "last_seen": now,
                     "version": str(data.get("version", "") or ""),
+                    "engine": str(data.get("engine", "") or ""),
+                    "os": str(data.get("os", "") or ""),
+                    "engine_status": str(data.get("engine_status", "") or ""),
+                    "engine_message": str(data.get("engine_message", "") or ""),
                 }
                 self._cache[node_id] = entry
                 return entry
@@ -67,58 +106,69 @@ class NodeRegistryManager:
             "engine_alive": False,
             "last_seen": float(prev.get("last_seen", 0.0)),
             "version": str(prev.get("version", "") or ""),
+            "engine": str(prev.get("engine", "") or ""),
+            "os": str(prev.get("os", "") or ""),
+            "engine_status": "offline",
+            "engine_message": "",
         }
         self._cache[node_id] = entry
         return entry
 
     async def probe_all(self) -> None:
-        if not self.nodes:
+        node_ids = list(self.nodes)
+        if not node_ids:
             return
-        await asyncio.gather(*(self.probe_node(nid) for nid in self.nodes), return_exceptions=True)
+        await asyncio.gather(*(self.probe_node(nid) for nid in node_ids), return_exceptions=True)
 
     def is_node_online(self, node_id: str) -> bool:
         cached = self._cache.get(node_id)
         return bool(cached and cached.get("online", False))
 
+    def get_node_status(
+        self,
+        node_id: str,
+        *,
+        can_write: bool = True,
+        can_delete: bool = True,
+    ) -> NodeStatus | None:
+        cfg = self.nodes.get(node_id)
+        if not cfg:
+            return None
+        cached = self._cache.get(node_id, {})
+        return NodeStatus(
+            id=node_id,
+            name=cfg.name,
+            online=bool(cached.get("online", False)),
+            engine_alive=bool(cached.get("engine_alive", False)),
+            is_local=cfg.is_local,
+            last_seen=float(cached.get("last_seen", 0.0)),
+            version=str(cached.get("version", "") or ""),
+            can_write=can_write,
+            can_delete=can_delete,
+            engine=str(cached.get("engine", "") or ""),
+            os=str(cached.get("os", "") or ""),
+            engine_status=str(cached.get("engine_status", "") or ""),
+            engine_message=str(cached.get("engine_message", "") or ""),
+        )
+
     def get_visible_nodes(self, user: UserProfile) -> list[NodeStatus]:
         visible: list[NodeStatus] = []
         for node_id, grant in user.node_permissions.items():
-            cfg = self.nodes.get(node_id)
-            if not cfg:
-                continue
-            cached = self._cache.get(node_id, {})
-            visible.append(
-                NodeStatus(
-                    id=node_id,
-                    name=cfg.name,
-                    online=bool(cached.get("online", False)),
-                    engine_alive=bool(cached.get("engine_alive", False)),
-                    is_local=cfg.is_local,
-                    last_seen=float(cached.get("last_seen", 0.0)),
-                    version=str(cached.get("version", "") or ""),
-                    can_write=grant.can_write,
-                    can_delete=grant.can_delete,
-                )
+            item = self.get_node_status(
+                node_id,
+                can_write=grant.can_write,
+                can_delete=grant.can_delete,
             )
+            if item is not None:
+                visible.append(item)
         return visible
 
     def get_all_nodes(self) -> list[NodeStatus]:
         all_nodes: list[NodeStatus] = []
-        for node_id, cfg in self.nodes.items():
-            cached = self._cache.get(node_id, {})
-            all_nodes.append(
-                NodeStatus(
-                    id=node_id,
-                    name=cfg.name,
-                    online=bool(cached.get("online", False)),
-                    engine_alive=bool(cached.get("engine_alive", False)),
-                    is_local=cfg.is_local,
-                    last_seen=float(cached.get("last_seen", 0.0)),
-                    version=str(cached.get("version", "") or ""),
-                    can_write=True,
-                    can_delete=True,
-                )
-            )
+        for node_id in list(self.nodes):
+            item = self.get_node_status(node_id, can_write=True, can_delete=True)
+            if item is not None:
+                all_nodes.append(item)
         return all_nodes
 
     def start(self) -> None:

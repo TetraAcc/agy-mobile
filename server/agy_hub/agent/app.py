@@ -23,12 +23,12 @@ from agy_hub.agent.auth import (
     verify_ws_gateway_signature,
 )
 from agy_hub.agent.automations import AutomationError, AutomationStore
-from agy_hub.agent.config import AgentConfig, resolve_platform
+from agy_hub.agent.config import AgentConfig, resolve_engine, resolve_host_os
 from agy_hub.agent.message_queue import SessionMessageQueueManager
 from agy_hub.agent.power import NodePowerManager
 from agy_hub.agent.providers.base import BaseEngineProvider, InvalidSessionIdError
-from agy_hub.agent.providers.deck import DeckEngineProvider
-from agy_hub.agent.providers.windows import WindowsEngineProvider
+from agy_hub.agent.providers.deck import CliEngineProvider
+from agy_hub.agent.providers.windows import IdeEngineProvider
 from agy_hub.agent.terminal import PtySession, TerminalManager, TerminalUnavailableError
 from agy_hub.agent.updater import NodeSelfUpdater
 from agy_hub.agent.watcher import SessionEventHub
@@ -89,10 +89,10 @@ _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 
 
 def _build_default_provider(config: AgentConfig, registry: RootRegistry) -> BaseEngineProvider:
-    platform = resolve_platform(config.platform)
-    if platform == "deck":
-        return DeckEngineProvider(config, registry)
-    return WindowsEngineProvider(config, registry)
+    engine = resolve_engine(config)
+    if engine == "cli":
+        return CliEngineProvider(config, registry)
+    return IdeEngineProvider(config, registry)
 
 
 def create_agent_app(
@@ -141,11 +141,16 @@ def create_agent_app(
 
     @app.get("/internal/health")
     async def internal_health() -> dict[str, Any]:
+        engine_alive, engine_status, engine_message = await engine_provider.get_engine_health_detail()
         return {
             "status": "healthy",
             "version": __version__,
             "platform": engine_provider.platform_name,
-            "engine_alive": await engine_provider.is_engine_alive(),
+            "engine": engine_provider.engine_type,
+            "os": resolve_host_os(),
+            "engine_alive": engine_alive,
+            "engine_status": engine_status,
+            "engine_message": engine_message,
             "time": time.time(),
         }
 
@@ -314,7 +319,9 @@ def create_agent_app(
                 await engine_provider.stop_session(clean_sid)
                 await asyncio.sleep(0.35)
         elif payload.delivery_mode == "immediate":
-            if engine_provider.platform_name == "deck" and engine_provider.is_managed_process_running(clean_sid):
+            if (
+                engine_provider.engine_type == "cli" or engine_provider.platform_name == "deck"
+            ) and engine_provider.is_managed_process_running(clean_sid):
                 await engine_provider.stop_session(clean_sid)
 
         return await engine_provider.send_message(clean_sid, content=payload.content, model=payload.model)
@@ -922,12 +929,15 @@ def create_agent_app(
             if cand.exists() and cand.is_dir():
                 target_cwd = cand
 
+        host_os = resolve_host_os()
+        terminal_platform = "windows" if host_os == "windows" else "deck"
+
         await websocket.accept()
         session = PtySession(
             cwd=target_cwd,
             cols=cols,
             rows=rows,
-            platform_name=engine_provider.platform_name,
+            platform_name=terminal_platform,
         )
         out_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=256)
         loop = asyncio.get_running_loop()
@@ -967,7 +977,9 @@ def create_agent_app(
                     "type": "ready",
                     "shell": session.shell_name,
                     "cwd": str(session.cwd),
-                    "platform": engine_provider.platform_name,
+                    "platform": terminal_platform,
+                    "os": host_os,
+                    "engine": engine_provider.engine_type,
                     "cols": session.cols,
                     "rows": session.rows,
                 },
