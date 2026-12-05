@@ -262,6 +262,27 @@ class ToolApprovalItem(BaseModel):
     created_at: str = ""
 
 
+class ContextTokenGroup(BaseModel):
+    name: str
+    tokens: int = 0
+    token_type: str = ""
+
+
+class ContextLastTurnUsage(BaseModel):
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    thinking_tokens: int = 0
+
+
+class ContextWindowUsage(BaseModel):
+    used_tokens: int = 0
+    max_tokens: int = 0
+    percent: float = 0.0
+    groups: list[ContextTokenGroup] = Field(default_factory=list)
+    last_turn: ContextLastTurnUsage | None = None
+
+
 class SessionMessagesResponse(BaseModel):
     session_id: str
     messages: list[TranscriptStep] = Field(default_factory=list)
@@ -271,6 +292,7 @@ class SessionMessagesResponse(BaseModel):
     active_model: str = ""
     pending_approvals: list[ToolApprovalItem] = Field(default_factory=list)
     supports_tool_approval: bool = True
+    context_window: ContextWindowUsage | None = None
 
 
 class CreateSessionRequest(BaseModel):

@@ -68,6 +68,7 @@ class HubState {
   final List<ToolApprovalItem> pendingApprovals;
   final Set<String> resolvingApprovalIds;
   final bool supportsToolApproval;
+  final ContextWindowUsage? contextWindow;
   final List<OfflineOutboxItem> offlineOutbox;
   final bool isFlushingOutbox;
   final bool isInitializing;
@@ -109,6 +110,7 @@ class HubState {
     this.pendingApprovals = const [],
     this.resolvingApprovalIds = const {},
     this.supportsToolApproval = true,
+    this.contextWindow,
     this.offlineOutbox = const [],
     this.isFlushingOutbox = false,
     this.isInitializing = false,
@@ -195,6 +197,8 @@ class HubState {
     bool clearPendingApprovals = false,
     Set<String>? resolvingApprovalIds,
     bool? supportsToolApproval,
+    ContextWindowUsage? contextWindow,
+    bool clearContextWindow = false,
     List<OfflineOutboxItem>? offlineOutbox,
     bool? isFlushingOutbox,
     bool? isInitializing,
@@ -241,6 +245,7 @@ class HubState {
           ? const {}
           : (resolvingApprovalIds ?? this.resolvingApprovalIds),
       supportsToolApproval: supportsToolApproval ?? this.supportsToolApproval,
+      contextWindow: clearContextWindow ? null : (contextWindow ?? this.contextWindow),
       offlineOutbox: offlineOutbox ?? this.offlineOutbox,
       isFlushingOutbox: isFlushingOutbox ?? this.isFlushingOutbox,
       isInitializing: isInitializing ?? this.isInitializing,
@@ -530,6 +535,7 @@ class HubController extends Notifier<HubState> {
       clearSessionQueue: true,
       clearPendingApprovals: true,
       supportsToolApproval: true,
+      clearContextWindow: true,
       isShowingCachedData: cachedSession != null && cachedSession.messages.isNotEmpty,
       activeCacheUpdatedAt: cachedSession?.updatedAt,
       clearActiveCacheUpdatedAt: cachedSession == null,
@@ -943,6 +949,7 @@ class HubController extends Notifier<HubState> {
         pendingApprovals: page.pendingApprovals,
         resolvingApprovalIds: _pruneResolvingIds(page.pendingApprovals),
         supportsToolApproval: page.supportsToolApproval,
+        contextWindow: page.contextWindow ?? state.contextWindow,
         isShowingCachedData: false,
         clearActiveCacheUpdatedAt: true,
       );
@@ -1164,6 +1171,7 @@ class HubController extends Notifier<HubState> {
       clearSessionQueue: true,
       clearPendingApprovals: true,
       supportsToolApproval: true,
+      clearContextWindow: true,
       isLoadingMessages: !hasCached,
       isShowingCachedData: hasCached,
       activeCacheUpdatedAt: hasCached ? cached.updatedAt : null,
@@ -1197,6 +1205,7 @@ class HubController extends Notifier<HubState> {
         pendingApprovals: page.pendingApprovals,
         resolvingApprovalIds: _pruneResolvingIds(page.pendingApprovals),
         supportsToolApproval: page.supportsToolApproval,
+        contextWindow: page.contextWindow ?? state.contextWindow,
         isShowingCachedData: false,
         clearActiveCacheUpdatedAt: true,
       );
@@ -2198,6 +2207,7 @@ class HubController extends Notifier<HubState> {
         pendingApprovals: page.pendingApprovals,
         resolvingApprovalIds: _pruneResolvingIds(page.pendingApprovals),
         supportsToolApproval: page.supportsToolApproval,
+        contextWindow: page.contextWindow ?? state.contextWindow,
       );
       _schedulePersistActiveSessionCache(immediate: true);
     } catch (_) {}

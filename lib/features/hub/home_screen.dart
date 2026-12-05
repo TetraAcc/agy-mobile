@@ -3714,6 +3714,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             onPickModel: (hubState.selectedNodeId.isNotEmpty && hubState.canWrite)
                 ? () => _showModelPicker(hubState, hubNotifier, isDark)
                 : null,
+            contextWindow: hubState.contextWindow,
+            onRunCompact: (hubState.selectedNodeId.isNotEmpty &&
+                    hubState.activeSessionId.isNotEmpty &&
+                    hubState.canWrite)
+                ? () async {
+                    final err = await hubNotifier.sendMessage('/compact');
+                    if (!mounted) return;
+                    if (err != null) {
+                      _showSnack(err, isError: true);
+                    } else {
+                      _showSnack('已发送 /compact 压缩指令');
+                      _scrollToBottom(nextFrame: true);
+                    }
+                  }
+                : null,
           ),
                           ],
                         ),

@@ -24,6 +24,8 @@ from agy_hub.common.schemas import (
     ActionAckResponse,
     BtwHistoryItem,
     BtwQuestionResponse,
+    ContextTokenGroup,
+    ContextWindowUsage,
     CreateSessionResponse,
     ModelOption,
     ModelsResponse,
@@ -99,6 +101,7 @@ class DeckEngineProvider(BaseEngineProvider):
         self._session_models: dict[str, str] = {}
         self._auth_error_message: str = ""
         self._auth_error_ts: float = 0.0
+        self._context_cache: dict[str, tuple[int, ContextWindowUsage | None]] = {}
         super().__init__(config, registry)
 
     @property
@@ -935,6 +938,141 @@ class DeckEngineProvider(BaseEngineProvider):
                         await self.archive_session(added_sid, purge_disk=True)
             except Exception as exc:
                 logger.debug("Failed to clean temporary /btw dirs: %s", exc)
+
+    @staticmethod
+    def _pb_read_varint(buf: bytes, idx: int, end: int) -> tuple[int, int]:
+        shift = 0
+        val = 0
+        while idx < end:
+            b = buf[idx]
+            idx += 1
+            val |= (b & 0x7F) << shift
+            if not (b & 0x80):
+                return val, idx
+            shift += 7
+            if shift > 70:
+                raise ValueError("varint overflow")
+        raise ValueError("truncated varint")
+
+    @classmethod
+    def _pb_iter_fields(cls, buf: bytes, start: int = 0, end: int | None = None):
+        limit = len(buf) if end is None else end
+        idx = start
+        while idx < limit:
+            tag, idx = cls._pb_read_varint(buf, idx, limit)
+            field_num = tag >> 3
+            wire_type = tag & 0x7
+            if wire_type == 0:
+                val, idx = cls._pb_read_varint(buf, idx, limit)
+                yield field_num, 0, val
+            elif wire_type == 1:
+                if idx + 8 > limit:
+                    break
+                yield field_num, 1, buf[idx : idx + 8]
+                idx += 8
+            elif wire_type == 2:
+                length, idx = cls._pb_read_varint(buf, idx, limit)
+                if length < 0 or idx + length > limit:
+                    break
+                yield field_num, 2, (idx, idx + length)
+                idx += length
+            elif wire_type == 5:
+                if idx + 4 > limit:
+                    break
+                yield field_num, 5, buf[idx : idx + 4]
+                idx += 4
+            else:
+                break
+
+    @classmethod
+    def _parse_context_window_from_pb(cls, blob: bytes) -> ContextWindowUsage | None:
+        if not blob:
+            return None
+        try:
+            for f1, wt1, v1 in cls._pb_iter_fields(blob):
+                if f1 != 1 or wt1 != 2:
+                    continue
+                cm_start, cm_end = v1
+                for f2, wt2, v2 in cls._pb_iter_fields(blob, cm_start, cm_end):
+                    if f2 != 9 or wt2 != 2:
+                        continue
+                    csm_start, csm_end = v2
+                    for f3, wt3, v3 in cls._pb_iter_fields(blob, csm_start, csm_end):
+                        if f3 != 10 or wt3 != 2:
+                            continue
+                        cwm_start, cwm_end = v3
+                        used_tokens = 0
+                        max_tokens = 0
+                        groups: list[ContextTokenGroup] = []
+                        for f4, wt4, v4 in cls._pb_iter_fields(blob, cwm_start, cwm_end):
+                            if f4 == 1 and wt4 == 0:
+                                used_tokens = int(v4)
+                            elif f4 == 4 and wt4 == 0:
+                                max_tokens = int(v4)
+                            elif f4 == 3 and wt4 == 2:
+                                tb_start, tb_end = v4
+                                for f5, wt5, v5 in cls._pb_iter_fields(blob, tb_start, tb_end):
+                                    if f5 == 2 and wt5 == 0 and used_tokens <= 0:
+                                        used_tokens = int(v5)
+                                    elif f5 == 1 and wt5 == 2:
+                                        g_start, g_end = v5
+                                        g_name = ""
+                                        g_tokens = 0
+                                        for gf, gwt, gv in cls._pb_iter_fields(blob, g_start, g_end):
+                                            if gf == 1 and gwt == 2:
+                                                gs, ge = gv
+                                                g_name = blob[gs:ge].decode("utf-8", errors="replace").strip()
+                                            elif gf == 4 and gwt == 0:
+                                                g_tokens = int(gv)
+                                        if g_name and g_tokens > 0:
+                                            groups.append(ContextTokenGroup(name=g_name, tokens=g_tokens))
+                        if max_tokens > 0:
+                            groups.sort(key=lambda g: g.tokens, reverse=True)
+                            percent = round(min(100.0, max(0.0, (used_tokens / max_tokens) * 100.0)), 1)
+                            return ContextWindowUsage(
+                                used_tokens=used_tokens,
+                                max_tokens=max_tokens,
+                                percent=percent,
+                                groups=groups,
+                            )
+        except Exception as exc:
+            logger.debug("Failed to decode CLI gen_metadata protobuf: %s", exc)
+        return None
+
+    def _read_context_window_sync(self, clean_sid: str) -> ContextWindowUsage | None:
+        conv_db = self._db_path.parent / "conversations" / f"{clean_sid}.db"
+        if not conv_db.is_file():
+            return None
+        conn: sqlite3.Connection | None = None
+        try:
+            conn = sqlite3.connect(f"file:{conv_db}?mode=ro", uri=True, timeout=0.8)
+            row = conn.execute("SELECT MAX(idx) FROM gen_metadata").fetchone()
+            if not row or row[0] is None:
+                return None
+            max_idx = int(row[0])
+            cached = self._context_cache.get(clean_sid)
+            if cached is not None and cached[0] == max_idx:
+                return cached[1]
+            blob_row = conn.execute("SELECT data FROM gen_metadata WHERE idx = ?", (max_idx,)).fetchone()
+            if not blob_row or not blob_row[0]:
+                self._context_cache[clean_sid] = (max_idx, None)
+                return None
+            parsed = self._parse_context_window_from_pb(bytes(blob_row[0]))
+            self._context_cache[clean_sid] = (max_idx, parsed)
+            return parsed
+        except Exception as exc:
+            logger.debug("Failed to read CLI context window for %s: %s", clean_sid, exc)
+            return None
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    async def get_context_window(self, session_id: str) -> ContextWindowUsage | None:
+        clean_sid = self.validate_session_id(session_id)
+        return await asyncio.to_thread(self._read_context_window_sync, clean_sid)
 
 
 CliEngineProvider = DeckEngineProvider

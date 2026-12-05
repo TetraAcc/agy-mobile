@@ -167,13 +167,27 @@ def test_gateway_admin_nodes_and_update_rbac(tmp_path: Path) -> None:
         display_name="Member",
         role="member",
         default_node="win",
-        grants=[UserPermissionGrant(node_id="win", can_write=True, can_delete=False)],
+        grants=[
+            UserPermissionGrant(node_id="win", can_write=True, can_delete=False),
+            UserPermissionGrant(node_id="deck", can_write=True, can_delete=False),
+        ],
+    )
+    db.create_user(
+        username="member_ro",
+        password="member-ro-password-123",
+        display_name="MemberRO",
+        role="member",
+        default_node="win",
+        grants=[UserPermissionGrant(node_id="win", can_write=False, can_delete=False)],
     )
 
     gw_cfg = GatewayConfig(
         signing_secret="jwt-secret-key-for-testing-only-32bytes",
         internal_secret=secret,
-        nodes={"win": NodeConfig(name="Windows PC", base_url="http://agent.local", is_local=False)},
+        nodes={
+            "win": NodeConfig(name="Windows PC", base_url="http://agent.local", is_local=False),
+            "deck": NodeConfig(name="Steam Deck", base_url="http://agent.local", is_local=True),
+        },
     )
     gw_app = create_gateway_app(gw_cfg, db=db, http_client=http_client, enable_monitor=True)
 
@@ -186,10 +200,20 @@ def test_gateway_admin_nodes_and_update_rbac(tmp_path: Path) -> None:
         assert m_login.status_code == 200
         m_hdr = {"Authorization": f"Bearer {m_login.json()['tokens']['access_token']}"}
 
-        # Member is forbidden from admin nodes & node self-update
+        # Member is forbidden from admin nodes and updating the local gateway host node
         assert client.get("/api/v2/admin/nodes", headers=m_hdr).status_code == 403
-        assert client.get("/api/v2/nodes/win/update/status", headers=m_hdr).status_code == 403
-        assert client.post("/api/v2/nodes/win/update/apply", headers=m_hdr, json={}).status_code == 403
+        assert client.get("/api/v2/nodes/win/update/status", headers=m_hdr).status_code == 200
+        assert client.post("/api/v2/nodes/deck/update/apply", headers=m_hdr, json={}).status_code == 403
+
+        # Read-only member can inspect status, but cannot trigger update/apply
+        ro_login = client.post(
+            "/api/v2/auth/login",
+            json={"username": "member_ro", "password": "member-ro-password-123"},
+        )
+        assert ro_login.status_code == 200
+        ro_hdr = {"Authorization": f"Bearer {ro_login.json()['tokens']['access_token']}"}
+        assert client.get("/api/v2/nodes/win/update/status", headers=ro_hdr).status_code == 200
+        assert client.post("/api/v2/nodes/win/update/apply", headers=ro_hdr, json={}).status_code == 403
 
         # Login admin
         a_login = client.post(
@@ -231,7 +255,7 @@ def test_gateway_admin_nodes_and_update_rbac(tmp_path: Path) -> None:
         _git(seed, "commit", "-m", "remote update")
         _git(seed, "push", "origin", "main")
 
-        apply_resp = client.post("/api/v2/nodes/win/update/apply", headers=a_hdr, json={"force": False})
+        apply_resp = client.post("/api/v2/nodes/win/update/apply", headers=m_hdr, json={"force": False})
         assert apply_resp.status_code == 200
         body = apply_resp.json()
         assert body["ok"] is True

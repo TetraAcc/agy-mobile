@@ -28,6 +28,9 @@ from agy_hub.common.schemas import (
     ApprovalDecisionResponse,
     BtwHistoryItem,
     BtwQuestionResponse,
+    ContextLastTurnUsage,
+    ContextTokenGroup,
+    ContextWindowUsage,
     CreateSessionResponse,
     DeleteSessionResponse,
     ModelOption,
@@ -149,6 +152,8 @@ class WindowsEngineProvider(BaseEngineProvider):
         self._enum_num_to_model_id: dict[int, str] = {}
         self._orchestrator_by_core: dict[str, str] = {}
         self._last_models_sync: float = 0.0
+        self._context_gm_offsets: dict[str, int] = {}
+        self._context_cache: dict[str, tuple[float, ContextWindowUsage | None]] = {}
         super().__init__(config, registry)
 
     @property
@@ -1317,6 +1322,124 @@ class WindowsEngineProvider(BaseEngineProvider):
                 await asyncio.to_thread(self._purge_session_files_sync, side_cid)
             except Exception:
                 pass
+
+    @staticmethod
+    def _safe_int(value: Any) -> int:
+        if isinstance(value, bool):
+            return 0
+        if isinstance(value, int):
+            return value
+        if isinstance(value, float):
+            return int(value)
+        if isinstance(value, str):
+            raw = value.strip()
+            if raw.isdigit():
+                return int(raw)
+        return 0
+
+    @classmethod
+    def _parse_context_window_from_gm(cls, gm_list: list[Any]) -> ContextWindowUsage | None:
+        for entry in reversed(gm_list):
+            if not isinstance(entry, dict):
+                continue
+            cm = entry.get("chatModel")
+            if not isinstance(cm, dict):
+                continue
+            csm = cm.get("chatStartMetadata")
+            cwm = csm.get("contextWindowMetadata") if isinstance(csm, dict) else None
+            if not isinstance(cwm, dict):
+                continue
+            max_tokens = cls._safe_int(cwm.get("maxContextTokens"))
+            used_tokens = cls._safe_int(cwm.get("estimatedTokensUsed"))
+            tb = cwm.get("tokenBreakdown")
+            groups: list[ContextTokenGroup] = []
+            if isinstance(tb, dict):
+                if used_tokens <= 0:
+                    used_tokens = cls._safe_int(tb.get("totalTokens"))
+                raw_groups = tb.get("groups")
+                if isinstance(raw_groups, list):
+                    for grp in raw_groups:
+                        if not isinstance(grp, dict):
+                            continue
+                        name = str(grp.get("name") or "").strip()
+                        tokens = cls._safe_int(grp.get("numTokens"))
+                        token_type = str(grp.get("type") or "").strip()
+                        if name and tokens > 0:
+                            groups.append(
+                                ContextTokenGroup(name=name, tokens=tokens, token_type=token_type)
+                            )
+            if max_tokens <= 0:
+                continue
+            groups.sort(key=lambda g: g.tokens, reverse=True)
+            percent = round(min(100.0, max(0.0, (used_tokens / max_tokens) * 100.0)), 1)
+
+            last_turn: ContextLastTurnUsage | None = None
+            usage = cm.get("usage")
+            if isinstance(usage, dict):
+                in_tok = cls._safe_int(usage.get("inputTokens"))
+                out_tok = cls._safe_int(usage.get("outputTokens"))
+                cache_tok = cls._safe_int(usage.get("cacheReadTokens"))
+                think_tok = cls._safe_int(usage.get("thinkingOutputTokens"))
+                if in_tok > 0 or out_tok > 0 or cache_tok > 0:
+                    last_turn = ContextLastTurnUsage(
+                        input_tokens=in_tok,
+                        output_tokens=out_tok,
+                        cache_read_tokens=cache_tok,
+                        thinking_tokens=think_tok,
+                    )
+
+            return ContextWindowUsage(
+                used_tokens=used_tokens,
+                max_tokens=max_tokens,
+                percent=percent,
+                groups=groups,
+                last_turn=last_turn,
+            )
+        return None
+
+    async def get_context_window(self, session_id: str) -> ContextWindowUsage | None:
+        valid_sid = self.validate_session_id(session_id)
+        now = time.monotonic()
+        cached = self._context_cache.get(valid_sid)
+        if cached is not None and (now - cached[0]) < 2.5:
+            return cached[1]
+
+        offset = self._context_gm_offsets.get(valid_sid, 0)
+        payload: dict[str, Any] = {"cascadeId": valid_sid}
+        if offset > 0:
+            payload["generatorMetadataOffset"] = offset
+
+        try:
+            res = await self._rpc_post("GetCascadeTrajectoryGeneratorMetadata", payload, timeout=3.5)
+        except Exception as exc:
+            logger.debug("GetCascadeTrajectoryGeneratorMetadata failed for %s: %s", valid_sid, exc)
+            return cached[1] if cached is not None else None
+
+        gm = res.get("generatorMetadata") if isinstance(res, dict) else None
+        if (not isinstance(gm, list) or not gm) and offset > 0:
+            # Trajectory may have been compacted/reset; retry from 0.
+            self._context_gm_offsets.pop(valid_sid, None)
+            try:
+                res = await self._rpc_post(
+                    "GetCascadeTrajectoryGeneratorMetadata",
+                    {"cascadeId": valid_sid},
+                    timeout=3.5,
+                )
+                gm = res.get("generatorMetadata") if isinstance(res, dict) else None
+                offset = 0
+            except Exception:
+                return cached[1] if cached is not None else None
+
+        if not isinstance(gm, list) or not gm:
+            self._context_cache[valid_sid] = (now, None)
+            return None
+
+        self._context_gm_offsets[valid_sid] = max(0, offset + len(gm) - 1)
+        parsed = self._parse_context_window_from_gm(gm)
+        if parsed is None and cached is not None:
+            parsed = cached[1]
+        self._context_cache[valid_sid] = (now, parsed)
+        return parsed
 
 
 IdeEngineProvider = WindowsEngineProvider

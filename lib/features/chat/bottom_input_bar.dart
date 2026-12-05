@@ -8,6 +8,7 @@ import '../../core/platform/platform_bridge.dart';
 import '../../core/theme/app_colors.dart';
 import '../../models/models.dart';
 import 'attachment_preview_bar.dart';
+import 'context_window_indicator.dart';
 
 class BottomInputBar extends StatefulWidget {
   final TextEditingController inputController;
@@ -31,6 +32,8 @@ class BottomInputBar extends StatefulWidget {
   final String activeModelLabel;
   final bool isModelSwitchPending;
   final VoidCallback? onPickModel;
+  final ContextWindowUsage? contextWindow;
+  final VoidCallback? onRunCompact;
 
   const BottomInputBar({
     super.key,
@@ -55,6 +58,8 @@ class BottomInputBar extends StatefulWidget {
     this.activeModelLabel = '',
     this.isModelSwitchPending = false,
     this.onPickModel,
+    this.contextWindow,
+    this.onRunCompact,
   });
 
   @override
@@ -373,6 +378,15 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                   const SizedBox(width: 8),
                                 ] else
                                   const Spacer(),
+                                if (widget.contextWindow != null && widget.contextWindow!.isValid) ...[
+                                  ContextWindowRingButton(
+                                    usage: widget.contextWindow!,
+                                    isDark: isDark,
+                                    canCompact: inputEnabled,
+                                    onRunCompact: widget.onRunCompact,
+                                  ),
+                                  const SizedBox(width: 4),
+                                ],
                                 ValueListenableBuilder<TextEditingValue>(
                                   valueListenable: widget.inputController,
                                   builder: (_, val, __) {
