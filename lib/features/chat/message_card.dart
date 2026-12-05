@@ -183,6 +183,8 @@ class MessageCard extends StatelessWidget {
     );
     final hasTurnChanges = turnChanges != null && turnChanges!.totalFiles > 0 && turnChanges!.files.isNotEmpty;
     if (displayMarkdown.trim().isEmpty &&
+        msg.toolCalls.isEmpty &&
+        msg.thinking.trim().isEmpty &&
         pluginCards.isEmpty &&
         agentEmbeds.isEmpty &&
         actionNotice == null &&

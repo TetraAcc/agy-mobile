@@ -577,13 +577,16 @@ def create_gateway_app(
         else:
             user = auth_service.authenticate_http(request)
             if clean_subpath in ("update/status", "update/apply"):
-                if user.role != "admin":
-                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privilege required")
                 perms = auth_service.check_node_access(
                     user,
                     node_id,
                     require_write=(clean_subpath == "update/apply"),
                 )
+                if clean_subpath == "update/apply" and config.nodes[node_id].is_local and user.role != "admin":
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Admin privilege required to update gateway host node",
+                    )
             elif clean_subpath in ("power/status", "power/schedule", "power/cancel"):
                 require_write = request.method != "GET"
                 perms = auth_service.check_node_access(

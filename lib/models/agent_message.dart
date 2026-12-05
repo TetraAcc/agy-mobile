@@ -142,6 +142,85 @@ class AgentMessage {
   }
 }
 
+class ContextTokenGroup {
+  final String name;
+  final int tokens;
+  final String tokenType;
+
+  const ContextTokenGroup({
+    required this.name,
+    this.tokens = 0,
+    this.tokenType = '',
+  });
+
+  factory ContextTokenGroup.fromJson(Map<String, dynamic> json) {
+    return ContextTokenGroup(
+      name: json['name']?.toString() ?? '',
+      tokens: (json['tokens'] as num?)?.toInt() ?? 0,
+      tokenType: json['token_type']?.toString() ?? '',
+    );
+  }
+}
+
+class ContextLastTurnUsage {
+  final int inputTokens;
+  final int outputTokens;
+  final int cacheReadTokens;
+  final int thinkingTokens;
+
+  const ContextLastTurnUsage({
+    this.inputTokens = 0,
+    this.outputTokens = 0,
+    this.cacheReadTokens = 0,
+    this.thinkingTokens = 0,
+  });
+
+  factory ContextLastTurnUsage.fromJson(Map<String, dynamic> json) {
+    return ContextLastTurnUsage(
+      inputTokens: (json['input_tokens'] as num?)?.toInt() ?? 0,
+      outputTokens: (json['output_tokens'] as num?)?.toInt() ?? 0,
+      cacheReadTokens: (json['cache_read_tokens'] as num?)?.toInt() ?? 0,
+      thinkingTokens: (json['thinking_tokens'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class ContextWindowUsage {
+  final int usedTokens;
+  final int maxTokens;
+  final double percent;
+  final List<ContextTokenGroup> groups;
+  final ContextLastTurnUsage? lastTurn;
+
+  const ContextWindowUsage({
+    this.usedTokens = 0,
+    this.maxTokens = 0,
+    this.percent = 0.0,
+    this.groups = const [],
+    this.lastTurn,
+  });
+
+  bool get isValid => maxTokens > 0;
+
+  factory ContextWindowUsage.fromJson(Map<String, dynamic> json) {
+    final rawGroups = json['groups'] as List<dynamic>? ?? const [];
+    final rawLast = json['last_turn'];
+    return ContextWindowUsage(
+      usedTokens: (json['used_tokens'] as num?)?.toInt() ?? 0,
+      maxTokens: (json['max_tokens'] as num?)?.toInt() ?? 0,
+      percent: (json['percent'] as num?)?.toDouble() ?? 0.0,
+      groups: rawGroups
+          .whereType<Map>()
+          .map((e) => ContextTokenGroup.fromJson(Map<String, dynamic>.from(e)))
+          .where((g) => g.name.isNotEmpty && g.tokens > 0)
+          .toList(),
+      lastTurn: rawLast is Map
+          ? ContextLastTurnUsage.fromJson(Map<String, dynamic>.from(rawLast))
+          : null,
+    );
+  }
+}
+
 class SessionMessagesPage {
   final String sessionId;
   final List<AgentMessage> messages;
@@ -151,6 +230,7 @@ class SessionMessagesPage {
   final String activeModel;
   final List<ToolApprovalItem> pendingApprovals;
   final bool supportsToolApproval;
+  final ContextWindowUsage? contextWindow;
 
   const SessionMessagesPage({
     required this.sessionId,
@@ -161,11 +241,13 @@ class SessionMessagesPage {
     this.activeModel = '',
     this.pendingApprovals = const [],
     this.supportsToolApproval = true,
+    this.contextWindow,
   });
 
   factory SessionMessagesPage.fromJson(Map<String, dynamic> json) {
     final rawMsgs = json['messages'] as List<dynamic>? ?? const [];
     final rawApprovals = json['pending_approvals'] as List<dynamic>? ?? const [];
+    final rawContext = json['context_window'];
     return SessionMessagesPage(
       sessionId: json['session_id']?.toString() ?? '',
       messages: rawMsgs
@@ -181,6 +263,9 @@ class SessionMessagesPage {
           .map((e) => ToolApprovalItem.fromJson(Map<String, dynamic>.from(e)))
           .toList(),
       supportsToolApproval: json['supports_tool_approval'] != false,
+      contextWindow: rawContext is Map
+          ? ContextWindowUsage.fromJson(Map<String, dynamic>.from(rawContext))
+          : null,
     );
   }
 }

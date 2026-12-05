@@ -24,6 +24,7 @@ from agy_hub.common.schemas import (
     ArchivedSessionsResponse,
     BtwHistoryItem,
     BtwQuestionResponse,
+    ContextWindowUsage,
     CreateSessionResponse,
     DeleteSessionResponse,
     ModelOption,
@@ -1000,7 +1001,16 @@ class BaseEngineProvider(ABC):
                 resp.pending_approvals = await self.get_pending_approvals(session_id)
             except Exception:
                 resp.pending_approvals = []
+        if before_step is None:
+            try:
+                resp.context_window = await self.get_context_window(session_id)
+            except Exception:
+                resp.context_window = None
         return resp
+
+    async def get_context_window(self, session_id: str) -> ContextWindowUsage | None:
+        """Return latest context window usage and breakdown for a session, if available."""
+        return None
 
     async def get_pending_approvals(self, session_id: str) -> list[ToolApprovalItem]:
         """List currently pending interactive tool approvals for a session."""

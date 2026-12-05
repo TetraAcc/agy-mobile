@@ -219,9 +219,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     if (AndroidNativeBridge.isAndroidNative) {
       unawaited(_initAppUpdateSection());
     }
-    if (_isAdmin) {
-      _loadAdminNodes();
-    }
+    _loadAdminNodes();
   }
 
   @override
@@ -366,7 +364,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   Future<void> _loadAdminNodes() async {
     setState(() => _loadingAdminNodes = true);
     try {
-      final list = await ref.read(apiClientProvider).getAdminNodes();
+      final list = _isAdmin
+          ? await ref.read(apiClientProvider).getAdminNodes()
+          : (await ref.read(apiClientProvider).getNodes()).$1;
       if (!mounted) return;
       setState(() {
         _adminNodes = list;
@@ -1385,157 +1385,156 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildNodePowerSection(isDark, primary),
-        if (_isAdmin) ...[
-          const SizedBox(height: 18),
-          Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Text(
-                '节点版本与远程自更新',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
-              ),
-              const Spacer(),
-              if (_loadingAdminNodes)
-                const SizedBox(
-                  width: 12,
-                  height: 12,
-                  child: CircularProgressIndicator(strokeWidth: 1.6),
-                )
-              else
-                InkWell(
-                  onTap: _loadAdminNodes,
-                  borderRadius: BorderRadius.circular(6),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.refresh_rounded, size: 13, color: isDark ? Colors.white54 : Colors.black54),
-                        const SizedBox(width: 3),
-                        Text(
-                          '刷新',
-                          style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black54),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (_adminNodes.isEmpty && !_loadingAdminNodes)
+        const SizedBox(height: 18),
+        Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
+        const SizedBox(height: 14),
+        Row(
+          children: [
             Text(
-              '暂无已注册节点',
-              style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white38 : Colors.black45),
-            )
-          else
-            ..._adminNodes.map((node) {
-              final st = _nodeUpdateStatuses[node.id];
-              final note = _nodeUpdateErrors[node.id] ?? st?.message ?? '';
-              final isChecking = _checkingNodeIds.contains(node.id);
-              final isUpdating = _updatingNodeIds.contains(node.id);
-              final canTriggerUpdate = st != null && st.updateAvailable && st.canUpdate;
-              final versionLabel = node.version.isNotEmpty ? 'v${node.version}' : '旧版 / 未知';
-              return Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF111113) : const Color(0xFFF8F8F9),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7),
+              '节点版本与远程自更新',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
+            ),
+            const Spacer(),
+            if (_loadingAdminNodes)
+              const SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(strokeWidth: 1.6),
+              )
+            else
+              InkWell(
+                onTap: _loadAdminNodes,
+                borderRadius: BorderRadius.circular(6),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.refresh_rounded, size: 13, color: isDark ? Colors.white54 : Colors.black54),
+                      const SizedBox(width: 3),
+                      Text(
+                        '刷新',
+                        style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black54),
+                      ),
+                    ],
                   ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: node.isOnline
-                                ? AppColors.statusGreen(isDark)
-                                : (isDark ? Colors.white24 : Colors.black26),
-                          ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (_adminNodes.isEmpty && !_loadingAdminNodes)
+          Text(
+            '暂无已注册节点',
+            style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white38 : Colors.black45),
+          )
+        else
+          ..._adminNodes.map((node) {
+            final st = _nodeUpdateStatuses[node.id];
+            final note = _nodeUpdateErrors[node.id] ?? st?.message ?? '';
+            final isChecking = _checkingNodeIds.contains(node.id);
+            final isUpdating = _updatingNodeIds.contains(node.id);
+            final canApplyUpdate = node.canWrite && (!node.isLocal || _isAdmin);
+            final canTriggerUpdate = canApplyUpdate && st != null && st.updateAvailable && st.canUpdate;
+            final versionLabel = node.version.isNotEmpty ? 'v${node.version}' : '旧版 / 未知';
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF111113) : const Color(0xFFF8F8F9),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: node.isOnline
+                              ? AppColors.statusGreen(isDark)
+                              : (isDark ? Colors.white24 : Colors.black26),
                         ),
-                        const SizedBox(width: 7),
-                        Expanded(
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          '${node.name} ($versionLabel)',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? Colors.white : Colors.black87,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (node.isOnline) ...[
+                        TextButton(
+                          onPressed: (isChecking || isUpdating) ? null : () => _checkNodeUpdate(node),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
                           child: Text(
-                            '${node.name} ($versionLabel)',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: isDark ? Colors.white : Colors.black87,
-                            ),
-                            overflow: TextOverflow.ellipsis,
+                            isChecking ? '检查中...' : '检查更新',
+                            style: const TextStyle(fontSize: 11.5),
                           ),
                         ),
-                        if (node.isOnline) ...[
-                          TextButton(
-                            onPressed: (isChecking || isUpdating) ? null : () => _checkNodeUpdate(node),
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        if (canTriggerUpdate) ...[
+                          const SizedBox(width: 4),
+                          FilledButton(
+                            onPressed: isUpdating
+                                ? null
+                                : () => _applyNodeUpdate(
+                                      node,
+                                      force: st.runningSessions > 0,
+                                    ),
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                               minimumSize: Size.zero,
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
                             child: Text(
-                              isChecking ? '检查中...' : '检查更新',
+                              isUpdating
+                                  ? '更新中...'
+                                  : (st.runningSessions > 0 ? '强制更新' : '一键更新'),
                               style: const TextStyle(fontSize: 11.5),
                             ),
                           ),
-                          if (canTriggerUpdate) ...[
-                            const SizedBox(width: 4),
-                            FilledButton(
-                              onPressed: isUpdating
-                                  ? null
-                                  : () => _applyNodeUpdate(
-                                        node,
-                                        force: st.runningSessions > 0,
-                                      ),
-                              style: FilledButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              child: Text(
-                                isUpdating
-                                    ? '更新中...'
-                                    : (st.runningSessions > 0 ? '强制更新' : '一键更新'),
-                                style: const TextStyle(fontSize: 11.5),
-                              ),
-                            ),
-                          ],
-                        ] else
-                          Text(
-                            '离线',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: isDark ? Colors.white38 : Colors.black38,
-                            ),
+                        ],
+                      ] else
+                        Text(
+                          '离线',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: isDark ? Colors.white38 : Colors.black38,
                           ),
-                      ],
-                    ),
-                    if (note.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        note,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: st != null && st.dirty
-                              ? AppColors.statusAmber(isDark)
-                              : (isDark ? Colors.white60 : Colors.black54),
                         ),
-                      ),
                     ],
+                  ),
+                  if (note.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      note,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: st != null && st.dirty
+                            ? AppColors.statusAmber(isDark)
+                            : (isDark ? Colors.white60 : Colors.black54),
+                      ),
+                    ),
                   ],
-                ),
-              );
-            }),
-        ],
+                ],
+              ),
+            );
+          }),
       ],
     );
   }

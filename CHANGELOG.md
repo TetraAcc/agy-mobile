@@ -6,7 +6,18 @@
 
 ## [Unreleased]
 
+---
+
+## [2.4.8] - 2026-12-06
+
 ### Added
+- **上下文容量原生圆环与明细弹窗（IDE + CLI 双端）**：
+  - `IdeEngineProvider` 通过 `GetCascadeTrajectoryGeneratorMetadata`（支持 `generatorMetadataOffset` 增量拉取与 2.5s 缓存）读取 `contextWindowMetadata` 与单轮 `usage`；`CliEngineProvider` 只读解析 `conversations/<sid>.db` 中的 `gen_metadata` protobuf 记录；
+  - 前端在输入框发送按钮旁新增 20px 官方原生极简圆环（三档状态色、桌面端悬停提示），点击展开多段占比条、中文化分类明细（保留英文原名供后续英文模式复用）、上轮输入/缓存/输出统计及一键 `/compact` 入口。
+- **成员节点版本与自更新权限**：
+  - 放开普通成员在已授权可写且非网关本机（`is_local=False`）节点上查看版本状态与触发自更新的权限；网关宿主机节点（`is_local=True`）仍严格限定仅管理员可更新。
+- **原生 IDE `/btw` 旁路提问与临时会话隐藏**：
+  - IDE 端 `/btw` 切换为原生 `StartCascade(CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION)` + `DeleteCascadeTrajectory` 流程，并过滤临时 `/btw` 会话。
 - **OS 与执行引擎解耦（Windows/Linux × IDE/CLI）**：
   - `AgentConfig` 新增 `engine`（`auto | ide | cli`）并将 `platform` 放宽支持 `linux`，`server.py agent` 新增 `--engine` 参数；
   - `IdeEngineProvider`（`WindowsEngineProvider`）支持 Linux `~/.config/Antigravity/app_storage.json`、`/proc/{pid}/exe` 与 `PATH` 自动探测，`CliEngineProvider`（`DeckEngineProvider`）支持 Windows 原生 `agy.exe` 探测；
@@ -16,6 +27,7 @@
   - 新增管理员节点热管理接口 `PUT/DELETE /api/v2/admin/nodes/{node_id}` 与 `GET /api/v2/admin/nodes?include_all=true`，支持原子写回 `gateway_config.json`、并发迭代快照保护、协议白名单及本机 `is_local` 防护。
 
 ### Fixed
+- **修复「执行过程」折叠卡片展开空白**：`MessageCard` 空消息早退条件补齐 `msg.toolCalls.isEmpty` 与 `msg.thinking.trim().isEmpty` 判断，解决纯工具调用步骤在展开后不可见的问题。
 - 修复 `ask_btw` 清理逻辑误调不存在的 `delete_session` 导致临时会话长期残留的问题，并增加 `request-id` 归属校验以消除并发新建会话被误删的竞态。
 - 修复 `DeckEngineProvider` 在 Windows 下 `start_new_session` / `os.killpg` / `systemd-run` 的跨平台兼容问题，显式拦截 `.cmd`/`.bat` 包装器，并在 `default_power_executor` 改用真实宿主机 OS 判定电源指令。
 
