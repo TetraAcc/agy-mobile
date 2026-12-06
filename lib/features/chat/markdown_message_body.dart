@@ -207,6 +207,9 @@ class MarkdownMessageBody extends StatelessWidget {
           color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
           width: 0.8,
         ),
+        tableColumnWidth: const IntrinsicColumnWidth(),
+        tableScrollbarThumbVisibility: true,
+        tablePadding: const EdgeInsets.only(bottom: 6),
         tableHead: baseSheet.tableHead?.copyWith(
           color: textPrimary,
           fontSize: 13,

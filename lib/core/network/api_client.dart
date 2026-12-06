@@ -451,6 +451,7 @@ class ApiClient {
     required String content,
     String? model,
     String mode = 'auto',
+    String? effort,
     String? workspacePath,
     String? rootId,
   }) async {
@@ -461,6 +462,7 @@ class ApiClient {
           'content': content,
           if (model != null && model.isNotEmpty) 'model': model,
           'mode': mode,
+          if (effort != null && effort.isNotEmpty && effort != 'default') 'effort': effort,
           if (workspacePath != null && workspacePath.isNotEmpty) 'workspace_path': workspacePath,
           if (rootId != null && rootId.isNotEmpty) 'root_id': rootId,
         },
@@ -515,6 +517,118 @@ class ApiClient {
     );
   }
 
+  Future<RevertPreviewData> getRevertPreview(
+    String nodeId,
+    String sessionId, {
+    required int stepIndex,
+  }) async {
+    return _exec(
+      () => _dio.get<dynamic>(
+        '/api/v2/nodes/$nodeId/sessions/$sessionId/revert-preview',
+        queryParameters: {'step_index': stepIndex},
+      ),
+      (data) => RevertPreviewData.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<(bool ok, String message)> revertSessionToStep(
+    String nodeId,
+    String sessionId, {
+    required int stepIndex,
+    bool conversationOnly = true,
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/sessions/$sessionId/revert',
+        data: {
+          'step_index': stepIndex,
+          'conversation_only': conversationOnly,
+        },
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (map['ok'] == true, map['message']?.toString() ?? '');
+      },
+    );
+  }
+
+  Future<NodeExtensionsData> getNodeExtensions(String nodeId) async {
+    return _exec(
+      () => _dio.get<dynamic>('/api/v2/nodes/$nodeId/extensions'),
+      (data) => NodeExtensionsData.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<(bool ok, String message)> toggleNodeMcp(
+    String nodeId, {
+    required String serverName,
+    required bool enabled,
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/extensions/mcp/toggle',
+        data: {'server_name': serverName, 'enabled': enabled},
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (map['ok'] == true, map['message']?.toString() ?? '');
+      },
+    );
+  }
+
+  Future<(bool ok, String message)> refreshNodeMcp(String nodeId) async {
+    return _exec(
+      () => _dio.post<dynamic>('/api/v2/nodes/$nodeId/extensions/mcp/refresh'),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (map['ok'] == true, map['message']?.toString() ?? '');
+      },
+    );
+  }
+
+  Future<RemoteOAuthStartData> startNodeRemoteOAuth(
+    String nodeId, {
+    required String name,
+    String targetType = 'auto',
+    String provider = 'google',
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/extensions/oauth/start',
+        data: {
+          'name': name,
+          'target_type': targetType,
+          'provider': provider,
+        },
+      ),
+      (data) => RemoteOAuthStartData.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<(bool ok, String message)> completeNodeRemoteOAuth(
+    String nodeId, {
+    required String name,
+    required String targetType,
+    required String codeOrUrl,
+    String state = '',
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/extensions/oauth/complete',
+        data: {
+          'name': name,
+          'target_type': targetType,
+          'code_or_url': codeOrUrl,
+          if (state.isNotEmpty) 'state': state,
+        },
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (map['ok'] == true, map['message']?.toString() ?? '');
+      },
+    );
+  }
+
   Future<(bool ok, String message)> sendMessage(
     String nodeId,
     String sessionId, {
@@ -541,6 +655,8 @@ class ApiClient {
     String sessionId, {
     required String content,
     String? model,
+    String? mode,
+    String? effort,
     String deliveryMode = 'queue',
     bool interrupt = false,
   }) async {
@@ -550,6 +666,8 @@ class ApiClient {
         data: {
           'content': content,
           if (model != null && model.isNotEmpty) 'model': model,
+          if (mode != null && mode.isNotEmpty) 'mode': mode,
+          if (effort != null && effort.isNotEmpty && effort != 'default') 'effort': effort,
           'delivery_mode': deliveryMode,
           if (interrupt) 'interrupt': true,
         },

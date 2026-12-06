@@ -4,6 +4,7 @@ class OfficialModelOption {
   final String group;
   final String thinkingBadge;
   final String icon;
+  final String iconUrl;
   final double? remainingFraction;
   final String resetTime;
   final bool isDefault;
@@ -14,6 +15,7 @@ class OfficialModelOption {
     required this.group,
     this.thinkingBadge = "",
     this.icon = "⚡",
+    this.iconUrl = "",
     this.remainingFraction,
     this.resetTime = "",
     this.isDefault = false,
@@ -46,6 +48,7 @@ class OfficialModelOption {
       group: group.isNotEmpty ? group : 'Other',
       thinkingBadge: tag,
       icon: iconForGroup(group),
+      iconUrl: (json['icon_url'] ?? json['iconUrl'])?.toString() ?? '',
       remainingFraction: remRaw is num ? remRaw.toDouble() : null,
       resetTime: (json['reset_time'] ?? json['resetTime'])?.toString() ?? '',
       isDefault: json['is_default'] == true,
@@ -107,6 +110,116 @@ String formatModelDisplayName(String modelId, List<OfficialModelOption> catalog)
   }
   final title = collapsed.join(' ');
   return trailingTier != null ? '$title ($trailingTier)' : title;
+}
+
+bool isOrchestratorModel(String modelId, List<OfficialModelOption> catalog) {
+  final full = formatModelDisplayName(modelId, catalog).toLowerCase();
+  final raw = modelId.trim().toLowerCase();
+  return full.contains('orchestrator') || raw.contains('orchestrator');
+}
+
+String inferModelBrand(String modelId, List<OfficialModelOption> catalog) {
+  final full = formatModelDisplayName(modelId, catalog).toLowerCase();
+  final raw = modelId.trim().toLowerCase();
+  final combined = '$full $raw';
+  if (combined.contains('claude') || combined.contains('opus') || combined.contains('sonnet') || combined.contains('haiku')) {
+    return 'claude';
+  }
+  if (combined.contains('gpt') || combined.contains('openai')) {
+    return 'gpt';
+  }
+  if (combined.contains('gemini') ||
+      combined.contains('orchestrator') ||
+      combined.contains('neon') ||
+      combined.contains('carbon') ||
+      combined.contains('hydrogen') ||
+      combined.contains('argon')) {
+    return 'gemini';
+  }
+  return 'other';
+}
+
+/// Concise model name for tight mobile/desktop composer pills
+/// (e.g. "Orchestrator (Neon)" -> "Neon", "Gemini 4 Carbon (High)" -> "Carbon",
+/// "Claude Opus 5.5 (Thinking)" -> "Opus 5.5").
+String formatCompactModelName(String modelId, List<OfficialModelOption> catalog) {
+  var name = formatModelDisplayName(modelId, catalog).trim();
+  if (name.isEmpty) return '';
+
+  // Unwrap "Orchestrator (Neon)" -> "Neon"
+  final orchMatch = RegExp(r'^Orchestrator\s*\(([^)]+)\)$', caseSensitive: false).firstMatch(name);
+  if (orchMatch != null) {
+    name = orchMatch.group(1)!.trim();
+  }
+
+  // Strip trailing effort/thinking parenthetical like "(High)", "(Medium)", "(Thinking)", "(Low)"
+  name = name
+      .replaceAll(RegExp(r'\s*\((?:XHigh|High|Medium|Low|Thinking|Tiered|Preview)\)\s*$', caseSensitive: false), '')
+      .trim();
+
+  // Named codenames: "Gemini 4 Neon" -> "Neon", "Gemini 3.8 Carbon" -> "Carbon", "Gemini 4 Hydrogen" -> "Hydrogen"
+  final codenameMatch = RegExp(
+    r'^(?:Gemini\s+[\d.]+\s+)?(Neon|Carbon|Hydrogen|Helium|Lithium|Boron|Argon)\b',
+    caseSensitive: false,
+  ).firstMatch(name);
+  if (codenameMatch != null) {
+    final cn = codenameMatch.group(1)!;
+    return '${cn[0].toUpperCase()}${cn.substring(1).toLowerCase()}';
+  }
+
+  // "Claude Opus 5.5" -> "Opus 5.5", "Claude Sonnet 4.6" -> "Sonnet 4.6", "Claude Haiku 4.5" -> "Haiku 4.5"
+  final claudeMatch = RegExp(r'^Claude\s+(.+)$', caseSensitive: false).firstMatch(name);
+  if (claudeMatch != null) {
+    return claudeMatch.group(1)!.trim();
+  }
+
+  // "Gemini 3.1 Pro" -> "Pro 3.1", "Gemini 3.1 Flash Lite" -> "Flash Lite"
+  final geminiVerMatch = RegExp(r'^Gemini\s+([\d.]+)\s+(.+)$', caseSensitive: false).firstMatch(name);
+  if (geminiVerMatch != null) {
+    final ver = geminiVerMatch.group(1)!;
+    final variant = geminiVerMatch.group(2)!.trim();
+    if (variant.split(' ').length == 1) {
+      return '$variant $ver';
+    }
+    return variant;
+  }
+
+  // "GPT OSS 120B" -> "GPT-120B"
+  final gptOssMatch = RegExp(r'^GPT[\s-]+OSS[\s-]+(\d+[A-Z])$', caseSensitive: false).firstMatch(name);
+  if (gptOssMatch != null) {
+    return 'GPT-${gptOssMatch.group(1)!.toUpperCase()}';
+  }
+
+  return name;
+}
+
+String formatModeShortLabel(String mode) {
+  switch (mode) {
+    case 'plan':
+      return '规划';
+    case 'accept-edits':
+      return '改码';
+    case 'turbo':
+      return '极速';
+    default:
+      return '自动';
+  }
+}
+
+String formatEffortShortLabel(String effort) {
+  switch (effort) {
+    case 'low':
+      return '低';
+    case 'medium':
+      return '中';
+    case 'high':
+      return '高';
+    case 'xhigh':
+    case 'max':
+      return '最高';
+    default:
+      return '默认';
+  }
 }
 
 const List<OfficialModelOption> kAllOfficialModels = [

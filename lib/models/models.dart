@@ -3,6 +3,7 @@ export 'automation_models.dart';
 export 'desktop_parity.dart';
 export 'file_item.dart';
 export 'host_node.dart';
+export 'node_extensions.dart';
 export 'official_model.dart';
 export 'quota_models.dart';
 export 'session_changes.dart';

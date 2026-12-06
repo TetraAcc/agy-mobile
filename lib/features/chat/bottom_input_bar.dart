@@ -9,6 +9,7 @@ import '../../core/theme/app_colors.dart';
 import '../../models/models.dart';
 import 'attachment_preview_bar.dart';
 import 'context_window_indicator.dart';
+import 'model_brand_icon.dart';
 
 class BottomInputBar extends StatefulWidget {
   final TextEditingController inputController;
@@ -21,6 +22,7 @@ class BottomInputBar extends StatefulWidget {
   final Widget? changesBar;
   final Widget? queueBar;
   final Widget? outboxBar;
+  final Widget? mentionBar;
   final String queueMode;
   final String sendKey;
   final List<UploadedAttachment> pendingAttachments;
@@ -30,6 +32,10 @@ class BottomInputBar extends StatefulWidget {
   final VoidCallback onStopTask;
   final ValueChanged<PickedLocalFile>? onInsertRichContent;
   final String activeModelLabel;
+  final String activeModelBrand;
+  final bool isOrchestratorModel;
+  final String activeModeBadge;
+  final String activeEffortBadge;
   final bool isModelSwitchPending;
   final VoidCallback? onPickModel;
   final ContextWindowUsage? contextWindow;
@@ -47,6 +53,7 @@ class BottomInputBar extends StatefulWidget {
     this.changesBar,
     this.queueBar,
     this.outboxBar,
+    this.mentionBar,
     this.queueMode = ComposerPrefs.queueModeQueue,
     this.sendKey = ComposerPrefs.sendKeyEnter,
     required this.pendingAttachments,
@@ -56,6 +63,10 @@ class BottomInputBar extends StatefulWidget {
     required this.onStopTask,
     this.onInsertRichContent,
     this.activeModelLabel = '',
+    this.activeModelBrand = '',
+    this.isOrchestratorModel = false,
+    this.activeModeBadge = '',
+    this.activeEffortBadge = '',
     this.isModelSwitchPending = false,
     this.onPickModel,
     this.contextWindow,
@@ -183,6 +194,7 @@ class _BottomInputBarState extends State<BottomInputBar> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (widget.approvalBar != null) widget.approvalBar!,
+                if (widget.mentionBar != null) widget.mentionBar!,
                 if (widget.queueBar != null) widget.queueBar!,
                 if (widget.outboxBar != null) widget.outboxBar!,
                 if (widget.pendingAttachments.isNotEmpty)
@@ -341,6 +353,13 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                                     color: primary,
                                                   ),
                                                   const SizedBox(width: 5),
+                                                ] else if (widget.activeModelBrand.isNotEmpty) ...[
+                                                  ModelBrandIcon(
+                                                    brand: widget.activeModelBrand,
+                                                    size: 14,
+                                                    isOrchestrator: widget.isOrchestratorModel,
+                                                  ),
+                                                  const SizedBox(width: 5),
                                                 ],
                                                 Flexible(
                                                   child: Text(
@@ -360,6 +379,43 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                                     overflow: TextOverflow.ellipsis,
                                                   ),
                                                 ),
+                                                if (widget.activeModeBadge.isNotEmpty) ...[
+                                                  const SizedBox(width: 5),
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                                    decoration: BoxDecoration(
+                                                      color: primary.withValues(alpha: isDark ? 0.16 : 0.12),
+                                                      borderRadius: BorderRadius.circular(4),
+                                                    ),
+                                                    child: Text(
+                                                      widget.activeModeBadge,
+                                                      style: TextStyle(
+                                                        fontSize: 10.5,
+                                                        fontWeight: FontWeight.w600,
+                                                        color: primary,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                                if (widget.activeEffortBadge.isNotEmpty) ...[
+                                                  const SizedBox(width: 4),
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                                    decoration: BoxDecoration(
+                                                      color: (isDark ? const Color(0xFFA78BFA) : const Color(0xFF7C3AED))
+                                                          .withValues(alpha: isDark ? 0.18 : 0.12),
+                                                      borderRadius: BorderRadius.circular(4),
+                                                    ),
+                                                    child: Text(
+                                                      widget.activeEffortBadge,
+                                                      style: TextStyle(
+                                                        fontSize: 10.5,
+                                                        fontWeight: FontWeight.w600,
+                                                        color: isDark ? const Color(0xFFC4B5FD) : const Color(0xFF6D28D9),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
                                                 const SizedBox(width: 4),
                                                 Icon(
                                                   Icons.keyboard_arrow_down_rounded,

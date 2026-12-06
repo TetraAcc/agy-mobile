@@ -13,7 +13,7 @@ import socket
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -33,14 +33,22 @@ from agy_hub.common.schemas import (
     ContextWindowUsage,
     CreateSessionResponse,
     DeleteSessionResponse,
+    McpServerItem,
     ModelOption,
     ModelsResponse,
+    NodeExtensionsResponse,
+    NodePluginItem,
+    NodeSkillItem,
     PinSessionResponse,
     QuotaBucket,
     QuotaGroup,
     QuotaResponse,
+    RemoteOAuthStartResponse,
     RenameSessionResponse,
     RestoreSessionResponse,
+    RevertPreviewFile,
+    RevertPreviewResponse,
+    RevertSessionResponse,
     ToolApprovalItem,
 )
 
@@ -58,6 +66,7 @@ class WindowsEngineProvider(BaseEngineProvider):
     platform_name = "windows"
     engine_type = "ide"
     supports_tool_approval = True
+    supports_rewind = True
 
     @staticmethod
     def _discover_app_storage_path(explicit: str | None = None) -> Path:
@@ -528,12 +537,16 @@ class WindowsEngineProvider(BaseEngineProvider):
             if m_orch:
                 orchestrator_by_core[m_orch.group(1).strip().lower()] = model_id
 
+            icon_details = cfg.get("iconDetails")
+            icon_url = str(icon_details.get("uri") or "").strip() if isinstance(icon_details, dict) else ""
+
             models.append(
                 ModelOption(
                     id=model_id,
                     label=label,
                     group=self.infer_model_group(model_id, label),
                     tag=tag,
+                    icon_url=icon_url,
                     remaining_fraction=rem_frac,
                     reset_time=reset_time,
                     is_default=is_default,
@@ -600,12 +613,27 @@ class WindowsEngineProvider(BaseEngineProvider):
             return catalog
         return await super().fetch_models()
 
+    @staticmethod
+    def _map_effort_to_thinking_level(effort: str | None) -> str | None:
+        clean = (effort or "").strip().lower()
+        mapping = {
+            "default": "THINKING_LEVEL_MODEL_DEFAULT",
+            "low": "THINKING_LEVEL_LOW",
+            "medium": "THINKING_LEVEL_MEDIUM",
+            "high": "THINKING_LEVEL_HIGH",
+            "xhigh": "THINKING_LEVEL_MAX",
+            "max": "THINKING_LEVEL_MAX",
+        }
+        return mapping.get(clean)
+
     async def send_message(
         self,
         session_id: str,
         content: str,
         model: str | None = None,
         workspace_path: str | None = None,
+        mode: str | None = None,
+        effort: str | None = None,
     ) -> ActionAckResponse:
         sid = self.validate_session_id(session_id)
         base_payload: dict[str, Any] = {
@@ -614,23 +642,39 @@ class WindowsEngineProvider(BaseEngineProvider):
             "items": [{"text": content}],
         }
         requested_model = await self._resolve_model_or_alias(model) if (model and model.strip()) else None
-        payload = dict(base_payload)
+        thinking_level = self._map_effort_to_thinking_level(effort)
+        planner_cfg: dict[str, Any] = {}
         if requested_model:
-            payload["cascadeConfig"] = {
-                "plannerConfig": {
-                    "requestedModel": requested_model,
-                }
-            }
+            planner_cfg["requestedModel"] = requested_model
+        if thinking_level:
+            planner_cfg["thinkingLevel"] = thinking_level
+        if (mode or "").strip().lower() == "plan":
+            planner_cfg["conversationalPlannerMode"] = "CONVERSATIONAL_PLANNER_MODE_READ_ONLY"
+
+        payload = dict(base_payload)
+        if planner_cfg:
+            payload["cascadeConfig"] = {"plannerConfig": planner_cfg}
         try:
             await self._rpc_post("SendUserCascadeMessage", payload, timeout=5.0)
             msg = f"Sent via Connect-RPC (model={model.strip()})" if requested_model and model else "Sent via Connect-RPC"
             return ActionAckResponse(ok=True, session_id=sid, message=msg)
         except httpx.HTTPStatusError as exc:
-            if requested_model and 400 <= exc.response.status_code < 500:
+            if planner_cfg and 400 <= exc.response.status_code < 500:
                 logger.warning(
-                    "SendUserCascadeMessage rejected cascadeConfig (%s), retrying without model override",
+                    "SendUserCascadeMessage rejected cascadeConfig (%s), retrying with minimal override",
                     exc,
                 )
+                # First retry with requestedModel only if extra overrides caused 4xx
+                if requested_model and len(planner_cfg) > 1:
+                    try:
+                        await self._rpc_post(
+                            "SendUserCascadeMessage",
+                            {**base_payload, "cascadeConfig": {"plannerConfig": {"requestedModel": requested_model}}},
+                            timeout=5.0,
+                        )
+                        return ActionAckResponse(ok=True, session_id=sid, message="Sent via Connect-RPC")
+                    except Exception:
+                        pass
                 try:
                     await self._rpc_post("SendUserCascadeMessage", base_payload, timeout=5.0)
                     return ActionAckResponse(ok=True, session_id=sid, message="Sent via Connect-RPC")
@@ -713,6 +757,7 @@ class WindowsEngineProvider(BaseEngineProvider):
         model: str | None = None,
         mode: str = "auto",
         workspace_path: str | None = None,
+        effort: str | None = None,
     ) -> CreateSessionResponse:
         hub = await asyncio.to_thread(self._discover_hub_sync)
         sub_env = self._build_agentapi_env(hub)
@@ -1440,6 +1485,382 @@ class WindowsEngineProvider(BaseEngineProvider):
             parsed = cached[1]
         self._context_cache[valid_sid] = (now, parsed)
         return parsed
+
+    @staticmethod
+    def _parse_revert_preview_files(payload: dict[str, Any]) -> list[RevertPreviewFile]:
+        raw_previews = payload.get("codeEditPreviews")
+        if not isinstance(raw_previews, list):
+            return []
+        files: list[RevertPreviewFile] = []
+        seen: set[str] = set()
+        for item in raw_previews:
+            if not isinstance(item, dict):
+                continue
+            raw_uri = (
+                item.get("fileUri")
+                or item.get("uri")
+                or item.get("absolutePath")
+                or item.get("path")
+                or ""
+            )
+            if isinstance(raw_uri, dict):
+                raw_uri = raw_uri.get("path") or raw_uri.get("fsPath") or raw_uri.get("uri") or ""
+            path_str = str(raw_uri).strip()
+            if path_str.startswith("file:///"):
+                from urllib.parse import unquote
+                path_str = unquote(path_str[8:])
+                if len(path_str) >= 2 and path_str[1] == ":":
+                    pass
+                elif not path_str.startswith("/"):
+                    path_str = "/" + path_str
+            if not path_str or path_str in seen:
+                continue
+            seen.add(path_str)
+            action_raw = str(item.get("actionType") or item.get("action") or "").upper()
+            action: Literal["modify", "create", "delete"] = "modify"
+            if "DELETE" in action_raw or item.get("isDeletion") or item.get("willDelete"):
+                action = "delete"
+            elif "CREATE" in action_raw or item.get("isCreation"):
+                action = "create"
+            files.append(RevertPreviewFile(file_path=path_str, action=action))
+        return files
+
+    async def get_revert_preview(self, session_id: str, step_index: int) -> RevertPreviewResponse:
+        valid_sid = self.validate_session_id(session_id)
+        try:
+            res = await self._rpc_post(
+                "GetRevertPreview",
+                {"cascadeId": valid_sid, "stepIndex": int(step_index)},
+                timeout=6.0,
+            )
+            files = self._parse_revert_preview_files(res if isinstance(res, dict) else {})
+            return RevertPreviewResponse(
+                ok=True,
+                supported=True,
+                session_id=valid_sid,
+                step_index=int(step_index),
+                files=files,
+            )
+        except Exception as exc:
+            logger.warning("GetRevertPreview failed for %s step=%s: %s", valid_sid, step_index, exc)
+            return RevertPreviewResponse(
+                ok=False,
+                supported=True,
+                session_id=valid_sid,
+                step_index=int(step_index),
+                message=f"获取回退预览失败: {exc}",
+            )
+
+    async def revert_to_step(
+        self,
+        session_id: str,
+        step_index: int,
+        conversation_only: bool = True,
+    ) -> RevertSessionResponse:
+        valid_sid = self.validate_session_id(session_id)
+        try:
+            await self._rpc_post(
+                "RevertToCascadeStep",
+                {
+                    "cascadeId": valid_sid,
+                    "stepIndex": int(step_index),
+                    "conversationOnly": bool(conversation_only),
+                },
+                timeout=12.0,
+            )
+            self._context_gm_offsets.pop(valid_sid, None)
+            self._context_cache.pop(valid_sid, None)
+            return RevertSessionResponse(
+                ok=True,
+                session_id=valid_sid,
+                step_index=int(step_index),
+                conversation_only=bool(conversation_only),
+                message="已回退对话" + ("（保留代码）" if conversation_only else "并撤回代码修改"),
+            )
+        except Exception as exc:
+            logger.warning("RevertToCascadeStep failed for %s step=%s: %s", valid_sid, step_index, exc)
+            return RevertSessionResponse(
+                ok=False,
+                session_id=valid_sid,
+                step_index=int(step_index),
+                conversation_only=bool(conversation_only),
+                message=f"回退失败: {exc}",
+            )
+
+    @staticmethod
+    def _classify_skill_source(path_str: str) -> str:
+        low = path_str.replace("\\", "/").lower()
+        if "/builtin/" in low:
+            return "builtin"
+        if "/plugins/" in low:
+            return "plugin"
+        return "custom"
+
+    async def get_extensions(self) -> NodeExtensionsResponse:
+        mcp_res, plugins_res, skills_res = await asyncio.gather(
+            self._rpc_post("GetMcpServerStates", {}, timeout=5.0),
+            self._rpc_post("GetAllPlugins", {}, timeout=5.0),
+            self._rpc_post("GetAllSkills", {}, timeout=5.0),
+            return_exceptions=True,
+        )
+
+        mcp_servers: list[McpServerItem] = []
+        if isinstance(mcp_res, dict):
+            for st in mcp_res.get("states") or []:
+                if not isinstance(st, dict):
+                    continue
+                spec = st.get("spec") if isinstance(st.get("spec"), dict) else {}
+                name = str(spec.get("serverName") or st.get("serverName") or "").strip()
+                if not name:
+                    continue
+                raw_status = str(st.get("status") or "").upper()
+                err = str(st.get("error") or "").strip()
+                if "READY" in raw_status:
+                    norm_status = "ready"
+                elif "DISABLED" in raw_status:
+                    norm_status = "disabled"
+                elif "ERROR" in raw_status or err:
+                    norm_status = "error"
+                elif "START" in raw_status or "INIT" in raw_status or "PENDING" in raw_status:
+                    norm_status = "starting"
+                else:
+                    norm_status = "unknown"
+                err_low = err.lower()
+                auth_req = any(
+                    kw in err_low
+                    for kw in ("unauthorized", "401", "403", "oauth", "auth", "token", "sign in", "login")
+                )
+                tools = st.get("tools")
+                mcp_servers.append(
+                    McpServerItem(
+                        name=name,
+                        status=norm_status,
+                        enabled=(norm_status != "disabled"),
+                        tool_count=len(tools) if isinstance(tools, list) else 0,
+                        error=err[:240],
+                        auth_required=auth_req,
+                    )
+                )
+        mcp_servers.sort(key=lambda m: (0 if m.status == "error" else 1, m.name.lower()))
+
+        plugins: list[NodePluginItem] = []
+        if isinstance(plugins_res, dict):
+            for pl in plugins_res.get("plugins") or []:
+                if not isinstance(pl, dict):
+                    continue
+                name = str(pl.get("name") or "").strip()
+                if not name:
+                    continue
+                display_name = str(pl.get("displayName") or name).strip()
+                desc = str(pl.get("description") or "").strip()
+                ver = str(pl.get("version") or "").strip()
+                logo = str(pl.get("logo") or "").strip()
+                pl_skills = pl.get("skills")
+                plugins.append(
+                    NodePluginItem(
+                        name=name,
+                        display_name=display_name,
+                        description=desc[:200],
+                        version=ver,
+                        logo_url=logo,
+                        skill_count=len(pl_skills) if isinstance(pl_skills, list) else 0,
+                        scope="global" if pl.get("isGlobal") else "workspace",
+                    )
+                )
+        plugins.sort(key=lambda p: p.display_name.lower())
+
+        skills: list[NodeSkillItem] = []
+        if isinstance(skills_res, dict):
+            seen_skills: set[str] = set()
+            for sk in skills_res.get("skills") or []:
+                if not isinstance(sk, dict):
+                    continue
+                name = str(sk.get("name") or "").strip()
+                if not name or name in seen_skills:
+                    continue
+                seen_skills.add(name)
+                path_str = str(sk.get("path") or "").strip()
+                desc = str(sk.get("description") or "").strip()
+                skills.append(
+                    NodeSkillItem(
+                        name=name,
+                        description=desc[:220],
+                        source=self._classify_skill_source(path_str),
+                        path=path_str,
+                    )
+                )
+        source_rank = {"custom": 0, "plugin": 1, "builtin": 2}
+        skills.sort(key=lambda s: (source_rank.get(s.source, 9), s.name.lower()))
+
+        return NodeExtensionsResponse(
+            engine=self.engine_type,
+            supports_mcp_control=True,
+            mcp_servers=mcp_servers,
+            plugins=plugins,
+            skills=skills,
+        )
+
+    async def toggle_mcp_server(self, server_name: str, enabled: bool) -> ActionAckResponse:
+        clean = server_name.strip()
+        if not clean:
+            return ActionAckResponse(ok=False, message="MCP 服务名不能为空")
+        try:
+            await self._rpc_post(
+                "ToggleMcpServer",
+                {"serverName": clean, "disabled": not enabled, "enabled": enabled},
+                timeout=6.0,
+            )
+            return ActionAckResponse(ok=True, message=f"已{'启用' if enabled else '禁用'} MCP: {clean}")
+        except Exception as exc:
+            logger.warning("ToggleMcpServer failed for %s: %s", clean, exc)
+            return ActionAckResponse(ok=False, message=f"切换 MCP 失败: {exc}")
+
+    async def refresh_mcp_servers(self) -> ActionAckResponse:
+        try:
+            await self._rpc_post("RefreshMcpServers", {}, timeout=10.0)
+            return ActionAckResponse(ok=True, message="已触发 MCP 服务刷新重连")
+        except Exception as exc:
+            logger.warning("RefreshMcpServers failed: %s", exc)
+            return ActionAckResponse(ok=False, message=f"刷新 MCP 失败: {exc}")
+
+    async def _resolve_mcp_server_name(self, raw_name: str) -> str:
+        clean = raw_name.strip()
+        short = clean.rsplit("/", 1)[-1].strip()
+        try:
+            res = await self._rpc_post("GetMcpServerStates", {}, timeout=5.0)
+            states = res.get("states") if isinstance(res, dict) else None
+            if isinstance(states, list):
+                names = [
+                    str((st.get("spec") or {}).get("serverName") or st.get("serverName") or "").strip()
+                    for st in states
+                    if isinstance(st, dict)
+                ]
+                for cand in names:
+                    if cand.lower() == clean.lower() or cand.lower() == short.lower():
+                        return cand
+                for cand in names:
+                    if cand.lower().startswith(f"{short.lower()}_") or cand.lower().endswith(f"_{short.lower()}"):
+                        return cand
+        except Exception:
+            pass
+        return ""
+
+    async def start_remote_oauth(
+        self,
+        name: str,
+        target_type: str = "auto",
+        provider: str = "google",
+    ) -> RemoteOAuthStartResponse:
+        clean = name.strip()
+        short = clean.rsplit("/", 1)[-1].strip()
+        if not short:
+            return RemoteOAuthStartResponse(ok=False, message="缺少插件或 MCP 名称")
+
+        resolved_mcp = ""
+        if target_type == "mcp":
+            resolved_mcp = clean
+        elif target_type == "auto":
+            resolved_mcp = await self._resolve_mcp_server_name(clean)
+
+        if resolved_mcp:
+            try:
+                res = await self._rpc_post("StartMcpOAuthSignIn", {"serverName": resolved_mcp}, timeout=8.0)
+                auth_url = str(res.get("authUrl") or "").strip() if isinstance(res, dict) else ""
+                if not auth_url:
+                    return RemoteOAuthStartResponse(ok=False, message="未获取到授权链接")
+                mode = "localhost_callback" if ("127.0.0.1" in auth_url or "localhost" in auth_url) else "paste"
+                return RemoteOAuthStartResponse(
+                    ok=True,
+                    auth_url=auth_url,
+                    mode=mode,
+                    resolved_target_type="mcp",
+                    resolved_name=resolved_mcp,
+                )
+            except Exception as exc:
+                if target_type == "mcp":
+                    return RemoteOAuthStartResponse(ok=False, message=f"启动 MCP 授权失败: {exc}")
+
+        try:
+            res = await self._rpc_post(
+                "StartPluginAuthSignIn",
+                {"plugin": short, "provider": (provider or "google").strip() or "google"},
+                timeout=8.0,
+            )
+            auth_url = str(res.get("authUrl") or "").strip() if isinstance(res, dict) else ""
+            if not auth_url:
+                return RemoteOAuthStartResponse(ok=False, message="未获取到插件授权链接")
+            mode = "localhost_callback" if ("127.0.0.1" in auth_url or "localhost" in auth_url) else "paste"
+            return RemoteOAuthStartResponse(
+                ok=True,
+                auth_url=auth_url,
+                mode=mode,
+                resolved_target_type="plugin",
+                resolved_name=short,
+            )
+        except Exception as exc:
+            return RemoteOAuthStartResponse(ok=False, message=f"启动插件授权失败: {exc}")
+
+    async def complete_remote_oauth(
+        self,
+        name: str,
+        target_type: str,
+        code_or_url: str,
+        state: str = "",
+    ) -> ActionAckResponse:
+        from urllib.parse import parse_qs, urlparse
+
+        raw_input = code_or_url.strip()
+        if not raw_input:
+            return ActionAckResponse(ok=False, message="请先粘贴授权码或回调链接")
+
+        if target_type == "plugin":
+            parsed = urlparse(raw_input)
+            if (
+                parsed.scheme != "http"
+                or parsed.hostname not in ("127.0.0.1", "localhost")
+                or parsed.port is None
+                or not (1024 <= parsed.port <= 65535)
+                or not parsed.path.startswith("/callback")
+            ):
+                return ActionAckResponse(
+                    ok=False,
+                    message="请粘贴完整的本地回调链接（http://127.0.0.1:<端口>/callback?code=...）",
+                )
+            try:
+                async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+                    resp = await client.get(raw_input)
+                if 200 <= resp.status_code < 400:
+                    return ActionAckResponse(ok=True, message=f"已完成插件 {name} 的远程授权")
+                return ActionAckResponse(
+                    ok=False,
+                    message=f"本地回调返回状态 {resp.status_code}，请重试授权",
+                )
+            except Exception as exc:
+                return ActionAckResponse(ok=False, message=f"转发本地授权回调失败: {exc}")
+
+        # MCP OAuth completion
+        code = raw_input
+        resolved_state = state.strip()
+        if raw_input.startswith("http://") or raw_input.startswith("https://"):
+            qs = parse_qs(urlparse(raw_input).query)
+            if qs.get("code"):
+                code = qs["code"][0].strip()
+            if qs.get("state") and not resolved_state:
+                resolved_state = qs["state"][0].strip()
+
+        payload: dict[str, Any] = {"serverName": name.strip(), "code": code}
+        if resolved_state:
+            payload["state"] = resolved_state
+        try:
+            await self._rpc_post("CompleteMcpOAuth", payload, timeout=12.0)
+            try:
+                await self._rpc_post("RefreshMcpServers", {}, timeout=8.0)
+            except Exception:
+                pass
+            return ActionAckResponse(ok=True, message=f"已完成 MCP ({name}) 授权并刷新连接")
+        except Exception as exc:
+            detail = self._extract_rpc_error_detail(exc) if hasattr(self, "_extract_rpc_error_detail") else str(exc)
+            return ActionAckResponse(ok=False, message=f"完成授权失败: {detail}")
 
 
 IdeEngineProvider = WindowsEngineProvider

@@ -29,10 +29,14 @@ from agy_hub.common.schemas import (
     DeleteSessionResponse,
     ModelOption,
     ModelsResponse,
+    NodeExtensionsResponse,
     PinSessionResponse,
     QuotaResponse,
+    RemoteOAuthStartResponse,
     RenameSessionResponse,
     RestoreSessionResponse,
+    RevertPreviewResponse,
+    RevertSessionResponse,
     SessionMessagesResponse,
     SessionSummary,
     SessionTreeResponse,
@@ -89,6 +93,7 @@ class BaseEngineProvider(ABC):
     platform_name: str = "base"
     engine_type: str = "base"
     supports_tool_approval: bool = False
+    supports_rewind: bool = False
 
     def __init__(self, config: AgentConfig, registry: RootRegistry) -> None:
         self.config = config
@@ -996,6 +1001,7 @@ class BaseEngineProvider(ABC):
     ) -> SessionMessagesResponse:
         resp = await asyncio.to_thread(self._get_session_messages_sync, session_id, before_step, limit)
         resp.supports_tool_approval = self.supports_tool_approval
+        resp.supports_rewind = self.supports_rewind
         if before_step is None and self.supports_tool_approval:
             try:
                 resp.pending_approvals = await self.get_pending_approvals(session_id)
@@ -1011,6 +1017,58 @@ class BaseEngineProvider(ABC):
     async def get_context_window(self, session_id: str) -> ContextWindowUsage | None:
         """Return latest context window usage and breakdown for a session, if available."""
         return None
+
+    async def get_revert_preview(self, session_id: str, step_index: int) -> RevertPreviewResponse:
+        """Preview files that would be reverted when rewinding a session to step_index."""
+        return RevertPreviewResponse(
+            ok=False,
+            supported=False,
+            session_id=session_id,
+            step_index=step_index,
+            message="当前节点运行模式暂不支持对话回退",
+        )
+
+    async def revert_to_step(
+        self,
+        session_id: str,
+        step_index: int,
+        conversation_only: bool = True,
+    ) -> RevertSessionResponse:
+        """Rewind a session back to step_index."""
+        return RevertSessionResponse(
+            ok=False,
+            session_id=session_id,
+            step_index=step_index,
+            conversation_only=conversation_only,
+            message="当前节点运行模式暂不支持对话回退",
+        )
+
+    async def get_extensions(self) -> NodeExtensionsResponse:
+        """Return installed MCP servers, plugins, and skills on this node."""
+        return NodeExtensionsResponse(engine=self.engine_type)
+
+    async def toggle_mcp_server(self, server_name: str, enabled: bool) -> ActionAckResponse:
+        return ActionAckResponse(ok=False, message="当前节点运行模式不支持远程切换 MCP 开关")
+
+    async def refresh_mcp_servers(self) -> ActionAckResponse:
+        return ActionAckResponse(ok=False, message="当前节点运行模式不支持远程刷新 MCP")
+
+    async def start_remote_oauth(
+        self,
+        name: str,
+        target_type: str = "auto",
+        provider: str = "google",
+    ) -> RemoteOAuthStartResponse:
+        return RemoteOAuthStartResponse(ok=False, message="当前节点运行模式不支持远程 OAuth 授权")
+
+    async def complete_remote_oauth(
+        self,
+        name: str,
+        target_type: str,
+        code_or_url: str,
+        state: str = "",
+    ) -> ActionAckResponse:
+        return ActionAckResponse(ok=False, message="当前节点运行模式不支持远程 OAuth 授权")
 
     async def get_pending_approvals(self, session_id: str) -> list[ToolApprovalItem]:
         """List currently pending interactive tool approvals for a session."""
@@ -1053,6 +1111,8 @@ class BaseEngineProvider(ABC):
         content: str,
         model: str | None = None,
         workspace_path: str | None = None,
+        mode: str | None = None,
+        effort: str | None = None,
     ) -> ActionAckResponse:
         """Dispatch a user message to an existing session."""
 
@@ -1063,6 +1123,7 @@ class BaseEngineProvider(ABC):
         model: str | None = None,
         mode: str = "auto",
         workspace_path: str | None = None,
+        effort: str | None = None,
     ) -> CreateSessionResponse:
         """Create and start a new session."""
 

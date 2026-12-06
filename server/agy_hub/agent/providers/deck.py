@@ -29,6 +29,9 @@ from agy_hub.common.schemas import (
     CreateSessionResponse,
     ModelOption,
     ModelsResponse,
+    NodeExtensionsResponse,
+    NodePluginItem,
+    NodeSkillItem,
     QuotaBucket,
     QuotaGroup,
     QuotaResponse,
@@ -251,13 +254,21 @@ class DeckEngineProvider(BaseEngineProvider):
             return False, "auth_required", self._auth_error_message
         return True, "ok", ""
 
-    def _build_cli_flags(self, model: str | None, mode: str = "auto") -> list[str]:
+    def _build_cli_flags(
+        self,
+        model: str | None,
+        mode: str = "auto",
+        effort: str | None = None,
+    ) -> list[str]:
         cli_mode = mode if mode in ("auto", "accept-edits", "plan") else "auto"
         flags: list[str] = [f"--mode={cli_mode}"]
         if self.config.deck_permission_mode == "skip_permissions":
             flags.append("--dangerously-skip-permissions")
         if model:
             flags.append(f"--model={model}")
+        clean_effort = (effort or "").strip().lower()
+        if clean_effort in ("low", "medium", "high", "xhigh", "max"):
+            flags.append(f"--effort={clean_effort}")
         return flags
 
     @staticmethod
@@ -398,6 +409,8 @@ class DeckEngineProvider(BaseEngineProvider):
         content: str,
         model: str | None = None,
         workspace_path: str | None = None,
+        mode: str | None = None,
+        effort: str | None = None,
     ) -> ActionAckResponse:
         sid = self.validate_session_id(session_id)
         self._recent_cli_errors.pop(sid, None)
@@ -417,7 +430,14 @@ class DeckEngineProvider(BaseEngineProvider):
                 target_cwd = ws_candidate
 
         effective_model = await self._resolve_session_model(sid, model)
-        cmd = [str(self._agy_bin), f"--conversation={sid}", "-p", content, *self._build_cli_flags(effective_model, "auto")]
+        effective_mode = (mode or "auto").strip() or "auto"
+        cmd = [
+            str(self._agy_bin),
+            f"--conversation={sid}",
+            "-p",
+            content,
+            *self._build_cli_flags(effective_model, effective_mode, effort=effort),
+        ]
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -472,6 +492,7 @@ class DeckEngineProvider(BaseEngineProvider):
         model: str | None = None,
         mode: str = "auto",
         workspace_path: str | None = None,
+        effort: str | None = None,
     ) -> CreateSessionResponse:
         if not self._agy_bin.exists():
             return CreateSessionResponse(ok=False, session_id="", message=f"agy CLI not found: {self._agy_bin}")
@@ -489,7 +510,7 @@ class DeckEngineProvider(BaseEngineProvider):
                 target_cwd = ws_candidate
 
         before_dirs = await asyncio.to_thread(self._snapshot_brain_dirs_sync)
-        cmd = [str(self._agy_bin), "-p", content, *self._build_cli_flags(model, mode)]
+        cmd = [str(self._agy_bin), "-p", content, *self._build_cli_flags(model, mode, effort=effort)]
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -1073,6 +1094,93 @@ class DeckEngineProvider(BaseEngineProvider):
     async def get_context_window(self, session_id: str) -> ContextWindowUsage | None:
         clean_sid = self.validate_session_id(session_id)
         return await asyncio.to_thread(self._read_context_window_sync, clean_sid)
+
+    @staticmethod
+    def _parse_skill_md(skill_md: Path) -> tuple[str, str]:
+        name = skill_md.parent.name
+        desc = ""
+        try:
+            text = skill_md.read_text(encoding="utf-8", errors="replace")[:4000]
+            if text.startswith("---"):
+                end_idx = text.find("---", 3)
+                if end_idx > 0:
+                    fm = text[3:end_idx]
+                    m_name = re.search(r"^name:\s*(.+)$", fm, re.M)
+                    m_desc = re.search(r"^description:\s*(.+)$", fm, re.M)
+                    if m_name:
+                        name = m_name.group(1).strip().strip("'\"")
+                    if m_desc:
+                        desc = m_desc.group(1).strip().strip("'\"")
+        except Exception:
+            pass
+        return name, desc[:220]
+
+    def _scan_extensions_sync(self) -> NodeExtensionsResponse:
+        home = Path.home()
+        plugins: list[NodePluginItem] = []
+        skills: list[NodeSkillItem] = []
+        seen_skills: set[str] = set()
+
+        plugins_dir = home / ".gemini" / "config" / "plugins"
+        if plugins_dir.is_dir():
+            for entry in sorted(plugins_dir.iterdir(), key=lambda p: p.name.lower()):
+                if not entry.is_dir():
+                    continue
+                pl_skills = list((entry / "skills").glob("*/SKILL.md")) if (entry / "skills").is_dir() else []
+                plugins.append(
+                    NodePluginItem(
+                        name=entry.name,
+                        display_name=entry.name,
+                        skill_count=len(pl_skills),
+                        scope="global",
+                    )
+                )
+                for sk_md in pl_skills:
+                    sk_name, sk_desc = self._parse_skill_md(sk_md)
+                    if sk_name and sk_name not in seen_skills:
+                        seen_skills.add(sk_name)
+                        skills.append(
+                            NodeSkillItem(
+                                name=sk_name,
+                                description=sk_desc,
+                                source="plugin",
+                                path=str(sk_md),
+                            )
+                        )
+
+        skill_roots: list[tuple[Path, str]] = [
+            (home / ".gemini" / "config" / "skills", "custom"),
+            (home / ".agents" / "skills", "custom"),
+            (self._brain_dir.parent / "builtin" / "skills", "builtin"),
+        ]
+        for root, src in skill_roots:
+            if not root.is_dir():
+                continue
+            for sk_md in root.glob("*/SKILL.md"):
+                sk_name, sk_desc = self._parse_skill_md(sk_md)
+                if sk_name and sk_name not in seen_skills:
+                    seen_skills.add(sk_name)
+                    skills.append(
+                        NodeSkillItem(
+                            name=sk_name,
+                            description=sk_desc,
+                            source=src,
+                            path=str(sk_md),
+                        )
+                    )
+
+        source_rank = {"custom": 0, "plugin": 1, "builtin": 2}
+        skills.sort(key=lambda s: (source_rank.get(s.source, 9), s.name.lower()))
+        return NodeExtensionsResponse(
+            engine=self.engine_type,
+            supports_mcp_control=False,
+            mcp_servers=[],
+            plugins=plugins,
+            skills=skills,
+        )
+
+    async def get_extensions(self) -> NodeExtensionsResponse:
+        return await asyncio.to_thread(self._scan_extensions_sync)
 
 
 CliEngineProvider = DeckEngineProvider

@@ -326,6 +326,7 @@ class FakeApiClient extends ApiClient {
     required String content,
     String? model,
     String mode = 'auto',
+    String? effort,
     String? workspacePath,
     String? rootId,
   }) async {
@@ -363,6 +364,8 @@ class FakeApiClient extends ApiClient {
     String sessionId, {
     required String content,
     String? model,
+    String? mode,
+    String? effort,
     String deliveryMode = 'queue',
     bool interrupt = false,
   }) async {

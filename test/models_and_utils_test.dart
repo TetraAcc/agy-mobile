@@ -842,10 +842,12 @@ void main() {
       expect(doneInfo.isProcessStep(3), false);
       expect(doneInfo.finalReplyIndices, {3});
 
-      // 运行中 Turn 保持过程实时展开（不折叠进 groupsByLeadIdx），但仍标记为中间过程以隐藏多余尾栏
+      // 运行中 Turn 同样默认折叠进 groupsByLeadIdx（isLiveTurn=true, forceExpanded=false）
       final liveMsgs = msgs.sublist(0, 3);
       final liveInfo = computeTurnProcessInfo(liveMsgs, isActiveSessionRunning: true);
-      expect(liveInfo.groupsByLeadIdx, isEmpty);
+      expect(liveInfo.groupsByLeadIdx.keys, [1]);
+      expect(liveInfo.groupsByLeadIdx[1]!.isLiveTurn, true);
+      expect(liveInfo.groupsByLeadIdx[1]!.forceExpanded, false);
       expect(liveInfo.intermediateIndices, {1, 2});
       expect(liveInfo.finalReplyIndices, isEmpty);
     });

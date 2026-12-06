@@ -72,10 +72,10 @@ class _FakePowerProvider(BaseEngineProvider):
     async def get_pending_approvals(self, session_id: str) -> list[ToolApprovalItem]:
         return list(self.approvals_by_session.get(session_id, []))
 
-    async def create_session(self, content: str, model: str | None = None, mode: str = "auto", workspace_path: str | None = None) -> CreateSessionResponse:
+    async def create_session(self, content: str, model: str | None = None, mode: str = "auto", workspace_path: str | None = None, effort: str | None = None) -> CreateSessionResponse:
         return CreateSessionResponse(ok=True, session_id="s-1")
 
-    async def send_message(self, session_id: str, content: str, model: str | None = None) -> ActionAckResponse:
+    async def send_message(self, session_id: str, content: str, model: str | None = None, workspace_path: str | None = None, mode: str | None = None, effort: str | None = None) -> ActionAckResponse:
         return ActionAckResponse(ok=True, session_id=session_id)
 
     async def stop_session(self, session_id: str) -> ActionAckResponse:
