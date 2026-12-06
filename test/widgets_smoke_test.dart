@@ -2778,13 +2778,12 @@ void main() {
     expect(changedTo, SidebarGroupBy.activity);
     expect(find.text('项目列表'), findsNothing);
     expect(find.text('运行中 (1)'), findsOneWidget);
-    expect(find.text('已置顶 (1)'), findsOneWidget);
+    expect(find.text('已置顶 (1)'), findsNothing);
     expect(find.text('今日活跃 (2)'), findsOneWidget);
     expect(find.text('近 7 天 (1)'), findsOneWidget);
-    expect(find.text('更早 (1)'), findsOneWidget);
+    expect(find.text('更早 (2)'), findsOneWidget);
 
     expect(find.text('正在构建任务'), findsOneWidget);
-    expect(find.text('置顶待办会话'), findsOneWidget);
     expect(find.text('今日最新会话'), findsOneWidget);
     expect(find.text('今日较早会话'), findsOneWidget);
     expect(find.text('三天前讨论'), findsOneWidget);
@@ -2798,11 +2797,13 @@ void main() {
       lessThan(tester.getTopLeft(find.text('今日较早会话')).dy),
     );
 
-    // 「更早」默认折叠，点击分节头后展开
+    // 「更早」默认折叠，点击分节头后展开（含置顶但已超过 7 天的会话）
+    expect(find.text('置顶待办会话'), findsNothing);
     expect(find.text('上个月旧会话'), findsNothing);
     await tester.ensureVisible(find.byKey(const ValueKey('activity_section_older')));
     await tester.tap(find.byKey(const ValueKey('activity_section_older')));
     await tester.pump();
+    expect(find.text('置顶待办会话'), findsOneWidget);
     expect(find.text('上个月旧会话'), findsOneWidget);
 
     // 切回「按项目」

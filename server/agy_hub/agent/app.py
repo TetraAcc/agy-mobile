@@ -54,7 +54,9 @@ from agy_hub.common.schemas import (
     GitDiffResponse,
     GitRepoItem,
     GitReposResponse,
+    McpToggleRequest,
     ModelsResponse,
+    NodeExtensionsResponse,
     NodePowerScheduleRequest,
     NodePowerStatusResponse,
     NodeUpdateApplyRequest,
@@ -65,9 +67,15 @@ from agy_hub.common.schemas import (
     PinSessionResponse,
     QueuePauseRequest,
     QuotaResponse,
+    RemoteOAuthCompleteRequest,
+    RemoteOAuthStartRequest,
+    RemoteOAuthStartResponse,
     RenameSessionRequest,
     RenameSessionResponse,
     RestoreSessionResponse,
+    RevertPreviewResponse,
+    RevertSessionRequest,
+    RevertSessionResponse,
     ArchivedSessionsResponse,
     SendMessageRequest,
     SessionArtifactsResponse,
@@ -219,6 +227,7 @@ def create_agent_app(
             model=payload.model,
             mode=payload.mode,
             workspace_path=ws_path,
+            effort=payload.effort,
         )
 
     @app.get("/agent/sessions/{sid}/messages", response_model=SessionMessagesResponse)
@@ -324,7 +333,44 @@ def create_agent_app(
             ) and engine_provider.is_managed_process_running(clean_sid):
                 await engine_provider.stop_session(clean_sid)
 
-        return await engine_provider.send_message(clean_sid, content=payload.content, model=payload.model)
+        return await engine_provider.send_message(
+            clean_sid,
+            content=payload.content,
+            model=payload.model,
+            mode=payload.mode,
+            effort=payload.effort,
+        )
+
+    @app.get("/agent/sessions/{sid}/revert-preview", response_model=RevertPreviewResponse)
+    async def get_session_revert_preview(
+        sid: str,
+        step_index: int = Query(..., ge=0),
+        _caller: GatewayCaller = Depends(require_gateway_signature),
+    ) -> RevertPreviewResponse:
+        try:
+            clean_sid = engine_provider.validate_session_id(sid)
+        except InvalidSessionIdError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return await engine_provider.get_revert_preview(clean_sid, step_index=step_index)
+
+    @app.post("/agent/sessions/{sid}/revert", response_model=RevertSessionResponse)
+    async def revert_session_to_step(
+        sid: str,
+        payload: RevertSessionRequest,
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> RevertSessionResponse:
+        try:
+            clean_sid = engine_provider.validate_session_id(sid)
+        except InvalidSessionIdError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        if await engine_provider.is_session_running(clean_sid):
+            await engine_provider.stop_session(clean_sid)
+            await asyncio.sleep(0.25)
+        return await engine_provider.revert_to_step(
+            clean_sid,
+            step_index=payload.step_index,
+            conversation_only=payload.conversation_only,
+        )
 
     @app.post("/agent/sessions/{sid}/pin", response_model=PinSessionResponse)
     async def pin_session(
@@ -846,6 +892,48 @@ def create_agent_app(
     @app.get("/agent/models", response_model=ModelsResponse)
     async def get_models(_caller: GatewayCaller = Depends(require_gateway_signature)) -> ModelsResponse:
         return await engine_provider.fetch_models()
+
+    @app.get("/agent/extensions", response_model=NodeExtensionsResponse)
+    async def get_node_extensions(
+        _caller: GatewayCaller = Depends(require_gateway_signature),
+    ) -> NodeExtensionsResponse:
+        return await engine_provider.get_extensions()
+
+    @app.post("/agent/extensions/mcp/toggle", response_model=ActionAckResponse)
+    async def toggle_node_mcp(
+        payload: McpToggleRequest,
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> ActionAckResponse:
+        return await engine_provider.toggle_mcp_server(payload.server_name, payload.enabled)
+
+    @app.post("/agent/extensions/mcp/refresh", response_model=ActionAckResponse)
+    async def refresh_node_mcp(
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> ActionAckResponse:
+        return await engine_provider.refresh_mcp_servers()
+
+    @app.post("/agent/extensions/oauth/start", response_model=RemoteOAuthStartResponse)
+    async def start_node_remote_oauth(
+        payload: RemoteOAuthStartRequest,
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> RemoteOAuthStartResponse:
+        return await engine_provider.start_remote_oauth(
+            name=payload.name,
+            target_type=payload.target_type,
+            provider=payload.provider,
+        )
+
+    @app.post("/agent/extensions/oauth/complete", response_model=ActionAckResponse)
+    async def complete_node_remote_oauth(
+        payload: RemoteOAuthCompleteRequest,
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> ActionAckResponse:
+        return await engine_provider.complete_remote_oauth(
+            name=payload.name,
+            target_type=payload.target_type,
+            code_or_url=payload.code_or_url,
+            state=payload.state,
+        )
 
     @app.websocket("/agent/ws/events")
     async def ws_events(websocket: WebSocket) -> None:

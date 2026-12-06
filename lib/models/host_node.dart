@@ -6,6 +6,7 @@ class HostNode {
   final bool isLocal;
   final double lastSeen;
   final String version;
+  final String engine;
   final bool canWrite;
   final bool canDelete;
 
@@ -17,6 +18,7 @@ class HostNode {
     this.isLocal = false,
     this.lastSeen = 0.0,
     this.version = '',
+    this.engine = '',
     this.canWrite = false,
     this.canDelete = false,
   });
@@ -30,6 +32,7 @@ class HostNode {
       isLocal: json['is_local'] == true,
       lastSeen: (json['last_seen'] as num?)?.toDouble() ?? 0.0,
       version: json['version']?.toString() ?? '',
+      engine: json['engine']?.toString() ?? '',
       canWrite: json['can_write'] == true,
       canDelete: json['can_delete'] == true,
     );

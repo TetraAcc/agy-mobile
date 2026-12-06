@@ -292,13 +292,42 @@ class SessionMessagesResponse(BaseModel):
     active_model: str = ""
     pending_approvals: list[ToolApprovalItem] = Field(default_factory=list)
     supports_tool_approval: bool = True
+    supports_rewind: bool = False
     context_window: ContextWindowUsage | None = None
+
+
+class RevertPreviewFile(BaseModel):
+    file_path: str
+    action: Literal["modify", "create", "delete"] = "modify"
+
+
+class RevertPreviewResponse(BaseModel):
+    ok: bool = True
+    supported: bool = True
+    session_id: str
+    step_index: int
+    files: list[RevertPreviewFile] = Field(default_factory=list)
+    message: str = ""
+
+
+class RevertSessionRequest(BaseModel):
+    step_index: int = Field(..., ge=0)
+    conversation_only: bool = True
+
+
+class RevertSessionResponse(BaseModel):
+    ok: bool
+    session_id: str
+    step_index: int
+    conversation_only: bool = True
+    message: str = ""
 
 
 class CreateSessionRequest(BaseModel):
     content: str = Field(..., min_length=1)
     model: str | None = None
     mode: Literal["auto", "accept-edits", "plan", "turbo"] = "auto"
+    effort: Literal["default", "low", "medium", "high", "xhigh", "max"] | None = None
     workspace_path: str | None = None
     root_id: str | None = None
 
@@ -312,6 +341,8 @@ class CreateSessionResponse(BaseModel):
 class SendMessageRequest(BaseModel):
     content: str = Field(..., min_length=1)
     model: str | None = None
+    mode: Literal["auto", "accept-edits", "plan", "turbo"] | None = None
+    effort: Literal["default", "low", "medium", "high", "xhigh", "max"] | None = None
     delivery_mode: Literal["queue", "immediate"] = "immediate"
     interrupt: bool = False
 
@@ -571,9 +602,71 @@ class ModelOption(BaseModel):
     label: str
     group: str = ""
     tag: str = ""
+    icon_url: str = ""
     remaining_fraction: float | None = None
     reset_time: str = ""
     is_default: bool = False
+
+
+class McpServerItem(BaseModel):
+    name: str
+    status: str = "unknown"  # ready | error | disabled | starting | unknown
+    enabled: bool = True
+    tool_count: int = 0
+    error: str = ""
+    auth_required: bool = False
+
+
+class NodePluginItem(BaseModel):
+    name: str
+    display_name: str = ""
+    description: str = ""
+    version: str = ""
+    logo_url: str = ""
+    skill_count: int = 0
+    scope: str = "user"
+
+
+class NodeSkillItem(BaseModel):
+    name: str
+    description: str = ""
+    source: str = "custom"  # custom | plugin | builtin
+    path: str = ""
+
+
+class NodeExtensionsResponse(BaseModel):
+    engine: str = ""
+    supports_mcp_control: bool = False
+    mcp_servers: list[McpServerItem] = Field(default_factory=list)
+    plugins: list[NodePluginItem] = Field(default_factory=list)
+    skills: list[NodeSkillItem] = Field(default_factory=list)
+
+
+class McpToggleRequest(BaseModel):
+    server_name: str = Field(..., min_length=1)
+    enabled: bool
+
+
+class RemoteOAuthStartRequest(BaseModel):
+    target_type: Literal["auto", "mcp", "plugin"] = "auto"
+    name: str = Field(..., min_length=1)
+    provider: str = "google"
+
+
+class RemoteOAuthStartResponse(BaseModel):
+    ok: bool = False
+    auth_url: str = ""
+    mode: str = "paste"  # paste | localhost_callback
+    resolved_target_type: Literal["mcp", "plugin"] = "mcp"
+    resolved_name: str = ""
+    message: str = ""
+
+
+class RemoteOAuthCompleteRequest(BaseModel):
+    target_type: Literal["mcp", "plugin"] = "mcp"
+    name: str = Field(..., min_length=1)
+    code_or_url: str = Field(..., min_length=1)
+    state: str = ""
 
 
 class ModelsResponse(BaseModel):

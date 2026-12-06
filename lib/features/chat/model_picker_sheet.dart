@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/config/responsive_layout.dart';
 import '../../core/theme/app_colors.dart';
 import '../../models/models.dart';
+import 'model_brand_icon.dart';
 
 class _ModelFamilyGroup {
   final String familyName;
@@ -51,6 +52,10 @@ class ModelPickerSheet extends StatefulWidget {
   final String sheetTitle;
   final String? subtitleOverride;
   final bool allowKeepCurrent;
+  final String? selectedMode;
+  final ValueChanged<String>? onSelectMode;
+  final String? selectedEffort;
+  final ValueChanged<String>? onSelectEffort;
 
   const ModelPickerSheet({
     super.key,
@@ -62,6 +67,10 @@ class ModelPickerSheet extends StatefulWidget {
     this.sheetTitle = '切换当前会话模型',
     this.subtitleOverride,
     this.allowKeepCurrent = true,
+    this.selectedMode,
+    this.onSelectMode,
+    this.selectedEffort,
+    this.onSelectEffort,
   });
 
   static Future<void> show(
@@ -342,6 +351,8 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                       ],
                     ),
                   ),
+                  if (widget.onSelectMode != null || widget.onSelectEffort != null)
+                    _buildExecutionControls(isDark, Theme.of(context).colorScheme.primary),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                     child: TextField(
@@ -533,7 +544,11 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
               padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
               child: Row(
                 children: [
-                  Text(family.icon, style: const TextStyle(fontSize: 14)),
+                  ModelBrandIcon(
+                    brand: family.group.toLowerCase(),
+                    size: 16,
+                    isOrchestrator: family.group.toLowerCase() == 'orchestrator',
+                  ),
                   const SizedBox(width: 9),
                   Expanded(
                     child: Row(
@@ -708,6 +723,128 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
             ),
           ],
         ),
+      ),
+    );
+  }
+  Widget _buildExecutionControls(bool isDark, Color primary) {
+    final bg = isDark ? AppColors.darkBg : AppColors.lightBg;
+    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final effortAccent = isDark ? const Color(0xFFA78BFA) : const Color(0xFF7C3AED);
+    final effortFg = isDark ? const Color(0xFFC4B5FD) : const Color(0xFF6D28D9);
+
+    const modes = [
+      ('auto', '自动'),
+      ('accept-edits', '接受编辑'),
+      ('plan', '规划模式'),
+    ];
+    const efforts = [
+      ('default', '默认'),
+      ('low', '低'),
+      ('medium', '中'),
+      ('high', '高'),
+      ('max', '最高'),
+    ];
+
+    Widget buildSegmented({
+      required List<(String, String)> options,
+      required String current,
+      required ValueChanged<String> onChanged,
+      required Color activeColor,
+      required Color activeTextColor,
+    }) {
+      return Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: border),
+        ),
+        child: Row(
+          children: [
+            for (final (value, label) in options)
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(7),
+                  onTap: () => onChanged(value),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: current == value
+                          ? activeColor.withValues(alpha: isDark ? 0.18 : 0.13)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(7),
+                      border: current == value
+                          ? Border.all(color: activeColor.withValues(alpha: 0.45), width: 0.9)
+                          : null,
+                    ),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: current == value ? FontWeight.w600 : FontWeight.w500,
+                        color: current == value ? activeTextColor : textSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (widget.onSelectMode != null) ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('执行模式', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textPrimary)),
+                Text('对下条消息生效', style: TextStyle(fontSize: 11, color: textSecondary)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            buildSegmented(
+              options: modes,
+              current: widget.selectedMode ?? 'auto',
+              onChanged: widget.onSelectMode!,
+              activeColor: primary,
+              activeTextColor: primary,
+            ),
+          ],
+          if (widget.onSelectMode != null && widget.onSelectEffort != null) const SizedBox(height: 10),
+          if (widget.onSelectEffort != null) ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '思考强度（含 Orchestrator）',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textPrimary),
+                ),
+                Text(
+                  '当前：${formatEffortShortLabel(widget.selectedEffort ?? 'default')}',
+                  style: TextStyle(fontSize: 11, color: effortFg),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            buildSegmented(
+              options: efforts,
+              current: widget.selectedEffort ?? 'default',
+              onChanged: widget.onSelectEffort!,
+              activeColor: effortAccent,
+              activeTextColor: effortFg,
+            ),
+          ],
+        ],
       ),
     );
   }

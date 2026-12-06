@@ -545,6 +545,7 @@ class PluginPresenceCard extends StatefulWidget {
   final bool isDark;
   final String nodeName;
   final Future<String?> Function(String replyText)? onQuickReply;
+  final Future<bool> Function(PluginCardInfo info)? onRemoteSignIn;
 
   const PluginPresenceCard({
     super.key,
@@ -552,6 +553,7 @@ class PluginPresenceCard extends StatefulWidget {
     required this.isDark,
     this.nodeName = '',
     this.onQuickReply,
+    this.onRemoteSignIn,
   });
 
   @override
@@ -672,7 +674,9 @@ class _PluginPresenceCardState extends State<PluginPresenceCard> {
           const SizedBox(height: 8),
           Text(
             isAuth
-                ? 'OAuth 授权由宿主机客户端托管，远程端暂无法直接登录。请在$hostLabel的 Antigravity → Plugins Manager 中重新点击 Sign in，完成后可点下方按钮重试。'
+                ? (widget.onRemoteSignIn != null
+                    ? '该插件需要重新完成 OAuth 登录。可直接点下方「远程登录授权」在手机/浏览器完成授权，完成后再通知 Agent 继续。'
+                    : 'OAuth 授权由宿主机客户端托管，远程端暂无法直接登录。请在$hostLabel的 Antigravity → Plugins Manager 中重新点击 Sign in，完成后可点下方按钮重试。')
                 : '该卡片对应 Antigravity 插件（ID: ${widget.info.catalogId}）。请在$hostLabel的 Antigravity 插件市场中安装或启用。',
             style: TextStyle(
               fontSize: 11.5,
@@ -716,6 +720,27 @@ class _PluginPresenceCardState extends State<PluginPresenceCard> {
                   ),
                 ),
               ),
+              if (isAuth && widget.onRemoteSignIn != null)
+                FilledButton.icon(
+                  onPressed: () async {
+                    final ok = await widget.onRemoteSignIn!(widget.info);
+                    if (ok && mounted && widget.onQuickReply != null && !_sent) {
+                      await _sendRetryPrompt();
+                    }
+                  },
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    backgroundColor: Theme.of(context).colorScheme.primary,
+                    foregroundColor: AppColors.accentForeground(isDark),
+                  ),
+                  icon: const Icon(Icons.key_rounded, size: 13),
+                  label: const Text(
+                    '远程登录授权',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
               if (widget.onQuickReply != null)
                 _sent
                     ? Row(

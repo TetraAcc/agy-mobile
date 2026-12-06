@@ -221,6 +221,57 @@ class ContextWindowUsage {
   }
 }
 
+class RevertPreviewFile {
+  final String filePath;
+  final String action;
+
+  const RevertPreviewFile({
+    required this.filePath,
+    this.action = 'modify',
+  });
+
+  factory RevertPreviewFile.fromJson(Map<String, dynamic> json) {
+    return RevertPreviewFile(
+      filePath: json['file_path']?.toString() ?? '',
+      action: json['action']?.toString() ?? 'modify',
+    );
+  }
+}
+
+class RevertPreviewData {
+  final bool ok;
+  final bool supported;
+  final String sessionId;
+  final int stepIndex;
+  final List<RevertPreviewFile> files;
+  final String message;
+
+  const RevertPreviewData({
+    this.ok = true,
+    this.supported = true,
+    this.sessionId = '',
+    this.stepIndex = 0,
+    this.files = const [],
+    this.message = '',
+  });
+
+  factory RevertPreviewData.fromJson(Map<String, dynamic> json) {
+    final rawFiles = json['files'] as List<dynamic>? ?? const [];
+    return RevertPreviewData(
+      ok: json['ok'] == true,
+      supported: json['supported'] != false,
+      sessionId: json['session_id']?.toString() ?? '',
+      stepIndex: (json['step_index'] as num?)?.toInt() ?? 0,
+      files: rawFiles
+          .whereType<Map>()
+          .map((e) => RevertPreviewFile.fromJson(Map<String, dynamic>.from(e)))
+          .where((f) => f.filePath.isNotEmpty)
+          .toList(),
+      message: json['message']?.toString() ?? '',
+    );
+  }
+}
+
 class SessionMessagesPage {
   final String sessionId;
   final List<AgentMessage> messages;
@@ -230,6 +281,7 @@ class SessionMessagesPage {
   final String activeModel;
   final List<ToolApprovalItem> pendingApprovals;
   final bool supportsToolApproval;
+  final bool supportsRewind;
   final ContextWindowUsage? contextWindow;
 
   const SessionMessagesPage({
@@ -241,6 +293,7 @@ class SessionMessagesPage {
     this.activeModel = '',
     this.pendingApprovals = const [],
     this.supportsToolApproval = true,
+    this.supportsRewind = false,
     this.contextWindow,
   });
 
@@ -263,6 +316,7 @@ class SessionMessagesPage {
           .map((e) => ToolApprovalItem.fromJson(Map<String, dynamic>.from(e)))
           .toList(),
       supportsToolApproval: json['supports_tool_approval'] != false,
+      supportsRewind: json['supports_rewind'] == true,
       contextWindow: rawContext is Map
           ? ContextWindowUsage.fromJson(Map<String, dynamic>.from(rawContext))
           : null,

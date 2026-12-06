@@ -58,6 +58,7 @@ class QuotaDrawer extends StatefulWidget {
   final VoidCallback? onOpenAutomations;
   final int enabledAutomationsCount;
   final bool isAutomationsOpen;
+  final VoidCallback? onOpenExtensions;
   final VoidCallback? onOpenArchivedSessions;
   final int archivedSessionsCount;
   final VoidCallback? onOpenSettings;
@@ -101,6 +102,7 @@ class QuotaDrawer extends StatefulWidget {
     this.onOpenAutomations,
     this.enabledAutomationsCount = 0,
     this.isAutomationsOpen = false,
+    this.onOpenExtensions,
     this.onOpenArchivedSessions,
     this.archivedSessionsCount = 0,
     this.onOpenSettings,
@@ -382,6 +384,47 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     );
   }
 
+  Widget _buildExtensionsEntryButton(BuildContext context) {
+    final isDark = widget.isDark;
+    final fg = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const ValueKey('sidebar_extensions_entry'),
+        onTap: () {
+          _closeIfDrawer(context);
+          widget.onOpenExtensions?.call();
+        },
+        child: SizedBox(
+          height: 34,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                Icon(Icons.extension_outlined, size: 16, color: fg),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '节点能力',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: fg,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildGroupBySwitcher(BuildContext context) {
     final runningCount = _collectAllEntries().where((e) => _isSessionRunning(e.session)).length;
     return Container(
@@ -638,7 +681,6 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     final recent7Start = todayStart.subtract(const Duration(days: 6));
 
     final running = <_DrawerSessionEntry>[];
-    final pinned = <_DrawerSessionEntry>[];
     final today = <_DrawerSessionEntry>[];
     final recent7 = <_DrawerSessionEntry>[];
     final older = <_DrawerSessionEntry>[];
@@ -646,8 +688,6 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     for (final entry in allEntries) {
       if (_isSessionRunning(entry.session)) {
         running.add(entry);
-      } else if (entry.session.isPinned) {
-        pinned.add(entry);
       } else {
         final t = entry.activityTime;
         if (t != null && !t.isBefore(todayStart)) {
@@ -660,19 +700,14 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
       }
     }
 
-    running.sort((a, b) {
-      final pinCmp = (b.session.isPinned ? 1 : 0).compareTo(a.session.isPinned ? 1 : 0);
-      return pinCmp != 0 ? pinCmp : _compareEntriesByRecency(a, b);
-    });
-    pinned.sort(_compareEntriesByRecency);
+    running.sort(_compareEntriesByRecency);
     today.sort(_compareEntriesByRecency);
     recent7.sort(_compareEntriesByRecency);
     older.sort(_compareEntriesByRecency);
 
-    final primary = Theme.of(context).colorScheme.primary;
     final green = AppColors.statusGreen(isDark);
     final olderDefaultExpanded =
-        (running.isEmpty && pinned.isEmpty && today.isEmpty && recent7.isEmpty) ||
+        (running.isEmpty && today.isEmpty && recent7.isEmpty) ||
             older.any((e) => e.session.id == widget.activeSessionId);
 
     final sections = <({
@@ -692,14 +727,6 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
             count: 1,
           ),
           items: running,
-          defaultExpanded: true,
-        ),
-      if (pinned.isNotEmpty)
-        (
-          key: 'pinned',
-          title: '已置顶 (${pinned.length})',
-          leading: Icon(Icons.push_pin_rounded, size: 12, color: primary),
-          items: pinned,
           defaultExpanded: true,
         ),
       if (today.isNotEmpty)
@@ -981,6 +1008,10 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 if (widget.onOpenAutomations != null) ...[
                   const SizedBox(height: 5),
                   _buildAutomationsEntryButton(context),
+                ],
+                if (widget.onOpenExtensions != null) ...[
+                  const SizedBox(height: 4),
+                  _buildExtensionsEntryButton(context),
                 ],
                 if (_isSearchExpanded || _searchQuery.isNotEmpty) ...[
                   const SizedBox(height: 6),

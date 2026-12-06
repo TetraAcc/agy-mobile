@@ -58,6 +58,7 @@ class HubState {
   final bool isLoadingQuota;
   final List<UploadedAttachment> pendingAttachments;
   final String selectedMode;
+  final String selectedEffort;
   final String selectedModel;
   final List<OfficialModelOption> availableModels;
   final String activeSessionModel;
@@ -68,6 +69,7 @@ class HubState {
   final List<ToolApprovalItem> pendingApprovals;
   final Set<String> resolvingApprovalIds;
   final bool supportsToolApproval;
+  final bool supportsRewind;
   final ContextWindowUsage? contextWindow;
   final List<OfflineOutboxItem> offlineOutbox;
   final bool isFlushingOutbox;
@@ -100,6 +102,7 @@ class HubState {
     this.isLoadingQuota = false,
     this.pendingAttachments = const [],
     this.selectedMode = 'auto',
+    this.selectedEffort = 'default',
     this.selectedModel = 'gemini-4-neon-high',
     this.availableModels = kAllOfficialModels,
     this.activeSessionModel = '',
@@ -110,6 +113,7 @@ class HubState {
     this.pendingApprovals = const [],
     this.resolvingApprovalIds = const {},
     this.supportsToolApproval = true,
+    this.supportsRewind = false,
     this.contextWindow,
     this.offlineOutbox = const [],
     this.isFlushingOutbox = false,
@@ -183,6 +187,7 @@ class HubState {
     bool? isLoadingQuota,
     List<UploadedAttachment>? pendingAttachments,
     String? selectedMode,
+    String? selectedEffort,
     String? selectedModel,
     List<OfficialModelOption>? availableModels,
     String? activeSessionModel,
@@ -197,6 +202,7 @@ class HubState {
     bool clearPendingApprovals = false,
     Set<String>? resolvingApprovalIds,
     bool? supportsToolApproval,
+    bool? supportsRewind,
     ContextWindowUsage? contextWindow,
     bool clearContextWindow = false,
     List<OfflineOutboxItem>? offlineOutbox,
@@ -232,6 +238,7 @@ class HubState {
       isLoadingQuota: isLoadingQuota ?? this.isLoadingQuota,
       pendingAttachments: pendingAttachments ?? this.pendingAttachments,
       selectedMode: selectedMode ?? this.selectedMode,
+      selectedEffort: selectedEffort ?? this.selectedEffort,
       selectedModel: selectedModel ?? this.selectedModel,
       availableModels: availableModels ?? this.availableModels,
       activeSessionModel: activeSessionModel ?? this.activeSessionModel,
@@ -245,6 +252,7 @@ class HubState {
           ? const {}
           : (resolvingApprovalIds ?? this.resolvingApprovalIds),
       supportsToolApproval: supportsToolApproval ?? this.supportsToolApproval,
+      supportsRewind: supportsRewind ?? this.supportsRewind,
       contextWindow: clearContextWindow ? null : (contextWindow ?? this.contextWindow),
       offlineOutbox: offlineOutbox ?? this.offlineOutbox,
       isFlushingOutbox: isFlushingOutbox ?? this.isFlushingOutbox,
@@ -535,6 +543,7 @@ class HubController extends Notifier<HubState> {
       clearSessionQueue: true,
       clearPendingApprovals: true,
       supportsToolApproval: true,
+      supportsRewind: false,
       clearContextWindow: true,
       isShowingCachedData: cachedSession != null && cachedSession.messages.isNotEmpty,
       activeCacheUpdatedAt: cachedSession?.updatedAt,
@@ -949,6 +958,7 @@ class HubController extends Notifier<HubState> {
         pendingApprovals: page.pendingApprovals,
         resolvingApprovalIds: _pruneResolvingIds(page.pendingApprovals),
         supportsToolApproval: page.supportsToolApproval,
+        supportsRewind: page.supportsRewind,
         contextWindow: page.contextWindow ?? state.contextWindow,
         isShowingCachedData: false,
         clearActiveCacheUpdatedAt: true,
@@ -1171,6 +1181,7 @@ class HubController extends Notifier<HubState> {
       clearSessionQueue: true,
       clearPendingApprovals: true,
       supportsToolApproval: true,
+      supportsRewind: false,
       clearContextWindow: true,
       isLoadingMessages: !hasCached,
       isShowingCachedData: hasCached,
@@ -1205,6 +1216,7 @@ class HubController extends Notifier<HubState> {
         pendingApprovals: page.pendingApprovals,
         resolvingApprovalIds: _pruneResolvingIds(page.pendingApprovals),
         supportsToolApproval: page.supportsToolApproval,
+        supportsRewind: page.supportsRewind,
         contextWindow: page.contextWindow ?? state.contextWindow,
         isShowingCachedData: false,
         clearActiveCacheUpdatedAt: true,
@@ -1515,6 +1527,8 @@ class HubController extends Notifier<HubState> {
           sid,
           content: finalText,
           model: modelToSend,
+          mode: state.selectedMode,
+          effort: state.selectedEffort,
           deliveryMode: 'queue',
         );
         if (!res.ok) {
@@ -1604,6 +1618,8 @@ class HubController extends Notifier<HubState> {
                 sid,
                 content: finalText,
                 model: modelToSend,
+                mode: state.selectedMode,
+                effort: state.selectedEffort,
                 deliveryMode: 'immediate',
                 interrupt: interrupt,
               );
@@ -2093,6 +2109,7 @@ class HubController extends Notifier<HubState> {
         content: content,
         model: model,
         mode: mode,
+        effort: state.selectedEffort,
         workspacePath: workspacePath,
         rootId: rootId,
       );
@@ -2207,6 +2224,7 @@ class HubController extends Notifier<HubState> {
         pendingApprovals: page.pendingApprovals,
         resolvingApprovalIds: _pruneResolvingIds(page.pendingApprovals),
         supportsToolApproval: page.supportsToolApproval,
+        supportsRewind: page.supportsRewind,
         contextWindow: page.contextWindow ?? state.contextWindow,
       );
       _schedulePersistActiveSessionCache(immediate: true);
@@ -2541,6 +2559,65 @@ class HubController extends Notifier<HubState> {
     }
   }
 
+  List<OfficialModelOption> _syncModelsWithQuota(
+    List<OfficialModelOption> models,
+    QuotaData? quota,
+  ) {
+    if (quota == null || quota.groups.isEmpty || models.isEmpty) return models;
+
+    double? geminiRem;
+    String geminiReset = '';
+    double? thirdPartyRem;
+    String thirdPartyReset = '';
+
+    for (final g in quota.groups) {
+      final nameLow = g.displayName.toLowerCase();
+      final isClaudeGroup = nameLow.contains('claude') || nameLow.contains('gpt') || nameLow.contains('3p');
+      final isGeminiGroup = nameLow.contains('gemini');
+      if (!isClaudeGroup && !isGeminiGroup) continue;
+
+      double? effectiveRem;
+      String effectiveReset = '';
+      for (final b in g.buckets) {
+        final rem = b.remainingFraction;
+        if (effectiveRem == null || rem < effectiveRem) {
+          effectiveRem = rem;
+          effectiveReset = b.resetTime;
+        }
+      }
+      if (effectiveRem == null) continue;
+      if (isClaudeGroup) {
+        thirdPartyRem = effectiveRem;
+        thirdPartyReset = effectiveReset;
+      } else if (isGeminiGroup) {
+        geminiRem = effectiveRem;
+        geminiReset = effectiveReset;
+      }
+    }
+
+    if (geminiRem == null && thirdPartyRem == null) return models;
+
+    return models.map((m) {
+      final grp = m.group.toLowerCase();
+      final isThirdParty = grp == 'claude' || grp == 'gpt';
+      final isGemini = grp == 'gemini' || grp == 'orchestrator';
+      final targetRem = isThirdParty ? thirdPartyRem : (isGemini ? geminiRem : null);
+      final targetReset = isThirdParty ? thirdPartyReset : (isGemini ? geminiReset : '');
+      if (targetRem == null) return m;
+      return OfficialModelOption(
+        id: m.id,
+        displayName: m.displayName,
+        group: m.group,
+        thinkingBadge: m.thinkingBadge,
+        icon: m.icon,
+        iconUrl: m.iconUrl,
+        remainingFraction: targetRem,
+        resetTime: targetReset.isNotEmpty ? targetReset : m.resetTime,
+        isDefault: m.isDefault,
+      );
+    }).toList();
+  }
+
   Future<String?> fetchQuota({bool force = false}) async {
     final nodeId = state.selectedNodeId;
     if (nodeId.isEmpty) return '未选择节点';
@@ -2548,7 +2625,12 @@ class HubController extends Notifier<HubState> {
     try {
       final quota = await _api.getQuota(nodeId, force: force);
       if (_disposed || state.selectedNodeId != nodeId) return null;
-      state = state.copyWith(quota: quota, isLoadingQuota: false);
+      final syncedModels = _syncModelsWithQuota(state.availableModels, quota);
+      state = state.copyWith(
+        quota: quota,
+        availableModels: syncedModels,
+        isLoadingQuota: false,
+      );
       return null;
     } catch (e) {
       if (_disposed) return null;
@@ -2570,7 +2652,7 @@ class HubController extends Notifier<HubState> {
         nextSelected = res.defaultModel.isNotEmpty ? res.defaultModel : res.models.first.id;
       }
       state = state.copyWith(
-        availableModels: res.models,
+        availableModels: _syncModelsWithQuota(res.models, state.quota),
         selectedModel: nextSelected,
       );
     } catch (_) {
@@ -2633,6 +2715,49 @@ class HubController extends Notifier<HubState> {
     final clean = mode.trim();
     if (clean.isNotEmpty) {
       state = state.copyWith(selectedMode: clean);
+    }
+  }
+
+  void setSelectedEffort(String effort) {
+    final clean = effort.trim().toLowerCase();
+    if (clean.isNotEmpty) {
+      state = state.copyWith(selectedEffort: clean);
+    }
+  }
+
+  Future<RevertPreviewData> getRevertPreview(int stepIndex) async {
+    final nodeId = state.selectedNodeId;
+    final sid = state.activeSessionId;
+    if (nodeId.isEmpty || sid.isEmpty) {
+      return const RevertPreviewData(ok: false, supported: false, message: '未选择有效会话');
+    }
+    try {
+      return await _api.getRevertPreview(nodeId, sid, stepIndex: stepIndex);
+    } catch (e) {
+      return RevertPreviewData(ok: false, supported: true, message: '获取回退预览失败: $e');
+    }
+  }
+
+  Future<String?> revertSessionToStep(int stepIndex, {bool conversationOnly = true}) async {
+    final nodeId = state.selectedNodeId;
+    final sid = state.activeSessionId;
+    if (nodeId.isEmpty || sid.isEmpty) return '未选择有效会话';
+    try {
+      final (ok, msg) = await _api.revertSessionToStep(
+        nodeId,
+        sid,
+        stepIndex: stepIndex,
+        conversationOnly: conversationOnly,
+      );
+      if (!ok) {
+        return msg.isNotEmpty ? msg : '回退失败';
+      }
+      await _syncActiveSessionSilent(ensureSubscribed: true);
+      unawaited(refreshSessionChanges());
+      unawaited(refreshSessionTree(autoSelectFirst: false));
+      return null;
+    } catch (e) {
+      return '回退失败: $e';
     }
   }
 

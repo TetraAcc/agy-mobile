@@ -277,20 +277,17 @@ TurnProcessInfo computeTurnProcessInfo(
 
     if (stepIndices.isNotEmpty && (hasThinkingOrTools || hasInteraction)) {
       intermediateIndices.addAll(stepIndices);
-      // Keep the active running turn expanded live in the chat stream; fold only after completion.
-      if (!isLiveTailTurn) {
-        final group = TurnProcessGroup(
-          leadIdx: stepIndices.first,
-          stepIndices: List<int>.unmodifiable(stepIndices),
-          totalToolCalls: totalToolCalls,
-          previewText: _buildProcessPreview(messages, stepIndices),
-          isLiveTurn: false,
-          forceExpanded: hasInteraction,
-        );
-        groupsByLeadIdx[group.leadIdx] = group;
-        for (final idx in stepIndices) {
-          groupsByMsgIdx[idx] = group;
-        }
+      final group = TurnProcessGroup(
+        leadIdx: stepIndices.first,
+        stepIndices: List<int>.unmodifiable(stepIndices),
+        totalToolCalls: totalToolCalls,
+        previewText: _buildProcessPreview(messages, stepIndices),
+        isLiveTurn: isLiveTailTurn,
+        forceExpanded: hasInteraction,
+      );
+      groupsByLeadIdx[group.leadIdx] = group;
+      for (final idx in stepIndices) {
+        groupsByMsgIdx[idx] = group;
       }
     }
 

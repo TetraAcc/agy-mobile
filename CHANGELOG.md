@@ -8,6 +8,34 @@
 
 ---
 
+## [2.5.0] - 2026-12-06
+
+### Added
+- **官方模型矢量图标与精简短名**：
+  - 新增 `ModelBrandIcon` 矢量绘制组件，替换原有的 Emoji 图标，清晰呈现 Gemini 四色星标、Claude 星芒与 GPT 图标；
+  - 底栏模型胶囊切换为精简短名（如 `Neon`、`Carbon`、`Opus 5.5`、`Pro 3.1`），不挤占手机端空间，列表内保留完整官方名称。
+- **会话内执行模式与思考强度控制（含 Orchestrator）**：
+  - 将「执行模式（自动 / 接受编辑 / 规划模式）」与「思考强度（默认 / 低 / 中 / 高 / 最高）」整合进模型选择面板顶部，不新增底栏按钮；
+  - 后端 `IdeEngineProvider`（`thinkingLevel` / `conversationalPlannerMode`）与 `CliEngineProvider`（`--mode` / `--effort`）双端透传。
+- **`@` 提及联想与 `/` 斜杠工作流菜单**：
+  - 输入框输入 `@` 自动联想本轮变更文件、工作区文件与历史会话；
+  - 输入框开头输入 `/` 自动弹出精选斜杠工作流（`/grill-me` 访谈对齐、`/learn`、`/plan`、`/goal`、`/review`），点击即展开。
+- **IDE 原生 `/rewind` 对话回退**：
+  - 接入 `GetRevertPreview` 与 `RevertToCascadeStep`，支持在消息操作栏点击「回退」预览受影响代码文件，并自由选择「仅回退对话（保留代码）」或「回退对话并撤回代码修改」。
+- **节点能力面板与原生远程 OAuth 登录**：
+  - 侧边栏新增「节点能力」入口，查看当前节点实时 MCP 状态/工具数（IDE 端支持开关与刷新重连）、已装插件及可搜索 Skills；
+  - 新增统一远程 OAuth 授权流程（MCP 粘贴授权码模式 + Google Workspace 插件严格受限 `127.0.0.1/callback` 安全转发），并同步接入聊天 `<plugin-card>` 富显示卡片的「远程登录授权」按钮。
+- **私有仓库自更新支持**：
+  - `NodeSelfUpdater` 支持通过 `AGY_GITHUB_TOKEN` / `GITHUB_TOKEN` 环境变量注入临时 HTTP Basic 认证头拉取私有仓库更新，为仓库转 Private 后继续远程自更新铺路。
+
+### Fixed
+- 修复模型选择器内 Claude 配额不随抽屉刷新同步（`GetCascadeModelConfigData` 返回陈旧 100%）的问题，改为实时对齐抽屉真实配额（`GetUserStatus`）。
+- Markdown 多列表格改用 `IntrinsicColumnWidth()` 与横向滚动条，修复手机端竖排挤压不可读的问题。
+- 执行过程折叠卡片在运行中也默认折叠（保留点击展开与交互提问自动展开），避免过程步骤刷屏。
+- 侧栏「按活跃」视图移除「已置顶」分组（置顶仅在「按项目」视图生效）；上下文圆环 `/compact` 入口限定仅 CLI 节点展示。
+
+---
+
 ## [2.4.8] - 2026-12-06
 
 ### Added

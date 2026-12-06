@@ -35,6 +35,9 @@ class MessageCard extends StatelessWidget {
   final bool showFooterMeta;
   final bool isProcessStep;
 
+  final VoidCallback? onRewindHere;
+  final Future<bool> Function(PluginCardInfo info)? onRemotePluginSignIn;
+
   const MessageCard({
     super.key,
     required this.msg,
@@ -59,6 +62,8 @@ class MessageCard extends StatelessWidget {
     this.isFocusedSearchMatch = false,
     this.showFooterMeta = true,
     this.isProcessStep = false,
+    this.onRewindHere,
+    this.onRemotePluginSignIn,
   });
 
   List<AskQuestionItem> get _askQuestions {
@@ -228,6 +233,7 @@ class MessageCard extends StatelessWidget {
               isDark: isDark,
               nodeName: nodeName,
               onQuickReply: onSubmitQuickReply,
+              onRemoteSignIn: onRemotePluginSignIn,
             ),
           for (final embed in agentEmbeds)
             AgentEmbedCard(
@@ -364,11 +370,25 @@ class MessageCard extends StatelessWidget {
                       if (hasLeftMeta)
                         Flexible(child: leftMeta),
                       if (hasLeftMeta) const SizedBox(width: 8),
-                      _miniActionButton(
-                        icon: Icons.copy_rounded,
-                        label: '复制 Markdown',
-                        color: mutedColor,
-                        onTap: () => _copyMessage(context, msg.content),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (onRewindHere != null) ...[
+                            _miniActionButton(
+                              icon: Icons.undo_rounded,
+                              label: '回退',
+                              color: mutedColor,
+                              onTap: onRewindHere!,
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          _miniActionButton(
+                            icon: Icons.copy_rounded,
+                            label: '复制 Markdown',
+                            color: mutedColor,
+                            onTap: () => _copyMessage(context, msg.content),
+                          ),
+                        ],
                       ),
                     ],
                   ),

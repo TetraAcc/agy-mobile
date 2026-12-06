@@ -82,6 +82,8 @@ class FakeEngineProvider(BaseEngineProvider):
         content: str,
         model: str | None = None,
         workspace_path: str | None = None,
+        mode: str | None = None,
+        effort: str | None = None,
     ) -> ActionAckResponse:
         sid = self.validate_session_id(session_id)
         self.sent_messages.append(
@@ -95,6 +97,7 @@ class FakeEngineProvider(BaseEngineProvider):
         model: str | None = None,
         mode: str = "auto",
         workspace_path: str | None = None,
+        effort: str | None = None,
     ) -> CreateSessionResponse:
         new_id = "11111111-1111-4111-8111-111111111199"
         self.created_sessions.append(

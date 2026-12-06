@@ -23,6 +23,7 @@ import '../../core/utils/search_highlight_utils.dart';
 import '../../models/models.dart';
 import '../auth/auth_controller.dart';
 import '../automations/automations_panel.dart';
+import '../chat/at_mention_bar.dart';
 import '../chat/bottom_input_bar.dart';
 import '../chat/chat_scroll_policy.dart';
 import '../chat/context_menu_sheet.dart';
@@ -30,8 +31,10 @@ import '../chat/message_card.dart';
 import '../chat/model_picker_sheet.dart';
 import '../chat/offline_outbox_bar.dart';
 import '../chat/quick_commands_sheet.dart';
+import '../chat/rewind_sheet.dart';
 import '../chat/session_queue_bar.dart';
 import '../chat/session_steps_bar.dart';
+import '../chat/slash_command_bar.dart';
 import '../chat/tool_approval_card.dart';
 import '../sessions/archived_sessions_dialog.dart';
 import '../sessions/quota_drawer.dart';
@@ -39,6 +42,8 @@ import '../settings/settings_view.dart';
 import '../workspace/btw_panel.dart';
 import '../workspace/change_review_sheet.dart';
 import '../workspace/file_viewer_sheet.dart';
+import '../workspace/node_extensions_sheet.dart';
+import '../workspace/remote_oauth_dialog.dart';
 import '../workspace/session_artifacts_sheet.dart';
 import '../workspace/session_changes_bar.dart';
 import '../workspace/terminal_panel.dart';
@@ -133,6 +138,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   final Map<String, List<BtwMessageItem>> _btwHistoryByKey = <String, List<BtwMessageItem>>{};
   final Set<String> _btwBusyKeys = <String>{};
   final Map<String, ({bool isAtBottom, double offset})> _sessionScrollMemory = {};
+  String _mentionCategory = 'all';
+  int _dismissedMentionAnchor = -1;
+  bool _dismissedSlashMenu = false;
+  String _mentionFilesCacheKey = '';
+  List<String> _mentionFilesCache = const [];
+  bool _loadingMentionFiles = false;
 
   List<ReviewCommentItem> _commentsForSession(String sessionId) {
     if (sessionId.isEmpty || sessionId != _commentSessionId) return const [];
@@ -1111,6 +1122,204 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     );
   }
 
+  Future<void> _ensureMentionWorkspaceFiles(HubState hubState) async {
+    final nodeId = hubState.selectedNodeId;
+    final rootId = hubState.activeRootId.isNotEmpty ? hubState.activeRootId : 'scratch';
+    final cacheKey = '$nodeId::$rootId';
+    if (nodeId.isEmpty || _loadingMentionFiles || _mentionFilesCacheKey == cacheKey) {
+      return;
+    }
+    _loadingMentionFiles = true;
+    try {
+      final api = ref.read(apiClientProvider);
+      final tree = await api.getFileTree(nodeId, rootId);
+      final collected = <String>[];
+      for (final entry in tree.items) {
+        if (entry.path.isNotEmpty) {
+          collected.add(entry.path);
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _mentionFilesCacheKey = cacheKey;
+        _mentionFilesCache = collected;
+      });
+    } catch (_) {
+      // Non-fatal: still show session changes & recent sessions
+    } finally {
+      _loadingMentionFiles = false;
+    }
+  }
+
+  Widget _buildAtMentionPopup({
+    required TextEditingValue val,
+    required HubState hubState,
+    required bool isDark,
+  }) {
+    if (hubState.selectedNodeId.isEmpty || !hubState.canWrite) {
+      return const SizedBox.shrink();
+    }
+    final sel = val.selection;
+    final cursor = (sel.isValid && sel.baseOffset >= 0 && sel.baseOffset <= val.text.length)
+        ? sel.baseOffset
+        : val.text.length;
+    final prefix = val.text.substring(0, cursor);
+
+    // Leading "/" slash command workflow menu
+    final slashMatch = RegExp(r'^/([a-zA-Z0-9_-]{0,24})$').firstMatch(prefix.trimLeft());
+    if (slashMatch != null && !prefix.contains('\n')) {
+      if (!_dismissedSlashMenu) {
+        final sq = (slashMatch.group(1) ?? '').toLowerCase();
+        final matched = kBuiltinSlashCommands
+            .where((c) =>
+                sq.isEmpty ||
+                c.command.substring(1).toLowerCase().contains(sq) ||
+                c.title.toLowerCase().contains(sq))
+            .toList();
+        if (matched.isNotEmpty) {
+          return SlashCommandPopup(
+            isDark: isDark,
+            query: sq,
+            items: matched,
+            onDismiss: () => setState(() => _dismissedSlashMenu = true),
+            onSelect: (cmd) {
+              final nextText = cmd.expandedPrompt;
+              _inputController.value = TextEditingValue(
+                text: nextText,
+                selection: TextSelection.collapsed(offset: nextText.length),
+              );
+            },
+          );
+        }
+      }
+    } else if (_dismissedSlashMenu) {
+      _dismissedSlashMenu = false;
+    }
+
+    final match = RegExp(r'(?:^|\s)@([^\s@]{0,60})$').firstMatch(prefix);
+    if (match == null) {
+      _dismissedMentionAnchor = -1;
+      return const SizedBox.shrink();
+    }
+    final atOffset = prefix.lastIndexOf('@');
+    if (atOffset < 0 || atOffset == _dismissedMentionAnchor) {
+      return const SizedBox.shrink();
+    }
+    final query = (match.group(1) ?? '').trim();
+    final qLow = query.toLowerCase();
+
+    unawaited(_ensureMentionWorkspaceFiles(hubState));
+
+    final candidates = <AtMentionCandidate>[];
+    final seenPaths = <String>{};
+
+    if (_mentionCategory == 'all' || _mentionCategory == 'file') {
+      for (final f in hubState.sessionChanges.files) {
+        final p = f.filePath.trim();
+        if (p.isEmpty || !seenPaths.add(p)) continue;
+        if (qLow.isEmpty || p.toLowerCase().contains(qLow)) {
+          final norm = p.replaceAll('\\', '/');
+          final base = norm.split('/').last;
+          candidates.add(AtMentionCandidate(
+            category: 'file',
+            title: base,
+            subtitle: '本轮变更',
+            insertText: '@$p',
+          ));
+        }
+      }
+      for (final p in _mentionFilesCache) {
+        if (!seenPaths.add(p)) continue;
+        if (qLow.isEmpty || p.toLowerCase().contains(qLow)) {
+          final norm = p.replaceAll('\\', '/');
+          final parts = norm.split('/');
+          final base = parts.last;
+          final dir = parts.length > 1 ? parts.sublist(0, parts.length - 1).join('/') : '';
+          candidates.add(AtMentionCandidate(
+            category: 'file',
+            title: base,
+            subtitle: dir,
+            insertText: '@$p',
+          ));
+        }
+      }
+    }
+
+    if (_mentionCategory == 'all' || _mentionCategory == 'session') {
+      final allSessions = <(SessionItem, String)>[
+        for (final s in hubState.generalSessions) (s, '历史会话'),
+        for (final entry in hubState.projects.entries)
+          for (final s in entry.value) (s, entry.key),
+      ];
+      final seenSids = <String>{};
+      for (final (s, projLabel) in allSessions) {
+        if (s.id == hubState.activeSessionId || !seenSids.add(s.id)) continue;
+        final title = s.title.trim().isNotEmpty ? s.title.trim() : s.id;
+        if (qLow.isEmpty ||
+            title.toLowerCase().contains(qLow) ||
+            s.id.toLowerCase().contains(qLow)) {
+          candidates.add(AtMentionCandidate(
+            category: 'session',
+            title: title,
+            subtitle: projLabel,
+            insertText: '@session:${s.id}',
+          ));
+        }
+      }
+    }
+
+    final limited = candidates.take(12).toList();
+    return AtMentionPopup(
+      isDark: isDark,
+      query: query,
+      selectedCategory: _mentionCategory,
+      onCategoryChanged: (cat) => setState(() => _mentionCategory = cat),
+      items: limited,
+      onDismiss: () => setState(() => _dismissedMentionAnchor = atOffset),
+      onSelect: (item) {
+        final before = val.text.substring(0, atOffset);
+        final after = val.text.substring(cursor);
+        final inserted = '${item.insertText} ';
+        final nextText = '$before$inserted$after';
+        final nextCursor = before.length + inserted.length;
+        _inputController.value = TextEditingValue(
+          text: nextText,
+          selection: TextSelection.collapsed(offset: nextCursor),
+        );
+      },
+    );
+  }
+
+  void _showNodeExtensions(HubState hubState, HubController hubNotifier, bool isDark) {
+    final nodeId = hubState.selectedNodeId;
+    if (nodeId.isEmpty) return;
+    final api = ref.read(apiClientProvider);
+    final nodeName = hubState.currentNode?.name ?? nodeId;
+    showNodeExtensionsSheet(
+      context,
+      isDark: isDark,
+      nodeName: nodeName,
+      canWrite: hubState.canWrite,
+      loadExtensions: () => api.getNodeExtensions(nodeId),
+      onToggleMcp: (serverName, enabled) =>
+          api.toggleNodeMcp(nodeId, serverName: serverName, enabled: enabled),
+      onRefreshMcp: () => api.refreshNodeMcp(nodeId),
+      onStartOAuth: ({required String name, required String targetType}) =>
+          api.startNodeRemoteOAuth(nodeId, name: name, targetType: targetType),
+      onCompleteOAuth: ({
+        required String name,
+        required String targetType,
+        required String codeOrUrl,
+      }) =>
+          api.completeNodeRemoteOAuth(
+        nodeId,
+        name: name,
+        targetType: targetType,
+        codeOrUrl: codeOrUrl,
+      ),
+    );
+  }
+
   void _showModelPicker(HubState hubState, HubController hubNotifier, bool isDark) {
     unawaited(hubNotifier.fetchModels());
     showModalBottomSheet<void>(
@@ -1127,6 +1336,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             models: models,
             activeModel: liveState.effectiveSessionModel,
             pendingModel: liveState.pendingSwitchModel,
+            selectedMode: liveState.selectedMode,
+            onSelectMode: (mode) => hubNotifier.setSelectedMode(mode),
+            selectedEffort: liveState.selectedEffort,
+            onSelectEffort: (effort) => hubNotifier.setSelectedEffort(effort),
             onSelectModel: (selectedId) {
               hubNotifier.setSessionPendingModel(selectedId);
               if (selectedId == null ||
@@ -2531,6 +2744,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       onOpenAutomations: () {
         setState(() => _showAutomationsView = true);
       },
+      onOpenExtensions: hubState.selectedNodeId.isNotEmpty
+          ? () => _showNodeExtensions(hubState, hubNotifier, isDark)
+          : null,
       enabledAutomationsCount: _enabledAutomationsCount,
       isAutomationsOpen: _showAutomationsView,
       onOpenArchivedSessions: _showArchivedSessionsDialog,
@@ -3419,6 +3635,38 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                               onOpenToolDetail: _openToolDetail,
                                               onSubmitQuickReply:
                                                   hubState.canWrite ? _submitAskQuestionReply : null,
+                                              onRemotePluginSignIn: (hubState.canWrite &&
+                                                      hubState.selectedNodeId.isNotEmpty)
+                                                  ? (pluginInfo) async {
+                                                      final nodeId = hubState.selectedNodeId;
+                                                      final api = ref.read(apiClientProvider);
+                                                      final ok = await showRemoteOAuthDialog(
+                                                        context,
+                                                        isDark: isDark,
+                                                        title: pluginInfo.displayName,
+                                                        onStartOAuth: () => api.startNodeRemoteOAuth(
+                                                          nodeId,
+                                                          name: pluginInfo.catalogId,
+                                                          targetType: 'auto',
+                                                        ),
+                                                        onCompleteOAuth: ({
+                                                          required String targetType,
+                                                          required String resolvedName,
+                                                          required String codeOrUrl,
+                                                        }) =>
+                                                            api.completeNodeRemoteOAuth(
+                                                          nodeId,
+                                                          name: resolvedName,
+                                                          targetType: targetType,
+                                                          codeOrUrl: codeOrUrl,
+                                                        ),
+                                                      );
+                                                      if (ok && mounted) {
+                                                        _showSnack('已完成 ${pluginInfo.displayName} 远程授权');
+                                                      }
+                                                      return ok;
+                                                    }
+                                                  : null,
                                               turnChanges: targetTurnChanges,
                                               turnDuration: turnDurationsByMsgIdx[targetIdx],
                                               modelLabel: targetMsg.model.isNotEmpty
@@ -3451,6 +3699,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                                         ),
                                                         initialScope: 'turn',
                                                       ),
+                                              onRewindHere: (hubState.supportsRewind &&
+                                                      hubState.canWrite &&
+                                                      !isProcessStep &&
+                                                      targetMsg.stepIndex >= 0)
+                                                  ? () => showRewindSheet(
+                                                        context,
+                                                        isDark: isDark,
+                                                        stepIndex: targetMsg.stepIndex,
+                                                        messagePreview: targetMsg.content,
+                                                        trailingCount:
+                                                            (hubState.messages.length - 1 - targetIdx)
+                                                                .clamp(0, 9999),
+                                                        loadPreview: () =>
+                                                            hubNotifier.getRevertPreview(targetMsg.stepIndex),
+                                                        onConfirm: (conversationOnly) async {
+                                                          final err = await hubNotifier.revertSessionToStep(
+                                                            targetMsg.stepIndex,
+                                                            conversationOnly: conversationOnly,
+                                                          );
+                                                          if (err == null && mounted) {
+                                                            _showSnack(
+                                                              conversationOnly
+                                                                  ? '已回退对话（保留当前代码）'
+                                                                  : '已回退对话并撤回代码修改',
+                                                            );
+                                                          }
+                                                          return err;
+                                                        },
+                                                      )
+                                                  : null,
                                             ),
                                           );
                                         }
@@ -3683,6 +3961,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     onClearAll: () => hubNotifier.clearActiveOfflineOutbox(),
                   )
                 : null,
+            mentionBar: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _inputController,
+              builder: (_, val, __) => _buildAtMentionPopup(
+                val: val,
+                hubState: hubState,
+                isDark: isDark,
+              ),
+            ),
             pendingAttachments: hubState.pendingAttachments,
             onRemoveAttachment: (idx) => hubNotifier.removePendingAttachment(idx),
             onShowAddContext: () {
@@ -3705,11 +3991,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             onStopTask: _handleStopTask,
             onInsertRichContent: _onPickedLocalFile,
             activeModelLabel: hubState.effectiveSessionModel.isNotEmpty
-                ? formatModelDisplayName(
+                ? formatCompactModelName(
                     hubState.effectiveSessionModel,
                     hubState.availableModels,
                   )
                 : '',
+            activeModelBrand: hubState.effectiveSessionModel.isNotEmpty
+                ? inferModelBrand(
+                    hubState.effectiveSessionModel,
+                    hubState.availableModels,
+                  )
+                : '',
+            isOrchestratorModel: hubState.effectiveSessionModel.isNotEmpty &&
+                isOrchestratorModel(
+                  hubState.effectiveSessionModel,
+                  hubState.availableModels,
+                ),
+            activeModeBadge:
+                hubState.selectedMode != 'auto' ? formatModeShortLabel(hubState.selectedMode) : '',
+            activeEffortBadge:
+                hubState.selectedEffort != 'default' ? formatEffortShortLabel(hubState.selectedEffort) : '',
             isModelSwitchPending: hubState.hasPendingModelSwitch,
             onPickModel: (hubState.selectedNodeId.isNotEmpty && hubState.canWrite)
                 ? () => _showModelPicker(hubState, hubNotifier, isDark)
@@ -3717,7 +4018,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             contextWindow: hubState.contextWindow,
             onRunCompact: (hubState.selectedNodeId.isNotEmpty &&
                     hubState.activeSessionId.isNotEmpty &&
-                    hubState.canWrite)
+                    hubState.canWrite &&
+                    hubState.currentNode?.engine == 'cli')
                 ? () async {
                     final err = await hubNotifier.sendMessage('/compact');
                     if (!mounted) return;

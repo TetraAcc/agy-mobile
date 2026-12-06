@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import os
 import re
@@ -79,9 +80,21 @@ class NodeSelfUpdater:
         self._exit_callback = exit_callback or (lambda: os._exit(0))
         self._lock = asyncio.Lock()
 
+    @staticmethod
+    def _github_auth_git_prefix(args: list[str]) -> list[str]:
+        """Inject ephemeral Basic auth header for private GitHub repos when token env is configured."""
+        token = (os.environ.get("AGY_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+        if not token:
+            return []
+        if not any(a in ("fetch", "pull", "ls-remote", "clone") for a in args):
+            return []
+        encoded = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+        return ["-c", f"http.https://github.com/.extraheader=AUTHORIZATION: basic {encoded}"]
+
     def _run_git(self, args: list[str], timeout: float = 25.0) -> subprocess.CompletedProcess[str]:
+        auth_prefix = self._github_auth_git_prefix(args)
         return subprocess.run(
-            ["git", *args],
+            ["git", *auth_prefix, *args],
             cwd=str(self.repo_dir),
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
             capture_output=True,
