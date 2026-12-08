@@ -6,6 +6,7 @@ export 'host_node.dart';
 export 'node_extensions.dart';
 export 'official_model.dart';
 export 'quota_models.dart';
+export 'search_models.dart';
 export 'session_changes.dart';
 export 'session_item.dart';
 export 'tool_approval.dart';

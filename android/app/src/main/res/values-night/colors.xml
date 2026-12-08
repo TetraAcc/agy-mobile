@@ -1,4 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="launch_bg">#111113</color>
+    <color name="widget_bg">#13171D</color>
+    <color name="widget_subcard">#1B212A</color>
+    <color name="widget_border">#18FFFFFF</color>
+    <color name="widget_divider">#14FFFFFF</color>
+    <color name="widget_text_primary">#F1F5F9</color>
+    <color name="widget_text_secondary">#CBD5E1</color>
+    <color name="widget_text_tertiary">#94A3B8</color>
+    <color name="widget_accent">#52D1A0</color>
+    <color name="widget_accent_soft">#2452D1A0</color>
+    <color name="widget_today_text">#08120D</color>
+    <color name="widget_blue">#38BDF8</color>
+    <color name="widget_amber">#F59E0B</color>
+    <color name="widget_gray">#64748B</color>
+    <color name="widget_progress_track">#18FFFFFF</color>
 </resources>

@@ -191,6 +191,7 @@ class FakeApiClient extends ApiClient {
     String nodeId,
     String sessionId, {
     int? beforeStep,
+    int? includeStep,
     int limit = 60,
   }) async {
     if (beforeStep == 10) {

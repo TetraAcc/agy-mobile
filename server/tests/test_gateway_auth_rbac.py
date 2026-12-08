@@ -361,3 +361,114 @@ def test_native_app_refresh_does_not_rotate_and_survives_web_reuse_revocation(tm
         client.cookies.clear()
         assert client.post("/api/v2/auth/refresh", json={"refresh_token": native_rt}).status_code == 401
     db.close()
+
+
+def test_gateway_default_github_repo_and_token_header(tmp_path: Path, monkeypatch) -> None:
+    import httpx
+
+    cfg = GatewayConfig(signing_secret=TEST_SIGNING_SECRET, internal_secret=TEST_INTERNAL_SECRET, nodes={})
+    assert cfg.github_repo == "TetraAcc/agy-mobile"
+
+    db = HubDatabase(tmp_path / "hub_gh.db")
+    db.create_user(
+        username="tetra",
+        password="TetraPassword!123",
+        display_name="Tetra",
+        role="admin",
+        default_node="deck",
+    )
+
+    seen_auth: list[str] = []
+
+    def _gh_handler(request: httpx.Request) -> httpx.Response:
+        seen_auth.append(request.headers.get("authorization", ""))
+        assert "/repos/TetraAcc/agy-mobile/releases/latest" in str(request.url)
+        return httpx.Response(200, json={"tag_name": "v2.5.1", "assets": []})
+
+    monkeypatch.setenv("AGY_GITHUB_TOKEN", "ghp_test_token_123")
+    gh_client = httpx.AsyncClient(transport=httpx.MockTransport(_gh_handler))
+    app = create_gateway_app(cfg, db=db, enable_monitor=False, release_http_client=gh_client)
+    with TestClient(app) as client:
+        login = client.post("/api/v2/auth/login", json={"username": "tetra", "password": "TetraPassword!123"})
+        hdr = {"Authorization": f"Bearer {login.json()['tokens']['access_token']}"}
+        resp = client.get("/api/v2/app/latest", headers=hdr)
+        assert resp.status_code == 200
+        assert resp.json()["latest_version"] == "2.5.1"
+    assert seen_auth == ["Bearer ghp_test_token_123"]
+    db.close()
+
+
+def test_private_repo_apk_signed_redirect(tmp_path: Path, monkeypatch) -> None:
+    import httpx
+
+    cfg = GatewayConfig(
+        signing_secret="test-secret-012345678901234567890123456789",
+        internal_secret="internal-secret-01234567890123456789",
+        github_repo="TetraAcc/agy-mobile",
+        nodes={},
+    )
+    db = HubDatabase(tmp_path / "hub_apk.db")
+    db.create_user(
+        username="tetra",
+        password="TetraPassword!123",
+        display_name="Tetra",
+        role="admin",
+        default_node="deck",
+    )
+
+    def _gh_handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers.get("authorization") == "Bearer ghp_priv_tok"
+        url = str(request.url)
+        if "/releases/latest" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "tag_name": "v2.5.3",
+                    "assets": [
+                        {
+                            "id": 844030957,
+                            "name": "agy-remote-v2.5.3-b5038.apk",
+                            "size": 25705073,
+                            "browser_download_url": "https://github.com/TetraAcc/agy-mobile/releases/download/v2.5.3/agy-remote-v2.5.3-b5038.apk",
+                        }
+                    ],
+                },
+            )
+        if "/releases/assets/844030957" in url:
+            assert request.headers.get("accept") == "application/octet-stream"
+            return httpx.Response(
+                302,
+                headers={"Location": "https://release-assets.githubusercontent.com/signed-apk?sig=xyz"},
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setenv("AGY_GITHUB_TOKEN", "ghp_priv_tok")
+    gh_client = httpx.AsyncClient(transport=httpx.MockTransport(_gh_handler))
+    app = create_gateway_app(cfg, db=db, enable_monitor=False, release_http_client=gh_client)
+    with TestClient(app) as client:
+        login = client.post("/api/v2/auth/login", json={"username": "tetra", "password": "TetraPassword!123"})
+        hdr = {
+            "Authorization": f"Bearer {login.json()['tokens']['access_token']}",
+            "X-Forwarded-Proto": "https",
+            "X-Forwarded-Host": "agy.tetraacc.me",
+        }
+        r = client.get("/api/v2/app/latest", headers=hdr)
+        assert r.status_code == 200
+        apk_url = r.json()["apk_url"]
+        assert apk_url.startswith("https://agy.tetraacc.me/api/v2/app/latest/apk?asset_id=844030957&")
+
+        # Valid signed URL redirects to GitHub presigned asset URL without requiring JWT
+        rel_path = apk_url.replace("https://agy.tetraacc.me", "")
+        dl = client.get(rel_path, follow_redirects=False)
+        assert dl.status_code == 302
+        assert dl.headers["location"] == "https://release-assets.githubusercontent.com/signed-apk?sig=xyz"
+
+        # Tampered signature rejected
+        bad = client.get(rel_path + "0", follow_redirects=False)
+        assert bad.status_code == 403
+
+        # Expired link rejected
+        exp = client.get("/api/v2/app/latest/apk?asset_id=844030957&exp=1&sig=0000000000000000", follow_redirects=False)
+        assert exp.status_code == 403
+
+    db.close()

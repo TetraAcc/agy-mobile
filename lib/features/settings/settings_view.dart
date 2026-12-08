@@ -6,11 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_update_service.dart';
 import '../../core/config/composer_prefs.dart';
+import '../../core/config/widget_prefs.dart';
 import '../../core/network/api_client.dart';
 import '../../core/platform/android_native_bridge.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
+import '../../core/theme/font_loader_service.dart';
 import '../../core/theme/theme_provider.dart';
 import '../../models/models.dart';
 import '../auth/auth_controller.dart' show apiClientProvider;
@@ -165,15 +167,16 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
   bool _loadingNotifyStatus = true;
   bool _discordConfigured = false;
-  String _discordWebhookMasked = '';
+  bool _discordWebhookEnabled = true;
   bool _ntfyConfigured = false;
-  String _ntfyUrlMasked = '';
+  bool _ntfyEnabled = true;
+  List<String> _availableExternalChannels = const [];
+  List<String> _externalChannels = const [];
+  String _testingChannel = '';
   double _notifyMinRunSeconds = 15;
   double _notifyAskDelaySeconds = 10;
   bool _savingNotifyConfig = false;
   bool _sendingTestNotify = false;
-  bool _showDiscordGuide = false;
-  late final TextEditingController _discordWebhookController;
   late final TextEditingController _minRunController;
   late final TextEditingController _askDelayController;
 
@@ -192,6 +195,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   final Set<String> _checkingNodeIds = {};
   final Set<String> _updatingNodeIds = {};
   String _selectedPowerAction = 'shutdown';
+  bool? _ignoringBatteryOpt;
 
   bool get _isAdmin => widget.user.role == 'admin';
 
@@ -202,7 +206,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     _showMobileDetail = !widget.isSplitPane && widget.initialCategory != null;
     _savedUrl = widget.currentUrl;
     _urlController = TextEditingController(text: widget.currentUrl);
-    _discordWebhookController = TextEditingController();
     _minRunController = TextEditingController(text: '15');
     _askDelayController = TextEditingController(text: '10');
     _appVersion = widget.currentAppVersion;
@@ -218,14 +221,23 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     unawaited(ref.read(hubControllerProvider.notifier).refreshNodePowerStatus());
     if (AndroidNativeBridge.isAndroidNative) {
       unawaited(_initAppUpdateSection());
+      unawaited(_preloadWidgetFonts());
     }
     _loadAdminNodes();
+  }
+
+  Future<void> _preloadWidgetFonts() async {
+    final loadedAny = await WidgetFontPreviewLoader.ensureAllLoaded();
+    final ignoring = await AndroidNativeBridge.isIgnoringBatteryOptimizations();
+    if (!mounted) return;
+    if (loadedAny || _ignoringBatteryOpt != ignoring) {
+      setState(() => _ignoringBatteryOpt = ignoring);
+    }
   }
 
   @override
   void dispose() {
     _urlController.dispose();
-    _discordWebhookController.dispose();
     _minRunController.dispose();
     _askDelayController.dispose();
     super.dispose();
@@ -362,17 +374,26 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   }
 
   Future<void> _loadAdminNodes() async {
+    final sw = Stopwatch()..start();
     setState(() => _loadingAdminNodes = true);
     try {
       final list = _isAdmin
-          ? await ref.read(apiClientProvider).getAdminNodes()
+          ? await ref.read(apiClientProvider).getAdminNodes(includeAll: true)
           : (await ref.read(apiClientProvider).getNodes()).$1;
+      final remaining = 350 - sw.elapsedMilliseconds;
+      if (remaining > 0) {
+        await Future<void>.delayed(Duration(milliseconds: remaining));
+      }
       if (!mounted) return;
       setState(() {
         _adminNodes = list;
         _loadingAdminNodes = false;
       });
     } catch (_) {
+      final remaining = 350 - sw.elapsedMilliseconds;
+      if (remaining > 0) {
+        await Future<void>.delayed(Duration(milliseconds: remaining));
+      }
       if (!mounted) return;
       setState(() {
         _adminNodes = ref.read(hubControllerProvider).nodes;
@@ -388,7 +409,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       _nodeUpdateErrors.remove(node.id);
     });
     try {
-      final st = await ref.read(apiClientProvider).getNodeUpdateStatus(node.id, fetch: true);
+      final st = await ref.read(apiClientProvider).getNodeUpdateStatus(
+            node.id,
+            fetch: true,
+            adminMaintenance: _isAdmin,
+          );
       if (!mounted) return;
       setState(() {
         _nodeUpdateStatuses[node.id] = st;
@@ -419,7 +444,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       _nodeUpdateErrors.remove(node.id);
     });
     try {
-      final res = await ref.read(apiClientProvider).applyNodeUpdate(node.id, force: force);
+      final res = await ref.read(apiClientProvider).applyNodeUpdate(
+            node.id,
+            force: force,
+            adminMaintenance: _isAdmin,
+          );
       if (!mounted) return;
       if (res.ok) {
         setState(() {
@@ -466,9 +495,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       if (!mounted) return;
       setState(() {
         _discordConfigured = st.discordConfigured;
-        _discordWebhookMasked = st.discordWebhookMasked;
+        _discordWebhookEnabled = st.discordWebhookEnabled;
         _ntfyConfigured = st.ntfyConfigured;
-        _ntfyUrlMasked = st.ntfyUrlMasked;
+        _ntfyEnabled = st.ntfyEnabled;
+        _availableExternalChannels = st.availableExternalChannels;
+        _externalChannels = st.externalChannels;
         _notifyMinRunSeconds = st.minRunSeconds;
         _notifyAskDelaySeconds = st.askQuestionDelaySeconds;
         _minRunController.text = st.minRunSeconds.round().toString();
@@ -481,9 +512,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     }
   }
 
-  Future<void> _saveNotificationConfig({bool clearDiscord = false}) async {
+  Future<void> _saveNotificationConfig() async {
     if (_savingNotifyConfig) return;
-    final webhookText = _discordWebhookController.text.trim();
     final minRun = double.tryParse(_minRunController.text.trim());
     final askDelay = double.tryParse(_askDelayController.text.trim());
     if (minRun == null || minRun < 0 || minRun > 3600) {
@@ -502,29 +532,23 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     setState(() => _savingNotifyConfig = true);
     try {
       final res = await ref.read(apiClientProvider).updateNotificationConfig(
-            discordWebhookUrl: (!clearDiscord && webhookText.isNotEmpty) ? webhookText : null,
-            clearDiscord: clearDiscord,
             minRunSeconds: minRun,
             askQuestionDelaySeconds: askDelay,
           );
       if (!mounted) return;
       setState(() {
         _discordConfigured = res.discordConfigured;
-        _discordWebhookMasked = res.discordWebhookMasked;
+        _discordWebhookEnabled = res.discordWebhookEnabled;
         _ntfyConfigured = res.ntfyConfigured;
-        _ntfyUrlMasked = res.ntfyUrlMasked;
+        _ntfyEnabled = res.ntfyEnabled;
+        _externalChannels = res.externalChannels;
         _notifyMinRunSeconds = res.minRunSeconds;
         _notifyAskDelaySeconds = res.askQuestionDelaySeconds;
-        if (clearDiscord || webhookText.isNotEmpty) {
-          _discordWebhookController.clear();
-        }
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            clearDiscord
-                ? '已清空 Discord Webhook 配置'
-                : (res.persisted ? '通知配置已保存并热生效' : '通知配置已在内存生效'),
+            res.persisted ? '通知配置已保存并热生效' : '通知配置已在内存生效',
           ),
         ),
       );
@@ -543,11 +567,50 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     }
   }
 
-  Future<void> _sendTestNotification() async {
-    if (_sendingTestNotify) return;
-    setState(() => _sendingTestNotify = true);
+  Future<void> _toggleNotifyChannel({
+    List<String>? externalChannels,
+    bool? ntfyEnabled,
+    bool? discordWebhookEnabled,
+  }) async {
+    if (_savingNotifyConfig) return;
+    setState(() => _savingNotifyConfig = true);
     try {
-      final (ok, msg) = await ref.read(apiClientProvider).sendTestNotification();
+      final res = await ref.read(apiClientProvider).updateNotificationConfig(
+            externalChannels: externalChannels,
+            ntfyEnabled: ntfyEnabled,
+            discordWebhookEnabled: discordWebhookEnabled,
+          );
+      if (!mounted) return;
+      setState(() {
+        _discordConfigured = res.discordConfigured;
+        _discordWebhookEnabled = res.discordWebhookEnabled;
+        _ntfyConfigured = res.ntfyConfigured;
+        _ntfyEnabled = res.ntfyEnabled;
+        _externalChannels = res.externalChannels;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('切换通知通道失败: ${e.toString().replaceFirst("Exception: ", "")}'),
+          backgroundColor: Colors.redAccent.shade700,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _savingNotifyConfig = false);
+      }
+    }
+  }
+
+  Future<void> _sendTestNotification({String? channel}) async {
+    if (_sendingTestNotify) return;
+    setState(() {
+      _sendingTestNotify = true;
+      _testingChannel = channel ?? '';
+    });
+    try {
+      final (ok, msg) = await ref.read(apiClientProvider).sendTestNotification(channel: channel);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -565,7 +628,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       );
     } finally {
       if (mounted) {
-        setState(() => _sendingTestNotify = false);
+        setState(() {
+          _sendingTestNotify = false;
+          _testingChannel = '';
+        });
       }
     }
   }
@@ -614,14 +680,19 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         }
         return nodeName.isNotEmpty ? '当前节点：$nodeName' : '电源控制与节点版本';
       case SettingsCategory.network:
+        final anyActive = (_discordConfigured && _discordWebhookEnabled) ||
+            (_ntfyConfigured && _ntfyEnabled) ||
+            _externalChannels.isNotEmpty;
         final notifyLabel = _loadingNotifyStatus
             ? '通知检查中'
-            : ((_discordConfigured || _ntfyConfigured)
+            : (anyActive
                 ? [
-                    if (_discordConfigured) 'Discord 已启用',
-                    if (_ntfyConfigured) 'ntfy 已启用',
+                    if (_externalChannels.contains('qq')) 'QQ',
+                    if (_externalChannels.contains('discord')) 'Discord DM',
+                    if (_discordConfigured && _discordWebhookEnabled) 'Discord Webhook',
+                    if (_ntfyConfigured && _ntfyEnabled) 'ntfy',
                   ].join(' · ')
-                : '离线通知未配置');
+                : '未开启通知');
         return '$_savedUrl · $notifyLabel';
       case SettingsCategory.account:
         final release = _latestRelease;
@@ -1005,15 +1076,72 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       children: [
         _buildSegmented(
           title: '主题模式',
-          subtitle: isDark ? '深色护眼模式' : '浅色清爽模式',
+          subtitle: switch (themeState.themeMode) {
+            ThemeMode.system => '跟随系统（当前${isDark ? '夜间' : '日间'}）',
+            ThemeMode.light => '浅色清爽模式',
+            ThemeMode.dark => '深色护眼模式',
+          },
           options: const [
-            (id: 'dark', label: '夜间'),
+            (id: 'system', label: '跟随系统'),
             (id: 'light', label: '日间'),
+            (id: 'dark', label: '夜间'),
           ],
-          selectedId: isDark ? 'dark' : 'light',
-          onSelected: (id) => themeNotifier.setDarkMode(id == 'dark'),
+          selectedId: themeState.themeMode.name,
+          onSelected: (id) {
+            final mode = switch (id) {
+              'light' => ThemeMode.light,
+              'dark' => ThemeMode.dark,
+              _ => ThemeMode.system,
+            };
+            themeNotifier.setThemeMode(mode);
+          },
           isDark: isDark,
           primary: primary,
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: isDark ? Colors.white.withValues(alpha: 0.03) : Colors.black.withValues(alpha: 0.025),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.07),
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '启动开屏动画',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      themeState.splashAnimationEnabled
+                          ? '开启呼吸灯启动过渡'
+                          : '关闭动画，启动后直接进入',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Switch.adaptive(
+                value: themeState.splashAnimationEnabled,
+                activeTrackColor: primary,
+                onChanged: themeNotifier.setSplashAnimationEnabled,
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 18),
         Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
@@ -1235,6 +1363,277 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black45),
           ),
         ],
+        if (AndroidNativeBridge.isAndroidNative) ...[
+          const SizedBox(height: 18),
+          Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
+          const SizedBox(height: 14),
+          _buildAndroidWidgetSection(context, isDark, primary),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildAndroidWidgetSection(
+    BuildContext context,
+    bool isDark,
+    Color primary,
+  ) {
+    final widgetPrefs = ref.watch(widgetPrefsProvider);
+    final widgetCtrl = ref.read(widgetPrefsProvider.notifier);
+    final textPrimary =
+        isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary =
+        isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final cardBg =
+        isDark ? const Color(0xFF171B22) : const Color(0xFFF6F8FA);
+    final borderColor =
+        isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.08);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              child: Text(
+                'Android 桌面小组件',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: primary,
+                ),
+              ),
+            ),
+            if (AndroidNativeBridge.isAndroidNative)
+              TextButton.icon(
+                onPressed: () async {
+                  await AndroidNativeBridge.requestWidgetRefresh();
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('已触发桌面小组件刷新'),
+                      duration: Duration(seconds: 1),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.refresh_rounded, size: 15),
+                label: const Text('立即刷新', style: TextStyle(fontSize: 11.5)),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          '桌面时钟字体（切换为点阵像素时将启用全卡片缝合像素体）',
+          style: TextStyle(fontSize: 11.5, color: textSecondary),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: WidgetClockFont.values.map((fontOpt) {
+            final selected = widgetPrefs.clockFont == fontOpt;
+            final loaded = WidgetFontPreviewLoader.isLoaded(fontOpt);
+            final labelColor = selected ? primary : textPrimary;
+            return ChoiceChip(
+              label: fontOpt == WidgetClockFont.pixel
+                  ? Text(
+                      fontOpt.label,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontFamily: loaded ? fontOpt.previewFontFamily : null,
+                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                        color: labelColor,
+                      ),
+                    )
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          fontOpt.label,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                            color: labelColor,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '15:48',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontFamily: loaded ? fontOpt.previewFontFamily : null,
+                            color: labelColor.withValues(alpha: 0.9),
+                          ),
+                        ),
+                      ],
+                    ),
+              selected: selected,
+              selectedColor: primary.withValues(alpha: isDark ? 0.20 : 0.12),
+              backgroundColor: cardBg,
+              side: BorderSide(
+                color: selected ? primary.withValues(alpha: 0.7) : borderColor,
+              ),
+              onSelected: (_) => widgetCtrl.setClockFont(fontOpt),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              '已关注的桌面会话 (${widgetPrefs.pinnedSessions.length}/${WidgetPrefsState.maxPinnedSessions})',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: textPrimary,
+              ),
+            ),
+            Text(
+              '在左侧会话菜单可固定/取消',
+              style: TextStyle(fontSize: 11, color: textSecondary),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (widgetPrefs.pinnedSessions.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: borderColor),
+            ),
+            child: Text(
+              '暂未关注任何会话。打开左侧会话列表，点击会话右侧「⋮」选择「固定到桌面小组件」，即可在手机桌面点击直达。',
+              style: TextStyle(fontSize: 11.5, color: textSecondary, height: 1.4),
+            ),
+          )
+        else
+          Container(
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: borderColor),
+            ),
+            child: Column(
+              children: [
+                for (int i = 0; i < widgetPrefs.pinnedSessions.length; i++) ...[
+                  if (i > 0) Divider(height: 1, color: borderColor),
+                  ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                    title: Text(
+                      widgetPrefs.pinnedSessions[i].title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: textPrimary,
+                      ),
+                    ),
+                    subtitle: Text(
+                      widgetPrefs.pinnedSessions[i].nodeName.isNotEmpty
+                          ? widgetPrefs.pinnedSessions[i].nodeName
+                          : widgetPrefs.pinnedSessions[i].nodeId,
+                      style: TextStyle(fontSize: 11, color: textSecondary),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: '上移',
+                          icon: const Icon(Icons.arrow_upward_rounded, size: 16),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: i == 0 ? null : () => widgetCtrl.movePin(i, i - 1),
+                        ),
+                        IconButton(
+                          tooltip: '下移',
+                          icon: const Icon(Icons.arrow_downward_rounded, size: 16),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: i == widgetPrefs.pinnedSessions.length - 1
+                              ? null
+                              : () => widgetCtrl.movePin(i, i + 1),
+                        ),
+                        IconButton(
+                          tooltip: '移除关注',
+                          icon: const Icon(Icons.close_rounded, size: 16, color: Colors.redAccent),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => widgetCtrl.removePin(
+                            widgetPrefs.pinnedSessions[i].nodeId,
+                            widgetPrefs.pinnedSessions[i].sessionId,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        if (AndroidNativeBridge.isAndroidNative) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: borderColor),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '后台保活 / 忽略电池优化',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        _ignoringBatteryOpt == true
+                            ? '已允许后台运行（像素时钟分钟跳分更稳定）'
+                            : '防止系统省电延迟像素时钟跳分与离线通知',
+                        style: TextStyle(fontSize: 11, color: textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: () async {
+                    await AndroidNativeBridge.openBatteryOptimizationSettings();
+                    await Future<void>.delayed(const Duration(milliseconds: 500));
+                    final ignoring = await AndroidNativeBridge.isIgnoringBatteryOptimizations();
+                    if (mounted) setState(() => _ignoringBatteryOpt = ignoring);
+                  },
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  ),
+                  child: Text(
+                    _ignoringBatteryOpt == true ? '已放行' : '去设置',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1266,10 +1665,17 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   : () async {
                       final ok = await onSelect(opt);
                       if (!ok && context.mounted) {
+                        final msg = switch (FontLoaderService.lastFailure) {
+                          FontLoadFailure.networkError =>
+                            '当前无网络或无法连接网关，无法下载字体 (${opt.name})，已暂用系统相近字体',
+                          FontLoadFailure.serverUnavailable =>
+                            '服务端暂未提供该字体文件 (${opt.name})，已切换为系统相近字体',
+                          _ => '字体加载失败，已切换为系统相近字体 (${opt.name})',
+                        };
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
-                            content: Text('字体文件暂不可用，已切换为系统相近字体 (${opt.name})'),
-                            duration: const Duration(seconds: 2),
+                            content: Text(msg),
+                            duration: const Duration(seconds: 3),
                           ),
                         );
                       }
@@ -1434,7 +1840,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             final note = _nodeUpdateErrors[node.id] ?? st?.message ?? '';
             final isChecking = _checkingNodeIds.contains(node.id);
             final isUpdating = _updatingNodeIds.contains(node.id);
-            final canApplyUpdate = node.canWrite && (!node.isLocal || _isAdmin);
+            final canApplyUpdate = _isAdmin || (node.canWrite && !node.isLocal);
             final canTriggerUpdate = canApplyUpdate && st != null && st.updateAvailable && st.canUpdate;
             final versionLabel = node.version.isNotEmpty ? 'v${node.version}' : '旧版 / 未知';
             return Container(
@@ -1599,7 +2005,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Row(
           children: [
             Text(
-              'Discord / ntfy 离线通知',
+              '任务通知',
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
             ),
             const Spacer(),
@@ -1609,77 +2015,168 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 height: 12,
                 child: CircularProgressIndicator(strokeWidth: 1.6),
               )
-            else
+            else if (!_isAdmin)
               Wrap(
                 spacing: 6,
+                runSpacing: 6,
                 children: [
-                  _buildStatusBadge(
-                    isDark: isDark,
-                    active: _discordConfigured,
-                    label: _discordConfigured ? 'Discord 已启用' : 'Discord 未配置',
-                  ),
-                  if (_ntfyConfigured)
+                  for (final ch in _externalChannels)
                     _buildStatusBadge(
                       isDark: isDark,
                       active: true,
-                      label: 'ntfy 已启用',
+                      label: ch == 'qq' ? 'QQ' : (ch == 'discord' ? 'Discord DM' : ch),
                     ),
+                  if (_discordConfigured && _discordWebhookEnabled)
+                    _buildStatusBadge(isDark: isDark, active: true, label: 'Webhook'),
+                  if (_ntfyConfigured && _ntfyEnabled)
+                    _buildStatusBadge(isDark: isDark, active: true, label: 'ntfy'),
                 ],
               ),
           ],
         ),
+        if (_isAdmin) ...[
+          const SizedBox(height: 10),
+          for (final ch in _availableExternalChannels) ...[
+            Builder(builder: (context) {
+              final enabled = _externalChannels.contains(ch);
+              final label = ch == 'qq' ? 'QQ' : (ch == 'discord' ? 'Discord DM' : ch);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? Colors.white : Colors.black87,
+                      ),
+                    ),
+                    const Spacer(),
+                    OutlinedButton(
+                      key: ValueKey('settings_test_channel_$ch'),
+                      onPressed: (!enabled || _sendingTestNotify)
+                          ? null
+                          : () => _sendTestNotification(channel: ch),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      ),
+                      child: Text(
+                        (_sendingTestNotify && _testingChannel == ch) ? '发送中...' : '测试',
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Switch.adaptive(
+                      key: ValueKey('settings_switch_channel_$ch'),
+                      value: enabled,
+                      activeTrackColor: primary,
+                      onChanged: _savingNotifyConfig
+                          ? null
+                          : (val) {
+                              final next = List<String>.from(_externalChannels);
+                              if (val && !next.contains(ch)) {
+                                next.add(ch);
+                              } else if (!val) {
+                                next.remove(ch);
+                              }
+                              _toggleNotifyChannel(externalChannels: next);
+                            },
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+          if (_ntfyConfigured)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Text(
+                    'ntfy',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
+                  ),
+                  const Spacer(),
+                  OutlinedButton(
+                    key: const ValueKey('settings_test_channel_ntfy'),
+                    onPressed: (!_ntfyEnabled || _sendingTestNotify)
+                        ? null
+                        : () => _sendTestNotification(channel: 'ntfy'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    ),
+                    child: Text(
+                      (_sendingTestNotify && _testingChannel == 'ntfy') ? '发送中...' : '测试',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Switch.adaptive(
+                    key: const ValueKey('settings_switch_channel_ntfy'),
+                    value: _ntfyEnabled,
+                    activeTrackColor: primary,
+                    onChanged: _savingNotifyConfig
+                        ? null
+                        : (val) => _toggleNotifyChannel(ntfyEnabled: val),
+                  ),
+                ],
+              ),
+            ),
+          if (_discordConfigured)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Text(
+                    'Discord Webhook',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
+                  ),
+                  const Spacer(),
+                  OutlinedButton(
+                    key: const ValueKey('settings_test_channel_discord_webhook'),
+                    onPressed: (!_discordWebhookEnabled || _sendingTestNotify)
+                        ? null
+                        : () => _sendTestNotification(channel: 'discord_webhook'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    ),
+                    child: Text(
+                      (_sendingTestNotify && _testingChannel == 'discord_webhook') ? '发送中...' : '测试',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Switch.adaptive(
+                    key: const ValueKey('settings_switch_channel_discord_webhook'),
+                    value: _discordWebhookEnabled,
+                    activeTrackColor: primary,
+                    onChanged: _savingNotifyConfig
+                        ? null
+                        : (val) => _toggleNotifyChannel(discordWebhookEnabled: val),
+                  ),
+                ],
+              ),
+            ),
+        ],
         const SizedBox(height: 6),
         Text(
-          (_discordConfigured || _ntfyConfigured)
-              ? '离线或无活跃连接时，运行 >= ${_notifyMinRunSeconds.toInt()}s 完成、报错或 ask_question 超过 ${_notifyAskDelaySeconds.toInt()}s 未确认会自动推送提醒。'
-              : '配置 Discord Webhook URL（或在网关配置 ntfy）后，后台完成、报错或待确认事件会自动推送通知。',
+          '离线时运行 >= ${_notifyMinRunSeconds.toInt()}s 完成、报错或等待确认超过 ${_notifyAskDelaySeconds.toInt()}s 自动推送。',
           style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black54),
         ),
-        if (_discordWebhookMasked.isNotEmpty || _ntfyUrlMasked.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Text(
-            [
-              if (_discordWebhookMasked.isNotEmpty) 'Discord: $_discordWebhookMasked',
-              if (_ntfyUrlMasked.isNotEmpty) 'ntfy: $_ntfyUrlMasked',
-            ].join('   ·   '),
-            style: TextStyle(
-              fontSize: 11,
-              fontFamily: AppFonts.codeFontFamily,
-              fontFamilyFallback: AppFonts.codeFallbacks,
-              color: isDark ? Colors.white38 : Colors.black45,
-            ),
-          ),
-        ],
         if (_isAdmin) ...[
           const SizedBox(height: 12),
-          TextField(
-            key: const ValueKey('settings_discord_webhook_input'),
-            controller: _discordWebhookController,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontFamily: AppFonts.codeFontFamily,
-              fontFamilyFallback: AppFonts.codeFallbacks,
-              color: isDark ? Colors.white : Colors.black87,
-            ),
-            decoration: InputDecoration(
-              labelText: 'Discord Webhook URL',
-              hintText: _discordConfigured
-                  ? '留空保留当前配置，或粘贴新 URL 覆盖'
-                  : 'https://discord.com/api/webhooks/<id>/<token>',
-              isDense: true,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-              suffixIcon: _discordConfigured
-                  ? IconButton(
-                      tooltip: '清空 Discord Webhook',
-                      icon: const Icon(Icons.delete_outline_rounded, size: 17),
-                      onPressed: _savingNotifyConfig
-                          ? null
-                          : () => _saveNotificationConfig(clearDiscord: true),
-                    )
-                  : null,
-            ),
-          ),
-          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
@@ -1716,105 +2213,22 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             ],
           ),
           const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.icon(
-                key: const ValueKey('settings_save_notify_btn'),
-                onPressed: _savingNotifyConfig ? null : () => _saveNotificationConfig(),
-                icon: _savingNotifyConfig
-                    ? const SizedBox(
-                        width: 13,
-                        height: 13,
-                        child: CircularProgressIndicator(strokeWidth: 1.8),
-                      )
-                    : const Icon(Icons.save_outlined, size: 15),
-                label: Text(
-                  _savingNotifyConfig ? '保存中...' : '保存通知配置',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-              ),
-              if (_discordConfigured || _ntfyConfigured)
-                OutlinedButton.icon(
-                  key: const ValueKey('settings_test_notify_btn'),
-                  onPressed: _sendingTestNotify ? null : _sendTestNotification,
-                  icon: _sendingTestNotify
-                      ? const SizedBox(
-                          width: 13,
-                          height: 13,
-                          child: CircularProgressIndicator(strokeWidth: 1.8),
-                        )
-                      : const Icon(Icons.notifications_active_outlined, size: 15),
-                  label: Text(
-                    _sendingTestNotify ? '发送中...' : '发送测试通知',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          InkWell(
-            key: const ValueKey('settings_discord_guide_toggle'),
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => setState(() => _showDiscordGuide = !_showDiscordGuide),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.help_outline_rounded,
-                    size: 14,
-                    color: primary,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    '如何获取 Discord Webhook URL？（配置教程）',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: primary,
-                    ),
-                  ),
-                  const Spacer(),
-                  Icon(
-                    _showDiscordGuide
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                    size: 16,
-                    color: isDark ? Colors.white54 : Colors.black45,
-                  ),
-                ],
-              ),
+          FilledButton.icon(
+            key: const ValueKey('settings_save_notify_btn'),
+            onPressed: _savingNotifyConfig ? null : () => _saveNotificationConfig(),
+            icon: _savingNotifyConfig
+                ? const SizedBox(
+                    width: 13,
+                    height: 13,
+                    child: CircularProgressIndicator(strokeWidth: 1.8),
+                  )
+                : const Icon(Icons.save_outlined, size: 15),
+            label: Text(
+              _savingNotifyConfig ? '保存中...' : '保存通知配置',
+              style: const TextStyle(fontSize: 12),
             ),
+            style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
           ),
-          if (_showDiscordGuide)
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.only(top: 4),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-                borderRadius: BorderRadius.circular(9),
-                border: Border.all(
-                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-                ),
-              ),
-              child: Text(
-                '1. 打开 Discord，进入你想接收提醒的服务器。\n'
-                '2. 右键目标文字频道（建议新建私有频道 #agy-notify）→「编辑频道」。\n'
-                '3. 左侧选择「整合 (Integrations)」→ 点击「Webhook」→「新建 Webhook」。\n'
-                '4. 点击「复制 Webhook URL」（形如 https://discord.com/api/webhooks/数字ID/令牌）。\n'
-                '5. 粘贴到上方输入框点「保存通知配置」，再点「发送测试通知」确认频道收到卡片即可。',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  height: 1.55,
-                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                ),
-              ),
-            ),
         ],
       ],
     );

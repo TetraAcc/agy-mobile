@@ -289,10 +289,15 @@ class ApiClient {
   Future<
       ({
         bool discordConfigured,
+        bool discordWebhookEnabled,
         String discordWebhookMasked,
         bool ntfyConfigured,
+        bool ntfyEnabled,
         String ntfyUrlMasked,
         List<String> ntfyNodes,
+        bool notifyCommandConfigured,
+        List<String> availableExternalChannels,
+        List<String> externalChannels,
         double minRunSeconds,
         double askQuestionDelaySeconds,
         bool canPersist,
@@ -302,12 +307,19 @@ class ApiClient {
       (data) {
         final map = Map<String, dynamic>.from(data as Map);
         final rawNodes = map['ntfy_nodes'] as List<dynamic>? ?? const [];
+        final rawAvailExt = map['available_external_channels'] as List<dynamic>? ?? const [];
+        final rawExt = map['external_channels'] as List<dynamic>? ?? const [];
         return (
           discordConfigured: map['discord_configured'] == true,
+          discordWebhookEnabled: map['discord_webhook_enabled'] != false,
           discordWebhookMasked: map['discord_webhook_masked']?.toString() ?? '',
           ntfyConfigured: map['ntfy_configured'] == true,
+          ntfyEnabled: map['ntfy_enabled'] != false,
           ntfyUrlMasked: map['ntfy_url_masked']?.toString() ?? '',
           ntfyNodes: rawNodes.map((e) => e.toString()).toList(),
+          notifyCommandConfigured: map['notify_command_configured'] == true,
+          availableExternalChannels: rawAvailExt.map((e) => e.toString()).toList(),
+          externalChannels: rawExt.map((e) => e.toString()).toList(),
           minRunSeconds: (map['min_run_seconds'] as num?)?.toDouble() ?? 15.0,
           askQuestionDelaySeconds:
               (map['ask_question_delay_seconds'] as num?)?.toDouble() ?? 10.0,
@@ -322,14 +334,20 @@ class ApiClient {
         bool ok,
         bool persisted,
         bool discordConfigured,
+        bool discordWebhookEnabled,
         String discordWebhookMasked,
         bool ntfyConfigured,
+        bool ntfyEnabled,
         String ntfyUrlMasked,
+        List<String> externalChannels,
         double minRunSeconds,
         double askQuestionDelaySeconds,
       })> updateNotificationConfig({
     String? discordWebhookUrl,
     bool clearDiscord = false,
+    List<String>? externalChannels,
+    bool? ntfyEnabled,
+    bool? discordWebhookEnabled,
     double? minRunSeconds,
     double? askQuestionDelaySeconds,
   }) async {
@@ -338,6 +356,15 @@ class ApiClient {
       payload['clear_discord'] = true;
     } else if (discordWebhookUrl != null) {
       payload['discord_webhook_url'] = discordWebhookUrl;
+    }
+    if (externalChannels != null) {
+      payload['external_channels'] = externalChannels;
+    }
+    if (ntfyEnabled != null) {
+      payload['ntfy_enabled'] = ntfyEnabled;
+    }
+    if (discordWebhookEnabled != null) {
+      payload['discord_webhook_enabled'] = discordWebhookEnabled;
     }
     if (minRunSeconds != null) {
       payload['min_run_seconds'] = minRunSeconds;
@@ -349,13 +376,17 @@ class ApiClient {
       () => _dio.put<dynamic>('/api/v2/notifications/config', data: payload),
       (data) {
         final map = Map<String, dynamic>.from(data as Map);
+        final rawExt = map['external_channels'] as List<dynamic>? ?? const [];
         return (
           ok: map['ok'] == true,
           persisted: map['persisted'] == true,
           discordConfigured: map['discord_configured'] == true,
+          discordWebhookEnabled: map['discord_webhook_enabled'] != false,
           discordWebhookMasked: map['discord_webhook_masked']?.toString() ?? '',
           ntfyConfigured: map['ntfy_configured'] == true,
+          ntfyEnabled: map['ntfy_enabled'] != false,
           ntfyUrlMasked: map['ntfy_url_masked']?.toString() ?? '',
+          externalChannels: rawExt.map((e) => e.toString()).toList(),
           minRunSeconds: (map['min_run_seconds'] as num?)?.toDouble() ?? 15.0,
           askQuestionDelaySeconds:
               (map['ask_question_delay_seconds'] as num?)?.toDouble() ?? 10.0,
@@ -364,9 +395,13 @@ class ApiClient {
     );
   }
 
-  Future<(bool ok, String message)> sendTestNotification() async {
+  Future<(bool ok, String message)> sendTestNotification({String? channel}) async {
+    final clean = (channel ?? '').trim();
     return _exec(
-      () => _dio.post<dynamic>('/api/v2/notifications/test'),
+      () => _dio.post<dynamic>(
+        '/api/v2/notifications/test',
+        data: clean.isNotEmpty ? {'channel': clean} : null,
+      ),
       (data) {
         final map = Map<String, dynamic>.from(data as Map);
         return (map['ok'] == true, map['message']?.toString() ?? '');
@@ -402,9 +437,12 @@ class ApiClient {
     );
   }
 
-  Future<List<HostNode>> getAdminNodes() async {
+  Future<List<HostNode>> getAdminNodes({bool includeAll = false}) async {
     return _exec(
-      () => _dio.get<dynamic>('/api/v2/admin/nodes'),
+      () => _dio.get<dynamic>(
+        '/api/v2/admin/nodes',
+        queryParameters: includeAll ? {'include_all': true} : null,
+      ),
       (data) {
         final map = Map<String, dynamic>.from(data as Map);
         final rawNodes = map['nodes'] as List<dynamic>? ?? const [];
@@ -416,20 +454,34 @@ class ApiClient {
     );
   }
 
-  Future<NodeUpdateStatus> getNodeUpdateStatus(String nodeId, {bool fetch = true}) async {
+  Future<NodeUpdateStatus> getNodeUpdateStatus(
+    String nodeId, {
+    bool fetch = true,
+    bool adminMaintenance = false,
+  }) async {
+    final path = adminMaintenance
+        ? '/api/v2/admin/nodes/$nodeId/update/status'
+        : '/api/v2/nodes/$nodeId/update/status';
     return _exec(
       () => _dio.get<dynamic>(
-        '/api/v2/nodes/$nodeId/update/status',
+        path,
         queryParameters: {'fetch': fetch},
       ),
       (data) => NodeUpdateStatus.fromJson(Map<String, dynamic>.from(data as Map)),
     );
   }
 
-  Future<NodeUpdateApplyResult> applyNodeUpdate(String nodeId, {bool force = false}) async {
+  Future<NodeUpdateApplyResult> applyNodeUpdate(
+    String nodeId, {
+    bool force = false,
+    bool adminMaintenance = false,
+  }) async {
+    final path = adminMaintenance
+        ? '/api/v2/admin/nodes/$nodeId/update/apply'
+        : '/api/v2/nodes/$nodeId/update/apply';
     return _exec(
       () => _dio.post<dynamic>(
-        '/api/v2/nodes/$nodeId/update/apply',
+        path,
         data: {'force': force},
       ),
       (data) => NodeUpdateApplyResult.fromJson(Map<String, dynamic>.from(data as Map)),
@@ -482,6 +534,7 @@ class ApiClient {
     String nodeId,
     String sessionId, {
     int? beforeStep,
+    int? includeStep,
     int limit = 60,
   }) async {
     return _exec(
@@ -489,10 +542,32 @@ class ApiClient {
         '/api/v2/nodes/$nodeId/sessions/$sessionId/messages',
         queryParameters: {
           if (beforeStep != null) 'before_step': beforeStep,
+          if (includeStep != null) 'include_step': includeStep,
           'limit': limit,
         },
       ),
       (data) => SessionMessagesPage.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<SessionSearchResult> searchNodeSessions(
+    String nodeId, {
+    required String query,
+    int limit = 30,
+    bool includeArchived = false,
+    String? sessionId,
+  }) async {
+    return _exec(
+      () => _dio.get<dynamic>(
+        '/api/v2/nodes/$nodeId/sessions/search',
+        queryParameters: {
+          'q': query,
+          'limit': limit,
+          if (includeArchived) 'include_archived': true,
+          if (sessionId != null && sessionId.isNotEmpty) 'session_id': sessionId,
+        },
+      ),
+      (data) => SessionSearchResult.fromJson(Map<String, dynamic>.from(data as Map)),
     );
   }
 
@@ -918,6 +993,20 @@ class ApiClient {
     );
   }
 
+  Future<void> removeUploadedFile(
+    String nodeId,
+    String sessionId, {
+    required String path,
+  }) async {
+    await _exec<void>(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/sessions/$sessionId/uploads/remove',
+        data: {'path': path},
+      ),
+      (_) {},
+    );
+  }
+
   Future<List<FileRootItem>> getFileRoots(String nodeId) async {
     return _exec(
       () => _dio.get<dynamic>('/api/v2/nodes/$nodeId/files/roots'),
@@ -1308,6 +1397,20 @@ class ApiClient {
         throw const ApiException(404, '目标文件不存在或已被移动');
       }
       _throwDioError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>?> getWidgetSummary(
+    List<Map<String, dynamic>> pinnedSessions,
+  ) async {
+    try {
+      final resp = await _dio.post<Map<String, dynamic>>(
+        '/api/v2/widget/summary',
+        data: {'pinned_sessions': pinnedSessions},
+      );
+      return resp.data;
+    } catch (_) {
+      return null;
     }
   }
 }

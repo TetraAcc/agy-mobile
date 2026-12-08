@@ -6,8 +6,11 @@ class UploadedAttachment {
   String? serverPath;
   String? absPath;
   String? rootId;
+  String? uploadedNodeId;
+  String? uploadedSessionId;
   bool isUploading;
   bool hasError;
+  bool isCancelled;
   int size;
   Uint8List? imageBytes;
 
@@ -17,8 +20,11 @@ class UploadedAttachment {
     this.serverPath,
     this.absPath,
     this.rootId,
+    this.uploadedNodeId,
+    this.uploadedSessionId,
     this.isUploading = true,
     this.hasError = false,
+    this.isCancelled = false,
     this.size = 0,
     this.imageBytes,
   });

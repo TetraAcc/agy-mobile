@@ -372,10 +372,11 @@ void main() {
       expect(share.files[0].isImage, true);
       expect(share.files[1].isImage, false);
 
-      expect(AppFonts.options.length, 7);
-      expect(AppFonts.cjkOptions.length, 5);
+      expect(AppFonts.options.length, 8);
+      expect(AppFonts.cjkOptions.length, 6);
       expect(AppFonts.latinOptions.length, 3);
-      expect(AppFonts.getById('wenkai').remoteFile, 'LXGWWenKaiLite-Regular.ttf');
+      expect(AppFonts.getById('wenkai').remoteFile, 'TsangerJinKai02-W03.ttf');
+      expect(AppFonts.getById('pixel').remoteFile, 'FusionPixel12px-Regular.ttf');
       expect(AppFonts.getById('serif').remoteFile, 'NotoSerifSC-Regular.ttf');
       expect(AppFonts.getById('inter').remoteFile, 'Inter-Regular.ttf');
       expect(AppFonts.getById('biz_udp_gothic').remoteFile, 'BIZUDPGothic-Regular.ttf');
@@ -392,7 +393,7 @@ void main() {
         latinFont: AppFonts.inter,
       );
       expect(isolatedTheme.resolvedFontFamily, 'AgyInter');
-      expect(isolatedTheme.resolvedFontFamilyFallback, contains('AgyWenkai'));
+      expect(isolatedTheme.resolvedFontFamilyFallback, contains('AgyTsangerJinKai'));
 
       final cjkOnlyTheme = ThemeState(
         accent: AppColors.accentThemes.first,

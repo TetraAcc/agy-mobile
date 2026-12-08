@@ -2565,7 +2565,7 @@ void main() {
       'queued_messages': 0,
       'pending_approvals': 0,
       'remaining_seconds': 42,
-      'armed_by': 'simeng',
+      'armed_by': 'alice',
     });
     expect(parsed.actionLabel, '睡眠');
     expect(parsed.isCountdown, isTrue);
@@ -2632,7 +2632,7 @@ void main() {
             height: 800,
             child: QuotaDrawer(
               nodes: const [
-                HostNode(id: 'win', name: 'Simeng PC', isOnline: true, engineAlive: true, canWrite: true, canDelete: true),
+                HostNode(id: 'win', name: 'Workstation', isOnline: true, engineAlive: true, canWrite: true, canDelete: true),
               ],
               selectedNode: 'win',
               onSwitchNode: (_) {},
@@ -2879,7 +2879,7 @@ void main() {
     final newBtn = find.text('新建会话');
     final autoBtn = find.byKey(const ValueKey('sidebar_automations_entry'));
     final searchToggleBtn = find.byKey(const ValueKey('sidebar_search_toggle_btn'));
-    final searchHint = find.text('搜索会话标题、所属工程...');
+    final searchHint = find.text('搜索会话标题、工程或历史对话...');
     expect(newBtn, findsOneWidget);
     expect(autoBtn, findsOneWidget);
     expect(searchToggleBtn, findsOneWidget);
@@ -3425,7 +3425,7 @@ void main() {
     expect(find.byKey(const ValueKey('settings_mobile_item_appearance')), findsOneWidget);
   });
 
-  testWidgets('SettingsView 管理员可在网络与通知中配置 Discord Webhook 并展开配置教程', (tester) async {
+  testWidgets('SettingsView 管理员可在连接与通知中配置通知且不显示过时 Discord 教程', (tester) async {
     SharedPreferences.setMockInitialValues({});
     const adminUser = UserProfile(
       id: 1,
@@ -3469,17 +3469,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('settings_nav_network')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('settings_discord_webhook_input')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings_discord_webhook_input')), findsNothing);
     expect(find.byKey(const ValueKey('settings_save_notify_btn')), findsOneWidget);
-    expect(find.byKey(const ValueKey('settings_discord_guide_toggle')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings_discord_guide_toggle')), findsNothing);
     expect(find.textContaining('1. 打开 Discord'), findsNothing);
-
-    await tester.ensureVisible(find.byKey(const ValueKey('settings_discord_guide_toggle')));
-    await tester.tap(find.byKey(const ValueKey('settings_discord_guide_toggle')));
-    await tester.pumpAndSettle();
-
-    expect(find.textContaining('1. 打开 Discord'), findsOneWidget);
-    expect(find.textContaining('5. 粘贴到上方输入框'), findsOneWidget);
   });
 
   testWidgets('QuotaDrawer 手机端移除行尾小按钮并通过长按菜单支持重命名、复制、归档与永久删除', (tester) async {

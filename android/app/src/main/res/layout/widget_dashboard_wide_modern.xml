@@ -1,0 +1,923 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_card"
+    android:orientation="horizontal"
+    android:padding="12dp">
+
+    <!-- COL 1: Clock + Date + Month Calendar -->
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="0.95"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <ImageView
+                android:id="@+id/widget_breath_dot"
+                android:layout_width="9dp"
+                android:layout_height="9dp"
+                android:layout_marginEnd="7dp"
+                android:src="@drawable/widget_dot_green" />
+            <ImageView
+                android:id="@+id/widget_clock_img"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:scaleType="fitStart" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/widget_date_meta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:paddingStart="16dp"
+            android:text="12月7日 · 星期一"
+            android:textColor="@color/widget_text_secondary"
+            android:textSize="13sp" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/widget_bg_subcard"
+            android:padding="7dp">
+            <ImageView
+                android:id="@+id/cal_grid_img"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:scaleType="fitCenter" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <ImageView
+        android:layout_width="1dp"
+        android:layout_height="match_parent"
+        android:layout_marginStart="10dp"
+        android:layout_marginEnd="10dp"
+        android:background="@color/widget_divider" />
+
+    <!-- COL 2: Agenda + Nodes -->
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1.05"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/agenda_row_0"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="5dp"
+            android:background="@drawable/widget_bg_subcard"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp" android:paddingEnd="8dp"
+            android:paddingTop="5dp" android:paddingBottom="5dp">
+            <ImageView
+                android:id="@+id/agenda_bar_0"
+                android:layout_width="3dp"
+                android:layout_height="26dp"
+                android:src="@drawable/widget_bar_amber" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <TextView
+                    android:id="@+id/agenda_title_0"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="日程标题"
+                    android:textColor="@color/widget_text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/agenda_time_0"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="明天 09:00"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="11sp" />
+                    <TextView
+                        android:id="@+id/agenda_sub_0"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text=""
+                        android:textColor="@color/widget_text_tertiary"
+                        android:textSize="11sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/agenda_row_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="5dp"
+            android:background="@drawable/widget_bg_subcard"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp" android:paddingEnd="8dp"
+            android:paddingTop="5dp" android:paddingBottom="5dp">
+            <ImageView
+                android:id="@+id/agenda_bar_1"
+                android:layout_width="3dp"
+                android:layout_height="26dp"
+                android:src="@drawable/widget_bar_amber" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <TextView
+                    android:id="@+id/agenda_title_1"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="日程标题"
+                    android:textColor="@color/widget_text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/agenda_time_1"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="明天 09:00"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="11sp" />
+                    <TextView
+                        android:id="@+id/agenda_sub_1"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text=""
+                        android:textColor="@color/widget_text_tertiary"
+                        android:textSize="11sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/agenda_row_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_bg_subcard"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp" android:paddingEnd="8dp"
+            android:paddingTop="5dp" android:paddingBottom="5dp">
+            <ImageView
+                android:id="@+id/agenda_bar_2"
+                android:layout_width="3dp"
+                android:layout_height="26dp"
+                android:src="@drawable/widget_bar_amber" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <TextView
+                    android:id="@+id/agenda_title_2"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="日程标题"
+                    android:textColor="@color/widget_text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/agenda_time_2"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="明天 09:00"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="11sp" />
+                    <TextView
+                        android:id="@+id/agenda_sub_2"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text=""
+                        android:textColor="@color/widget_text_tertiary"
+                        android:textSize="11sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/agenda_empty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_bg_subcard"
+            android:gravity="center"
+            android:padding="10dp"
+            android:text="近期暂无待办日程"
+            android:textColor="@color/widget_text_tertiary"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="6dp"
+            android:background="@color/widget_divider" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/nodes_account_label"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="当前账号节点"
+                android:textColor="@color/widget_text_tertiary"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/nodes_sync_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="刚刚"
+                android:textColor="@color/widget_text_tertiary"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/nodes_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:orientation="horizontal">
+            <LinearLayout
+                android:id="@+id/node_chip_0"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="5dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_bg_subcard"
+                android:orientation="vertical"
+                android:paddingStart="7dp" android:paddingEnd="7dp"
+                android:paddingTop="5dp" android:paddingBottom="5dp">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <ImageView
+                        android:id="@+id/node_dot_0"
+                        android:layout_width="7dp"
+                        android:layout_height="7dp"
+                        android:src="@drawable/widget_dot_green" />
+                    <TextView
+                        android:id="@+id/node_name_0"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Node"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/node_state_0"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="空闲"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/node_chip_1"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="5dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_bg_subcard"
+                android:orientation="vertical"
+                android:paddingStart="7dp" android:paddingEnd="7dp"
+                android:paddingTop="5dp" android:paddingBottom="5dp">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <ImageView
+                        android:id="@+id/node_dot_1"
+                        android:layout_width="7dp"
+                        android:layout_height="7dp"
+                        android:src="@drawable/widget_dot_green" />
+                    <TextView
+                        android:id="@+id/node_name_1"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Node"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/node_state_1"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="空闲"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/node_chip_2"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@drawable/widget_bg_subcard"
+                android:orientation="vertical"
+                android:paddingStart="7dp" android:paddingEnd="7dp"
+                android:paddingTop="5dp" android:paddingBottom="5dp">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <ImageView
+                        android:id="@+id/node_dot_2"
+                        android:layout_width="7dp"
+                        android:layout_height="7dp"
+                        android:src="@drawable/widget_dot_green" />
+                    <TextView
+                        android:id="@+id/node_name_2"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Node"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/node_state_2"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="空闲"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <ImageView
+        android:layout_width="1dp"
+        android:layout_height="match_parent"
+        android:layout_marginStart="10dp"
+        android:layout_marginEnd="10dp"
+        android:background="@color/widget_divider" />
+
+    <!-- COL 3: Actions + Pinned Sessions -->
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1.0"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/widget_bg_pill_accent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="8dp" android:paddingEnd="8dp"
+                android:paddingTop="4dp" android:paddingBottom="4dp">
+                <ImageView
+                    android:id="@+id/widget_online_dot"
+                    android:layout_width="7dp"
+                    android:layout_height="7dp"
+                    android:src="@drawable/widget_dot_green" />
+                <TextView
+                    android:id="@+id/widget_online_text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:text="节点同步中"
+                    android:textColor="@color/widget_accent"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <FrameLayout
+                android:id="@+id/widget_refresh_box"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="@drawable/widget_bg_refresh">
+                <TextView
+                    android:id="@+id/widget_refresh_btn"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:text="↻"
+                    android:textColor="@color/widget_text_secondary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+                <ProgressBar
+                    android:id="@+id/widget_refresh_spinner"
+                    style="?android:attr/progressBarStyleSmall"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:layout_gravity="center"
+                    android:indeterminate="true"
+                    android:indeterminateTint="@color/widget_accent"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <LinearLayout
+                android:id="@+id/widget_enter_app"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/widget_bg_pill"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="8dp" android:paddingEnd="8dp"
+                android:paddingTop="4dp" android:paddingBottom="4dp">
+                <ImageView
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:src="@mipmap/ic_launcher" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="进入 ›"
+                    android:textColor="@color/widget_text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/sessions_header_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="关注会话 (0/5)"
+                android:textColor="@color/widget_text_primary"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/widget_manage_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingTop="2dp"
+                android:paddingBottom="2dp"
+                android:text="+ 管理关注"
+                android:textColor="@color/widget_accent"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/session_row_0"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/widget_bg_subcard"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp" android:paddingEnd="8dp"
+            android:paddingTop="5dp" android:paddingBottom="5dp">
+            <ImageView
+                android:id="@+id/session_dot_0"
+                android:layout_width="7dp"
+                android:layout_height="7dp"
+                android:src="@drawable/widget_dot_green" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/session_title_0"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="会话标题"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/session_node_0"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:background="@drawable/widget_bg_pill"
+                        android:paddingStart="5dp" android:paddingEnd="5dp"
+                        android:paddingTop="1dp" android:paddingBottom="1dp"
+                        android:text="Win"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/session_summary_0"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="点击直达会话"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:text="›"
+                android:textColor="@color/widget_text_tertiary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/session_row_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/widget_bg_subcard"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp" android:paddingEnd="8dp"
+            android:paddingTop="5dp" android:paddingBottom="5dp">
+            <ImageView
+                android:id="@+id/session_dot_1"
+                android:layout_width="7dp"
+                android:layout_height="7dp"
+                android:src="@drawable/widget_dot_green" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/session_title_1"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="会话标题"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/session_node_1"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:background="@drawable/widget_bg_pill"
+                        android:paddingStart="5dp" android:paddingEnd="5dp"
+                        android:paddingTop="1dp" android:paddingBottom="1dp"
+                        android:text="Win"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/session_summary_1"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="点击直达会话"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:text="›"
+                android:textColor="@color/widget_text_tertiary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/session_row_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/widget_bg_subcard"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp" android:paddingEnd="8dp"
+            android:paddingTop="5dp" android:paddingBottom="5dp">
+            <ImageView
+                android:id="@+id/session_dot_2"
+                android:layout_width="7dp"
+                android:layout_height="7dp"
+                android:src="@drawable/widget_dot_green" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/session_title_2"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="会话标题"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/session_node_2"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:background="@drawable/widget_bg_pill"
+                        android:paddingStart="5dp" android:paddingEnd="5dp"
+                        android:paddingTop="1dp" android:paddingBottom="1dp"
+                        android:text="Win"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/session_summary_2"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="点击直达会话"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:text="›"
+                android:textColor="@color/widget_text_tertiary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/session_row_3"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/widget_bg_subcard"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp" android:paddingEnd="8dp"
+            android:paddingTop="5dp" android:paddingBottom="5dp">
+            <ImageView
+                android:id="@+id/session_dot_3"
+                android:layout_width="7dp"
+                android:layout_height="7dp"
+                android:src="@drawable/widget_dot_green" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/session_title_3"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="会话标题"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/session_node_3"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:background="@drawable/widget_bg_pill"
+                        android:paddingStart="5dp" android:paddingEnd="5dp"
+                        android:paddingTop="1dp" android:paddingBottom="1dp"
+                        android:text="Win"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/session_summary_3"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="点击直达会话"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:text="›"
+                android:textColor="@color/widget_text_tertiary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/session_row_4"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/widget_bg_subcard"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp" android:paddingEnd="8dp"
+            android:paddingTop="5dp" android:paddingBottom="5dp">
+            <ImageView
+                android:id="@+id/session_dot_4"
+                android:layout_width="7dp"
+                android:layout_height="7dp"
+                android:src="@drawable/widget_dot_green" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/session_title_4"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="会话标题"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/session_node_4"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:background="@drawable/widget_bg_pill"
+                        android:paddingStart="5dp" android:paddingEnd="5dp"
+                        android:paddingTop="1dp" android:paddingBottom="1dp"
+                        android:text="Win"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/session_summary_4"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="点击直达会话"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:text="›"
+                android:textColor="@color/widget_text_tertiary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/sessions_empty_card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/widget_bg_subcard"
+            android:orientation="vertical"
+            android:padding="10dp"
+            android:visibility="gone">
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="暂未固定关注会话 · 点击此处或会话列表「⋮」固定"
+                android:textColor="@color/widget_text_secondary"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

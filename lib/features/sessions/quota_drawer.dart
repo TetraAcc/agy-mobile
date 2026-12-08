@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/config/responsive_layout.dart';
 import '../../core/config/sidebar_prefs.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/utils/search_highlight_utils.dart';
 import '../../models/models.dart';
 
 export '../../core/config/sidebar_prefs.dart' show SidebarGroupBy;
@@ -42,6 +45,8 @@ class QuotaDrawer extends StatefulWidget {
   final Set<String> runningSessionIds;
   final ValueChanged<SessionItem> onSwitchSession;
   final ValueChanged<SessionItem>? onTogglePinSession;
+  final Set<String> widgetPinnedSessionIds;
+  final ValueChanged<SessionItem>? onToggleWidgetPinSession;
   final Future<String?> Function(SessionItem session, String newTitle)? onRenameSession;
   final ValueChanged<String> onDeleteSession;
   final ValueChanged<String>? onPermanentDeleteSession;
@@ -66,6 +71,8 @@ class QuotaDrawer extends StatefulWidget {
   final VoidCallback? onCollapseSidebar;
   final bool hasAppUpdate;
   final String selectedModel;
+  final Future<SessionSearchResult> Function(String query, {bool includeArchived})? onSearchHistory;
+  final ValueChanged<SessionSearchHit>? onSelectSearchHit;
 
   const QuotaDrawer({
     super.key,
@@ -86,6 +93,8 @@ class QuotaDrawer extends StatefulWidget {
     this.runningSessionIds = const {},
     required this.onSwitchSession,
     this.onTogglePinSession,
+    this.widgetPinnedSessionIds = const {},
+    this.onToggleWidgetPinSession,
     this.onRenameSession,
     required this.onDeleteSession,
     this.onPermanentDeleteSession,
@@ -110,6 +119,8 @@ class QuotaDrawer extends StatefulWidget {
     this.onCollapseSidebar,
     this.hasAppUpdate = false,
     this.selectedModel = '',
+    this.onSearchHistory,
+    this.onSelectSearchHit,
   });
 
   @override
@@ -131,6 +142,12 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
   bool _isQuotaExpanded = false;
   late SidebarGroupBy _groupBy;
   final Map<String, bool> _activitySectionExpanded = {};
+  Timer? _remoteSearchDebounce;
+  int _remoteSearchSeq = 0;
+  bool _includeArchivedInSearch = false;
+  bool _isRemoteSearching = false;
+  SessionSearchResult? _remoteSearchResult;
+  String _remoteSearchError = '';
 
   @override
   void initState() {
@@ -144,13 +161,72 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     if (widget.groupBy != oldWidget.groupBy && widget.groupBy != _groupBy) {
       _groupBy = widget.groupBy;
     }
+    if (widget.selectedNode != oldWidget.selectedNode) {
+      _remoteSearchDebounce?.cancel();
+      _remoteSearchSeq++;
+      _remoteSearchResult = null;
+      _remoteSearchError = '';
+      _isRemoteSearching = false;
+      if (_searchQuery.isNotEmpty) {
+        _scheduleRemoteSearch(_searchQuery);
+      }
+    }
   }
 
   @override
   void dispose() {
+    _remoteSearchDebounce?.cancel();
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
+  }
+
+  void _clearRemoteSearchState() {
+    _remoteSearchDebounce?.cancel();
+    _remoteSearchSeq++;
+    _isRemoteSearching = false;
+    _remoteSearchResult = null;
+    _remoteSearchError = '';
+  }
+
+  void _scheduleRemoteSearch(String query, {bool immediate = false}) {
+    _remoteSearchDebounce?.cancel();
+    if (widget.onSearchHistory == null || query.trim().isEmpty) {
+      setState(() => _clearRemoteSearchState());
+      return;
+    }
+    if (immediate) {
+      _executeRemoteSearch(query.trim());
+    } else {
+      _remoteSearchDebounce = Timer(const Duration(milliseconds: 300), () {
+        if (!mounted || _searchQuery.trim() != query.trim()) return;
+        _executeRemoteSearch(query.trim());
+      });
+    }
+  }
+
+  Future<void> _executeRemoteSearch(String query) async {
+    final fetcher = widget.onSearchHistory;
+    if (fetcher == null || query.isEmpty) return;
+    final seq = ++_remoteSearchSeq;
+    setState(() {
+      _isRemoteSearching = true;
+      _remoteSearchError = '';
+    });
+    try {
+      final result = await fetcher(query, includeArchived: _includeArchivedInSearch);
+      if (!mounted || seq != _remoteSearchSeq) return;
+      setState(() {
+        _isRemoteSearching = false;
+        _remoteSearchResult = result;
+      });
+    } catch (e) {
+      if (!mounted || seq != _remoteSearchSeq) return;
+      setState(() {
+        _isRemoteSearching = false;
+        _remoteSearchError = '历史检索失败：$e';
+      });
+    }
   }
 
   void _toggleSearch() {
@@ -160,6 +236,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
       if (!next) {
         _searchController.clear();
         _searchQuery = '';
+        _clearRemoteSearchState();
       }
     });
     if (next) {
@@ -284,43 +361,234 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     }
     results.sort((a, b) => (b.session.isPinned ? 1 : 0).compareTo(a.session.isPinned ? 1 : 0));
 
-    if (results.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.search_off_rounded, size: 36, color: isDark ? Colors.white24 : Colors.black26),
-              const SizedBox(height: 10),
-              Text(
-                '未找到与「$_searchQuery」相关的会话',
-                style: TextStyle(fontSize: 12, color: isDark ? Colors.white38 : Colors.black45),
-                textAlign: TextAlign.center,
+    final localIds = results.map((e) => e.session.id).toSet();
+    final remoteHits = (_remoteSearchResult?.query.toLowerCase() == query)
+        ? _remoteSearchResult!.hits.where((h) => h.stepIndex != null || !localIds.contains(h.sessionId)).toList()
+        : const <SessionSearchHit>[];
+    final primary = Theme.of(context).colorScheme.primary;
+    final secondaryText = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final tertiaryText = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+
+    Widget buildSearchBarHeader() {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 12, 4),
+        child: Row(
+          children: [
+            if (_isRemoteSearching) ...[
+              SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(strokeWidth: 1.8, color: primary),
               ),
-            ],
-          ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '正在检索历史正文...',
+                  style: TextStyle(fontSize: 11, color: tertiaryText),
+                ),
+              ),
+            ] else
+              Expanded(
+                child: Text(
+                  _remoteSearchResult != null
+                      ? '已搜 ${_remoteSearchResult!.searchedSessions} 个会话${_remoteSearchResult!.truncated ? '（部分）' : ''}'
+                      : '本地 + 历史正文搜索',
+                  style: TextStyle(fontSize: 11, color: tertiaryText),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            if (widget.onSearchHistory != null)
+              InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () {
+                  setState(() => _includeArchivedInSearch = !_includeArchivedInSearch);
+                  _scheduleRemoteSearch(_searchQuery, immediate: true);
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: _includeArchivedInSearch
+                        ? primary.withValues(alpha: 0.16)
+                        : (isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04)),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: _includeArchivedInSearch
+                          ? primary.withValues(alpha: 0.45)
+                          : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                    ),
+                  ),
+                  child: Text(
+                    '含已归档',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: _includeArchivedInSearch ? FontWeight.w600 : FontWeight.w500,
+                      color: _includeArchivedInSearch ? primary : secondaryText,
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       );
     }
 
+    if (results.isEmpty && remoteHits.isEmpty && !_isRemoteSearching) {
+      return Column(
+        children: [
+          buildSearchBarHeader(),
+          Expanded(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.search_off_rounded, size: 36, color: isDark ? Colors.white24 : Colors.black26),
+                    const SizedBox(height: 10),
+                    Text(
+                      _remoteSearchError.isNotEmpty
+                          ? _remoteSearchError
+                          : '未找到包含「$_searchQuery」的会话或历史消息',
+                      style: TextStyle(fontSize: 12, color: isDark ? Colors.white38 : Colors.black45),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
     return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.only(bottom: 12),
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          child: Text(
-            '搜索结果 (${results.length})',
-            style: TextStyle(
-              color: isDark ? Colors.white38 : Colors.black38,
-              fontSize: 11,
-              fontWeight: FontWeight.bold,
+        buildSearchBarHeader(),
+        if (results.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+            child: Text(
+              '会话标题 / 工程 (${results.length})',
+              style: TextStyle(
+                color: tertiaryText,
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          for (final item in results)
+            _buildSessionTile(context, item.session, isIndented: false, projectTag: item.projectName),
+        ],
+        if (remoteHits.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 5),
+            child: Text(
+              '历史对话正文命中 (${remoteHits.length})',
+              style: TextStyle(
+                color: tertiaryText,
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          for (final hit in remoteHits) _buildRemoteHitTile(context, hit),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildRemoteHitTile(BuildContext context, SessionSearchHit hit) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final titleColor = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final subColor = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final tertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final roleTag = hit.stepIndex == null
+        ? '会话'
+        : (hit.isUser ? '你' : 'AI');
+    final snippetStyle = TextStyle(fontSize: 11.8, height: 1.38, color: subColor);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      child: Material(
+        color: isDark ? Colors.white.withValues(alpha: 0.03) : Colors.black.withValues(alpha: 0.025),
+        borderRadius: BorderRadius.circular(9),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            _closeIfDrawer(context);
+            widget.onSelectSearchHit?.call(hit);
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: hit.isUser
+                            ? primary.withValues(alpha: 0.16)
+                            : (isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.06)),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        roleTag,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: hit.isUser ? primary : subColor,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        hit.sessionTitle.isNotEmpty ? hit.sessionTitle : '未命名会话',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.2, fontWeight: FontWeight.w600, color: titleColor),
+                      ),
+                    ),
+                    if (hit.isArchived) ...[
+                      const SizedBox(width: 4),
+                      Text('已归档', style: TextStyle(fontSize: 10, color: tertiary)),
+                    ] else if (hit.projectName.isNotEmpty) ...[
+                      const SizedBox(width: 4),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 72),
+                        child: Text(
+                          hit.projectName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 10, color: tertiary),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                if (hit.snippet.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text.rich(
+                    buildHighlightedTextSpan(
+                      text: hit.snippet,
+                      query: _searchQuery,
+                      baseStyle: snippetStyle,
+                      isDark: isDark,
+                      isFocused: false,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ],
             ),
           ),
         ),
-        for (final item in results)
-          _buildSessionTile(context, item.session, isIndented: false, projectTag: item.projectName),
-      ],
+      ),
     );
   }
 
@@ -1006,7 +1274,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                   ),
                 ),
                 if (widget.onOpenAutomations != null) ...[
-                  const SizedBox(height: 5),
+                  const SizedBox(height: 4),
                   _buildAutomationsEntryButton(context),
                 ],
                 if (widget.onOpenExtensions != null) ...[
@@ -1035,7 +1303,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                         color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
                       ),
                       decoration: InputDecoration(
-                        hintText: '搜索会话标题、所属工程...',
+                        hintText: '搜索会话标题、工程或历史对话...',
                         hintStyle: TextStyle(
                           fontSize: 12.5,
                           color: tertiaryText,
@@ -1051,6 +1319,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                             setState(() {
                               _searchQuery = '';
                               _isSearchExpanded = false;
+                              _clearRemoteSearchState();
                             });
                             _searchFocusNode.unfocus();
                           },
@@ -1064,7 +1333,11 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                         isDense: true,
                         contentPadding: const EdgeInsets.symmetric(vertical: 7.5),
                       ),
-                      onChanged: (val) => setState(() => _searchQuery = val.trim()),
+                      onChanged: (val) {
+                        final trimmed = val.trim();
+                        setState(() => _searchQuery = trimmed);
+                        _scheduleRemoteSearch(trimmed);
+                      },
                     ),
                   ),
                 ],
@@ -1800,7 +2073,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                                 ),
                                 const SizedBox(width: 6),
                               ],
-                              Expanded(
+                                Expanded(
                                 child: Text(
                                   s.title,
                                   style: TextStyle(
@@ -1812,6 +2085,17 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
+                              if (widget.widgetPinnedSessionIds.contains(s.id)) ...[
+                                const SizedBox(width: 5),
+                                Tooltip(
+                                  message: '已关注到桌面小组件',
+                                  child: Icon(
+                                    Icons.widgets_rounded,
+                                    size: 12,
+                                    color: primary.withValues(alpha: 0.85),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                           if (showMetaRow) ...[
@@ -1873,6 +2157,8 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
   Widget _buildSessionPopupMenuButton(BuildContext context, SessionItem s) {
     final canRename = widget.canWrite && widget.onRenameSession != null;
     final canPin = widget.canWrite && widget.onTogglePinSession != null;
+    final canWidgetPin = widget.onToggleWidgetPinSession != null;
+    final isWidgetPinned = widget.widgetPinnedSessionIds.contains(s.id);
     final canArchive = widget.canDelete;
     final canPermDelete = widget.canDelete && widget.onPermanentDeleteSession != null;
     final iconColor = isDark ? Colors.white70 : Colors.black87;
@@ -1929,6 +2215,15 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
             ),
           );
         }
+        if (canWidgetPin) {
+          entries.add(
+            buildItem(
+              'widget_pin',
+              isWidgetPinned ? Icons.widgets_outlined : Icons.widgets_rounded,
+              isWidgetPinned ? '取消桌面关注' : '固定到桌面小组件',
+            ),
+          );
+        }
         if (entries.isNotEmpty) {
           entries.add(const PopupMenuDivider(height: 8));
         }
@@ -1967,6 +2262,9 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
       case 'pin':
         widget.onTogglePinSession?.call(s);
         break;
+      case 'widget_pin':
+        widget.onToggleWidgetPinSession?.call(s);
+        break;
       case 'copy_title':
         Clipboard.setData(ClipboardData(text: s.title));
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1991,6 +2289,8 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
   void _showSessionActionSheet(BuildContext context, SessionItem s) {
     final canRename = widget.canWrite && widget.onRenameSession != null;
     final canPin = widget.canWrite && widget.onTogglePinSession != null;
+    final canWidgetPin = widget.onToggleWidgetPinSession != null;
+    final isWidgetPinned = widget.widgetPinnedSessionIds.contains(s.id);
     final canArchive = widget.canDelete;
     final canPermDelete = widget.canDelete && widget.onPermanentDeleteSession != null;
     final iconColor = isDark ? Colors.white70 : Colors.black87;
@@ -2041,6 +2341,15 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                     ),
                     title: Text(s.isPinned ? '取消置顶' : '置顶'),
                     onTap: () => runAction('pin'),
+                  ),
+                if (canWidgetPin)
+                  ListTile(
+                    leading: Icon(
+                      isWidgetPinned ? Icons.widgets_outlined : Icons.widgets_rounded,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    title: Text(isWidgetPinned ? '取消桌面关注' : '固定到桌面小组件'),
+                    onTap: () => runAction('widget_pin'),
                   ),
                 if (canRename || canPin) const Divider(height: 1),
                 ListTile(

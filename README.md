@@ -1,11 +1,23 @@
-# AGY Remote Hub (v2.5.0)
+# AGY Remote Hub (v2.6.0)
 
 > **Google Antigravity 跨平台多节点远程协同控制中心**  
-> 分离式 **Edge Gateway + 无状态 Node Agent** 后端架构与 **v2.4.x 全新重构的 Flutter 三端（Web 桌面工作台 / iOS PWA / Android 原生）** 客户端，支持多用户长期共存、细粒度节点权限隔离、Windows/Linux × IDE/CLI 引擎解耦、实时按需事件订阅、四维 Diff 审查、受控文件沙箱、原生 Automations 调度与多渠道状态推送。
+> 分离式 **Edge Gateway + 无状态 Node Agent** 后端架构与 **Flutter 全平台（Web 桌面工作台 / iOS PWA / Android 原生 + 桌面小组件）** 客户端，支持多用户长期共存、细粒度节点权限隔离、Windows/Linux × IDE/CLI 引擎解耦、实时按需事件订阅、四维 Diff 审查、跨会话历史正文检索、受控文件沙箱、原生 Automations 调度与多渠道状态推送。
 
 ---
 
-## v2.4.x 亮点：三栏桌面工作台、旁路提问与多机运维地基
+## v2.6.0 亮点：Android 桌面小组件、Prompt 定位条与全局历史搜索
+
+在 `v2.6.0` 中，我们面向日常高频使用场景完成了多项客户端与多节点协作升级：
+- **Android 原生桌面小组件全家桶（含平板横屏三列自适应）**：提供 `综合看板`、`极简时钟`、`紧凑双行时钟`、`今日日程`、`节点与配额` 5 款小组件；通过 Canvas 1:1 离屏渲染 6 款时钟字体与像素中文字体（`fusion_pixel_12px`），搭配分钟级 `AlarmManager` 精准走分、同步直推刷新转圈反馈与平板横屏三列布局；支持通过网关可选环境变量 `AGY_WIDGET_ICS_PATH` 接入标准 `.ics` 日程文件；
+- **聊天区右侧 Prompt 快速定位条**：长对话（`>= 3` 轮）右侧自动浮现定位条，支持桌面悬停卡片预览点击与手机竖屏按住上下滑动（Scrubbing）松手跳转、左滑取消、超长轮次压缩窗口与脉冲高亮；
+- **跨会话全局历史正文搜索与会话内「搜更早历史」**：节点支持全文扫描会话历史与已归档对话，侧边栏 300ms 防抖展示高亮正文摘要并点击直达目标 `step_index`；会话内支持一键检索未加载的更早分页历史；
+- **待发附件取消即自动清理**：在待发附件栏点击「×」取消发送时自动安全删除节点端刚上传的临时文件；
+- **斜杠技能菜单、Cron 倒计时与系统主题**：支持 `/` 技能菜单触发、自动化下次执行倒计时、跟随系统深浅主题与 Web 端 `version.json` 动态版本识别；
+- **多节点运维与隔离通知**：支持管理员远程一键升级全部在线节点，并支持按节点配置 `notify_node_routes` 将通知路由至独立的 Discord / QQ / 外部命令目标。
+
+---
+
+## v2.4.x – v2.5.0 基础能力：三栏桌面工作台、旁路提问与多机运维地基
 
 在 `v2.4.0` – `v2.5.0` 及最新服务端地基更新中，我们对前端工作台、交互体验与多节点引擎层进行了系统升级：
 - **三层视觉色阶体系**：深色模式升级为 **Graphite Ink**（`#0D1014` 侧栏轨 / `#13171D` 主画布 / `#181D25` 浮层表面 / `#1E242E` 卡片），浅色模式升级为 **Crisp Gallery Stone**（`#F2F4F7` / `#FFFFFF` / `#F7F9FB`），Web 启动过渡页背景色与工作台无缝衔接；
@@ -23,7 +35,7 @@
 - **Edge Gateway**（FastAPI + SQLite WAL `hub.db`）：统一负责多用户鉴权、RBAC 节点隔离、静态前端托管（Web / PWA），以及 `/api/v2/nodes/{node_id}/*` 与 `/ws/v2/nodes/{node_id}/events` 的透明反向代理。
 - **Node Agent**（无状态 FastAPI 服务）：仅在内网 / Tailscale 监听，不保存任何用户密码或会话凭证，所有请求强制验证网关 HMAC-SHA256 60 秒防重放签名头。
 - **反代限流安全**：支持在本地反向代理（如 Cloudflare Tunnel `127.0.0.1`）后安全解析 `CF-Connecting-IP` / `X-Forwarded-For` 作为登录失败计数键，同时拒绝直连请求伪造转发头绕过限流。
-- **双渠道精简状态通知（Discord + ntfy）**：网关原生支持 Discord Webhook 与 ntfy（含 `ntfy_token` 鉴权及 `ntfy_nodes` 节点过滤），在任务达标完成、等待审批/`ask_question` 超时或异常中断时发送分级状态推送，绝不透传敏感对话正文。
+- **多渠道精简状态通知（Discord + ntfy + 外部命令路由）**：网关原生支持 Discord Webhook、ntfy（含 `ntfy_token` 鉴权）及自定义外部通知命令（如 QQ 等外部渠道），支持按 `notify_node_routes` 为不同节点隔离路由接收目标，在任务完成、等待审批/`ask_question` 超时或异常中断时发送分级状态推送，绝不透传敏感对话正文。
 
 ### 2. 多用户认证、双通道会话与单文件签名 Ticket
 - 密码采用每用户随机盐 **`scrypt`** 哈希 + `hmac.compare_digest` 恒定时间比对，内置登录失败限流锁定。
@@ -59,11 +71,11 @@
 agy_mobile_app/
 ├── .github/workflows/
 │   └── build-android.yml          # GitHub Actions 单架构 (arm64) 正式签名 APK 自动构建流水线
-├── android/                       # Android 原生工程（Kotlin 桥接、前台通知服务、FileProvider、自适应图标）
+├── android/                       # Android 原生工程（Kotlin 桥接、5 款桌面小组件 & Canvas 字体渲染、前台通知、FileProvider）
 ├── ios/                           # iOS 工程与 AppIcon 图集
 ├── lib/
 │   ├── core/
-│   │   ├── config/                # ServerConfig、ComposerPrefs、ResponsiveLayout（三栏桌面断点）、AppUpdateService
+│   │   ├── config/                # ServerConfig、ComposerPrefs、WidgetPrefs、ResponsiveLayout、AppUpdateService
 │   │   ├── network/               # ApiClient（Dio + 401 Refresh 拦截器 + Ticket）、TokenStore、双端适配器
 │   │   ├── platform/              # PlatformBridge（Web/IO）与 AndroidNativeBridge（下载器/流媒体/通知/相机/分享）
 │   │   ├── realtime/              # NodeEventSocket（WS 订阅、心跳、指数退避重连）
@@ -72,7 +84,7 @@ agy_mobile_app/
 │   ├── features/
 │   │   ├── auth/                  # AuthController & 登录页面
 │   │   ├── automations/           # 原生 Automations 自动化管理面板
-│   │   ├── chat/                  # MessageCard、ChatScrollPolicy、MarkdownMessageBody、BottomInputBar、队列与步骤栏
+│   │   ├── chat/                  # MessageCard、PromptJumpRail、ChatScrollPolicy、MarkdownMessageBody、BottomInputBar、队列与步骤栏
 │   │   ├── hub/                   # HubController、HomeScreen（三栏桌面工作台 & 移动壳）、下载进度弹窗
 │   │   ├── sessions/              # QuotaDrawer（品牌顶栏/分组切换/可展开多模型配额/项目树）、归档与新建会话弹窗
 │   │   ├── settings/              # 响应式 5 分类设置中心（桌面居中分栏弹窗 / 移动两级页）
@@ -82,9 +94,9 @@ agy_mobile_app/
 │   └── main.dart                  # 应用入口（edgeToEdge 与主题注入）
 ├── server/
 │   ├── agy_hub/
-│   │   ├── __init__.py            # 统一后端版本号（2.4.7）
+│   │   ├── __init__.py            # 统一后端版本号（2.6.0）
 │   │   ├── common/                # Schemas、scrypt/HMAC/Ticket、RootRegistry 沙箱、Office 预览、按轮次 Diff、Transcript 解析
-│   │   ├── gateway/               # Edge Gateway App、hub.db、AuthService、NodeRegistry、节点热管理、Discord/ntfy 通知、反代、CLI
+│   │   ├── gateway/               # Edge Gateway App、hub.db、AuthService、NodeRegistry、小组件聚合 (widget.py)、Discord/ntfy 通知、反代、CLI
 │   │   └── agent/                 # Node Agent App、HMAC 验签、SessionEventHub、PTY 终端、Automations、IDE/CLI EngineProvider
 │   ├── deploy/                    # systemd 单元模板与 Windows Task Scheduler 注册脚本
 │   ├── tests/                     # pytest 单元与端到端测试套件（90+ 测试用例）
@@ -94,7 +106,7 @@ agy_mobile_app/
 │   └── server.py                  # 统一 CLI 入口（gateway / agent / user）
 ├── test/                          # Flutter 单元与组件测试套件（120+ 测试用例）
 ├── web/                           # Web / iOS PWA 入口（apple-touch-icon、Graphite/Stone 自适应启动页、manifest.json）
-├── pubspec.yaml                   # Flutter 工程配置（v2.4.7+5029）
+├── pubspec.yaml                   # Flutter 工程配置（v2.6.0+5042）
 ├── README.md
 ├── CHANGELOG.md
 └── HANDOVER.md
@@ -153,12 +165,14 @@ flutter test
 .\server\.venv\Scripts\python.exe -m pytest server\tests -q
 
 # 构建 Web / PWA 生产产物（Gateway 自动优先挂载 ../build/web）
-flutter build web --release --dart-define=APP_VERSION=v2.4.7+5029
+flutter build web --release --dart-define=APP_VERSION=v2.6.0+5042
 ```
 
-### 4. Android APK 云端构建（GitHub Actions）
+### 4. Android APK 云端构建与桌面小组件配置
 
-- 工作流位置：[build-android.yml](.github/workflows/build-android.yml)，支持在 GitHub Actions 页面一键触发（`workflow_dispatch`）或推送 `v*` 标签自动发布 Release，仅编译现代设备适用的单一 **`android-arm64`** 正式 APK（输出 `agy-remote-v2.4.7-bXXXX.apk` 与 `SHA256SUMS.txt`），构建号按 `5000 + GITHUB_RUN_NUMBER` 自动递增以确保可无损覆盖升级。
+- 工作流位置：[build-android.yml](.github/workflows/build-android.yml)，支持在 GitHub Actions 页面一键触发（`workflow_dispatch`）或推送 `v*` 标签自动发布 Release，仅编译现代设备适用的单一 **`android-arm64`** 正式 APK（输出 `agy-remote-v2.6.0-bXXXX.apk` 与 `SHA256SUMS.txt`），构建号按 `5000 + GITHUB_RUN_NUMBER` 自动递增以确保可无损覆盖升级。
+- **可选小组件 `.ics` 日历源**：在 Gateway 运行环境中设置环境变量 `AGY_WIDGET_ICS_PATH=/path/to/calendar.ics` 即可在桌面小组件展示近期日程与月历打点（未配置时自动降级为空日程）。
+- **字体许可声明**：Android 桌面小组件内置的 `DotGothic16`、`Fusion Pixel 12px`、`Outfit`、`Barlow Condensed`、`DM Serif Display`、`Space Grotesk` 与 `Quicksand` 均采用 SIL Open Font License (OFL) 开源协议分发。
 - 仓库 `Settings -> Secrets and variables -> Actions` 可选配置：
   - `ANDROID_KEYSTORE_BASE64`：`.jks` / `.keystore` 文件的 Base64 编码字符串
   - `ANDROID_KEYSTORE_PASSWORD`：Keystore 密码

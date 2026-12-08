@@ -38,6 +38,8 @@ from agy_hub.common.schemas import (
     RevertPreviewResponse,
     RevertSessionResponse,
     SessionMessagesResponse,
+    SessionSearchHit,
+    SessionSearchResponse,
     SessionSummary,
     SessionTreeResponse,
     ToolApprovalItem,
@@ -836,6 +838,7 @@ class BaseEngineProvider(ABC):
         session_id: str,
         before_step: int | None = None,
         limit: int = 60,
+        include_step: int | None = None,
     ) -> SessionMessagesResponse:
         sid = self.validate_session_id(session_id)
         tpath = self.get_transcript_path(sid)
@@ -873,8 +876,27 @@ class BaseEngineProvider(ABC):
         if before_step is not None:
             merged = [s for s in merged if s.step_index < before_step]
 
-        has_more = len(merged) > limit
-        sliced = merged[-limit:] if limit > 0 else merged
+        has_more = False
+        if limit > 0 and len(merged) > limit:
+            if before_step is None and include_step is not None:
+                target_pos = next((idx for idx, s in enumerate(merged) if s.step_index >= include_step), None)
+                if target_pos is not None and target_pos < len(merged) - limit:
+                    start_pos = max(0, target_pos - 10)
+                    max_window = 500
+                    if len(merged) - start_pos > max_window:
+                        start_pos = max(0, min(target_pos - 10, len(merged) - max_window))
+                        sliced = merged[start_pos : start_pos + max_window]
+                    else:
+                        sliced = merged[start_pos:]
+                    has_more = start_pos > 0
+                else:
+                    has_more = True
+                    sliced = merged[-limit:]
+            else:
+                has_more = True
+                sliced = merged[-limit:]
+        else:
+            sliced = merged
         next_before = sliced[0].step_index if (has_more and sliced) else None
 
         return SessionMessagesResponse(
@@ -884,6 +906,194 @@ class BaseEngineProvider(ABC):
             next_before_step=next_before,
             is_running=is_running,
             active_model=active_model,
+        )
+
+    @staticmethod
+    def _extract_search_snippet(text: str, q_lower: str, radius: int = 56) -> str:
+        collapsed = " ".join(text.split())
+        if not collapsed:
+            return ""
+        idx = collapsed.lower().find(q_lower)
+        if idx < 0:
+            return collapsed[: radius * 2] + ("…" if len(collapsed) > radius * 2 else "")
+        start = max(0, idx - radius)
+        end = min(len(collapsed), idx + len(q_lower) + radius)
+        prefix = "…" if start > 0 else ""
+        suffix = "…" if end < len(collapsed) else ""
+        return f"{prefix}{collapsed[start:end]}{suffix}"
+
+    def _scan_transcript_for_query(
+        self,
+        tpath: Path,
+        q_lower: str,
+        *,
+        max_hits: int,
+    ) -> list[tuple[TranscriptStep, str, str]]:
+        """Scan a transcript.jsonl file for query matches, returning newest hits first."""
+        if not tpath.exists():
+            return []
+        matches: list[tuple[TranscriptStep, str, str]] = []
+        try:
+            with open(tpath, "r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if q_lower not in line.lower():
+                        continue
+                    step = parse_transcript_line(line)
+                    if step is None:
+                        continue
+                    cleaned_content = clean_display_content(step.content)
+                    if cleaned_content and q_lower in cleaned_content.lower():
+                        matches.append((step, "content", self._extract_search_snippet(cleaned_content, q_lower)))
+                        continue
+                    if step.thinking and q_lower in step.thinking.lower():
+                        matches.append((step, "thinking", self._extract_search_snippet(step.thinking, q_lower)))
+                        continue
+                    tool_blob = " ".join(
+                        f"{tc.name} {json.dumps(tc.args, ensure_ascii=False)}"
+                        for tc in step.tool_calls
+                    )
+                    if tool_blob and q_lower in tool_blob.lower():
+                        matches.append((step, "tool", self._extract_search_snippet(tool_blob, q_lower)))
+        except OSError:
+            return []
+        matches.reverse()
+        return matches[:max_hits]
+
+    def _search_sessions_sync(
+        self,
+        query: str,
+        limit: int = 30,
+        include_archived: bool = False,
+        session_id: str | None = None,
+    ) -> SessionSearchResponse:
+        q_clean = query.strip()
+        if not q_clean:
+            return SessionSearchResponse(query=q_clean)
+        q_lower = q_clean.lower()
+
+        ann_map = self._read_annotations_map_sync()
+        archived_ids = self._compute_effective_archived_ids(ann_map)
+
+        meta_by_sid: dict[str, dict[str, Any]] = {}
+        ordered_sids: list[str] = []
+        queried = self._query_raw_conversation_rows_sync()
+        if queried is not None:
+            rows, convo_to_project, pid_to_project = queried
+            for r in rows:
+                meta = self._build_session_metadata(r, convo_to_project, pid_to_project)
+                if meta is None:
+                    continue
+                cid_str = str(meta["cid"])
+                ann_title = ann_map.get(cid_str, {}).get("title")
+                if isinstance(ann_title, str) and ann_title.strip():
+                    meta["display_title"] = ann_title.strip()
+                meta_by_sid[cid_str] = meta
+                ordered_sids.append(cid_str)
+
+        if session_id is not None:
+            sid = self.validate_session_id(session_id)
+            meta = meta_by_sid.get(sid)
+            title = str(meta["display_title"]) if meta else f"会话 {sid[:8]}"
+            proj = str(meta["final_project"] or "") if meta else ""
+            updated_at = str(meta["raw_mod_str"] or meta["time_str"] or "") if meta else ""
+            ws_path = str(meta["proj_path"] or self.default_workspace) if meta else str(self.default_workspace)
+            ws_root = str(meta["ws_root_id"] or "scratch") if meta else "scratch"
+            tpath = self.get_transcript_path(sid)
+            hits = [
+                SessionSearchHit(
+                    session_id=sid,
+                    session_title=title,
+                    project_name=proj,
+                    is_archived=sid in archived_ids,
+                    step_index=step.step_index,
+                    source=step.source,
+                    match_field=field,
+                    snippet=snippet,
+                    timestamp=step.timestamp,
+                    updated_at=updated_at,
+                    workspace_path=ws_path,
+                    root_id=ws_root,
+                )
+                for step, field, snippet in self._scan_transcript_for_query(tpath, q_lower, max_hits=limit)
+            ]
+            return SessionSearchResponse(
+                query=q_clean,
+                hits=hits,
+                searched_sessions=1 if tpath.exists() else 0,
+                truncated=len(hits) >= limit,
+            )
+
+        if not ordered_sids and self.brain_dir.exists():
+            for child in sorted(self.brain_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+                if child.is_dir() and _SESSION_ID_RE.match(child.name):
+                    ordered_sids.append(child.name)
+
+        hits: list[SessionSearchHit] = []
+        searched = 0
+        truncated = False
+        deadline = time.monotonic() + 4.0
+
+        for sid in ordered_sids:
+            is_arch = sid in archived_ids
+            if is_arch and not include_archived:
+                continue
+            if time.monotonic() > deadline or len(hits) >= limit:
+                truncated = True
+                break
+            searched += 1
+            meta = meta_by_sid.get(sid)
+            title = str(meta["display_title"]) if meta else f"会话 {sid[:8]}"
+            proj = str(meta["final_project"] or "") if meta else ""
+            preview = str(meta["preview"] or "") if meta else ""
+            updated_at = str(meta["raw_mod_str"] or meta["time_str"] or "") if meta else ""
+            ws_path = str(meta["proj_path"] or self.default_workspace) if meta else str(self.default_workspace)
+            ws_root = str(meta["ws_root_id"] or "scratch") if meta else "scratch"
+
+            tpath = self.get_transcript_path(sid)
+            remaining = max(1, limit - len(hits))
+            step_matches = self._scan_transcript_for_query(tpath, q_lower, max_hits=min(2, remaining))
+            if step_matches:
+                for step, field, snippet in step_matches:
+                    hits.append(
+                        SessionSearchHit(
+                            session_id=sid,
+                            session_title=title,
+                            project_name=proj,
+                            is_archived=is_arch,
+                            step_index=step.step_index,
+                            source=step.source,
+                            match_field=field,
+                            snippet=snippet,
+                            timestamp=step.timestamp,
+                            updated_at=updated_at,
+                            workspace_path=ws_path,
+                            root_id=ws_root,
+                        )
+                    )
+            elif q_lower in title.lower() or (proj and q_lower in proj.lower()) or (preview and q_lower in preview.lower()):
+                snippet_src = preview if preview and q_lower in preview.lower() else title
+                hits.append(
+                    SessionSearchHit(
+                        session_id=sid,
+                        session_title=title,
+                        project_name=proj,
+                        is_archived=is_arch,
+                        step_index=None,
+                        source="SESSION",
+                        match_field="title",
+                        snippet=self._extract_search_snippet(snippet_src, q_lower),
+                        timestamp=updated_at,
+                        updated_at=updated_at,
+                        workspace_path=ws_path,
+                        root_id=ws_root,
+                    )
+                )
+
+        return SessionSearchResponse(
+            query=q_clean,
+            hits=hits[:limit],
+            searched_sessions=searched,
+            truncated=truncated,
         )
 
     def _purge_session_files_sync(self, session_id: str) -> None:
@@ -998,8 +1208,15 @@ class BaseEngineProvider(ABC):
         session_id: str,
         before_step: int | None = None,
         limit: int = 60,
+        include_step: int | None = None,
     ) -> SessionMessagesResponse:
-        resp = await asyncio.to_thread(self._get_session_messages_sync, session_id, before_step, limit)
+        resp = await asyncio.to_thread(
+            self._get_session_messages_sync,
+            session_id,
+            before_step,
+            limit,
+            include_step,
+        )
         resp.supports_tool_approval = self.supports_tool_approval
         resp.supports_rewind = self.supports_rewind
         if before_step is None and self.supports_tool_approval:
@@ -1013,6 +1230,21 @@ class BaseEngineProvider(ABC):
             except Exception:
                 resp.context_window = None
         return resp
+
+    async def search_sessions(
+        self,
+        query: str,
+        limit: int = 30,
+        include_archived: bool = False,
+        session_id: str | None = None,
+    ) -> SessionSearchResponse:
+        return await asyncio.to_thread(
+            self._search_sessions_sync,
+            query,
+            limit,
+            include_archived,
+            session_id,
+        )
 
     async def get_context_window(self, session_id: str) -> ContextWindowUsage | None:
         """Return latest context window usage and breakdown for a session, if available."""

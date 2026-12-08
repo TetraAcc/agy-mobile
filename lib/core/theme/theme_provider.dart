@@ -25,15 +25,17 @@ class ThemeState {
   final AppFontOption cjkFont;
   final AppFontOption latinFont;
   final double fontScale;
+  final bool splashAnimationEnabled;
   final String? loadingFontId;
   final int fontRevision;
 
   const ThemeState({
-    this.themeMode = ThemeMode.dark,
+    this.themeMode = ThemeMode.system,
     required this.accent,
     this.cjkFont = AppFonts.system,
     this.latinFont = AppFonts.inter,
     this.fontScale = defaultFontScale,
+    this.splashAnimationEnabled = true,
     this.loadingFontId,
     this.fontRevision = 0,
   });
@@ -120,6 +122,7 @@ class ThemeState {
     AppFontOption? cjkFont,
     AppFontOption? latinFont,
     double? fontScale,
+    bool? splashAnimationEnabled,
     String? loadingFontId,
     bool clearLoadingFont = false,
     int? fontRevision,
@@ -130,6 +133,7 @@ class ThemeState {
       cjkFont: cjkFont ?? this.cjkFont,
       latinFont: latinFont ?? this.latinFont,
       fontScale: fontScale != null ? clampFontScale(fontScale) : this.fontScale,
+      splashAnimationEnabled: splashAnimationEnabled ?? this.splashAnimationEnabled,
       loadingFontId: clearLoadingFont ? null : (loadingFontId ?? this.loadingFontId),
       fontRevision: fontRevision ?? this.fontRevision,
     );
@@ -137,28 +141,47 @@ class ThemeState {
 }
 
 class ThemeController extends Notifier<ThemeState> {
+  static const _themeModeKey = 'app_theme_mode';
   static const _darkModeKey = 'is_dark_mode';
   static const _accentKey = 'accent_theme';
   static const _fontKey = 'app_font_id';
   static const _cjkFontKey = 'app_cjk_font_id';
   static const _latinFontKey = 'app_latin_font_id';
   static const _fontScaleKey = 'app_font_scale';
+  static const _splashAnimationKey = 'splash_animation_enabled';
 
   @override
   ThemeState build() {
     unawaited(_loadPrefs());
     return ThemeState(
-      themeMode: ThemeMode.dark,
+      themeMode: ThemeMode.system,
       accent: AppColors.accentThemes.first,
       cjkFont: AppFonts.system,
       latinFont: AppFonts.inter,
     );
   }
 
+  static ThemeMode _parseThemeMode(String? raw) {
+    return switch (raw) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
+  }
+
   Future<void> _loadPrefs() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final isDark = prefs.getBool(_darkModeKey) ?? true;
+      final savedMode = prefs.getString(_themeModeKey);
+      final ThemeMode resolvedMode;
+      if (savedMode != null && savedMode.isNotEmpty) {
+        resolvedMode = _parseThemeMode(savedMode);
+      } else if (prefs.containsKey(_darkModeKey)) {
+        final legacyDark = prefs.getBool(_darkModeKey) ?? false;
+        resolvedMode = legacyDark ? ThemeMode.dark : ThemeMode.light;
+      } else {
+        resolvedMode = ThemeMode.system;
+      }
       final accentId = prefs.getString(_accentKey) ?? 'emerald';
 
       var cjkId = prefs.getString(_cjkFontKey);
@@ -177,12 +200,14 @@ class ThemeController extends Notifier<ThemeState> {
       final cjkOpt = AppFonts.getCjkById(cjkId);
       final latinOpt = AppFonts.getLatinById(latinId);
       final savedScale = prefs.getDouble(_fontScaleKey);
+      final splashAnim = prefs.getBool(_splashAnimationKey) ?? true;
       state = state.copyWith(
-        themeMode: isDark ? ThemeMode.dark : ThemeMode.light,
+        themeMode: resolvedMode,
         accent: AppColors.getThemeById(accentId),
         cjkFont: cjkOpt,
         latinFont: latinOpt,
         fontScale: savedScale != null ? ThemeState.clampFontScale(savedScale) : null,
+        splashAnimationEnabled: splashAnim,
       );
 
       final serverCfg = await ServerConfig.load();
@@ -212,13 +237,21 @@ class ThemeController extends Notifier<ThemeState> {
     }
   }
 
-  Future<void> setDarkMode(bool isDark) async {
-    state = state.copyWith(themeMode: isDark ? ThemeMode.dark : ThemeMode.light);
+  Future<void> setThemeMode(ThemeMode mode) async {
+    state = state.copyWith(themeMode: mode);
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_darkModeKey, isDark);
+      await prefs.setString(_themeModeKey, mode.name);
+      if (mode == ThemeMode.system) {
+        await prefs.remove(_darkModeKey);
+      } else {
+        await prefs.setBool(_darkModeKey, mode == ThemeMode.dark);
+      }
     } catch (_) {}
   }
+
+  Future<void> setDarkMode(bool isDark) =>
+      setThemeMode(isDark ? ThemeMode.dark : ThemeMode.light);
 
   Future<void> setAccentTheme(AccentThemeOption option) async {
     state = state.copyWith(accent: option);
@@ -305,6 +338,15 @@ class ThemeController extends Notifier<ThemeState> {
   Future<void> stepFontScale(double delta) => setFontScale(state.fontScale + delta);
 
   Future<void> resetFontScale() => setFontScale(ThemeState.defaultFontScale);
+
+  Future<void> setSplashAnimationEnabled(bool enabled) async {
+    if (state.splashAnimationEnabled == enabled) return;
+    state = state.copyWith(splashAnimationEnabled: enabled);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_splashAnimationKey, enabled);
+    } catch (_) {}
+  }
 }
 
 final themeProvider = NotifierProvider<ThemeController, ThemeState>(ThemeController.new);

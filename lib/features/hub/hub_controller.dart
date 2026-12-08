@@ -1155,7 +1155,7 @@ class HubController extends Notifier<HubState> {
     return null;
   }
 
-  Future<void> selectSession(SessionItem session) async {
+  Future<void> selectSession(SessionItem session, {int? includeStep}) async {
     final nodeId = state.selectedNodeId;
     if (nodeId.isEmpty || session.id.isEmpty) return;
 
@@ -1166,7 +1166,7 @@ class HubController extends Notifier<HubState> {
     }
 
     final cached = _cacheSnapshot.getSession(nodeId, session.id);
-    final hasCached = cached != null && cached.messages.isNotEmpty;
+    final hasCached = includeStep == null && cached != null && cached.messages.isNotEmpty;
 
     state = state.copyWith(
       activeSessionId: session.id,
@@ -1190,7 +1190,7 @@ class HubController extends Notifier<HubState> {
     );
 
     try {
-      final page = await _api.getSessionMessages(nodeId, session.id);
+      final page = await _api.getSessionMessages(nodeId, session.id, includeStep: includeStep);
       if (_disposed || state.selectedNodeId != nodeId || state.activeSessionId != session.id) {
         return;
       }
@@ -1264,6 +1264,50 @@ class HubController extends Notifier<HubState> {
       if (_disposed) return;
       state = state.copyWith(isLoadingMore: false);
     }
+  }
+
+  Future<bool> ensureStepLoaded(int targetStep) async {
+    final nodeId = state.selectedNodeId;
+    final sid = state.activeSessionId;
+    if (nodeId.isEmpty || sid.isEmpty) return false;
+    if (state.messages.any((m) => m.stepIndex <= targetStep)) {
+      return true;
+    }
+    try {
+      final page = await _api.getSessionMessages(nodeId, sid, includeStep: targetStep);
+      if (_disposed || state.selectedNodeId != nodeId || state.activeSessionId != sid) {
+        return false;
+      }
+      state = state.copyWith(
+        messages: page.messages,
+        hasMoreMessages: page.hasMore,
+        nextBeforeStep: page.nextBeforeStep,
+        clearNextBeforeStep: page.nextBeforeStep == null,
+      );
+      return page.messages.any((m) => m.stepIndex == targetStep || m.stepIndex <= targetStep);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<SessionSearchResult> searchNodeHistory(
+    String query, {
+    bool includeArchived = false,
+    String? sessionId,
+    int limit = 30,
+  }) async {
+    final nodeId = state.selectedNodeId;
+    final trimmed = query.trim();
+    if (nodeId.isEmpty || trimmed.isEmpty) {
+      return SessionSearchResult(query: trimmed);
+    }
+    return _api.searchNodeSessions(
+      nodeId,
+      query: trimmed,
+      limit: limit,
+      includeArchived: includeArchived,
+      sessionId: sessionId,
+    );
   }
 
   void _onWsEvent(WsServerEvent event) {
@@ -2529,6 +2573,8 @@ class HubController extends Notifier<HubState> {
     final att = UploadedAttachment(
       filename: filename,
       isImage: isImage,
+      uploadedNodeId: nodeId,
+      uploadedSessionId: sid,
       isUploading: true,
       imageBytes: isImage ? bytes : null,
     );
@@ -2541,12 +2587,18 @@ class HubController extends Notifier<HubState> {
       att.rootId = res.rootId;
       att.size = res.size;
       att.isUploading = false;
+      if (att.isCancelled) {
+        unawaited(_cleanupUploadedAttachment(att));
+        return null;
+      }
       state = state.copyWith(pendingAttachments: [...state.pendingAttachments]);
       return null;
     } catch (e) {
       att.isUploading = false;
       att.hasError = true;
-      state = state.copyWith(pendingAttachments: [...state.pendingAttachments]);
+      if (!att.isCancelled) {
+        state = state.copyWith(pendingAttachments: [...state.pendingAttachments]);
+      }
       return '上传失败: $e';
     }
   }
@@ -2554,8 +2606,24 @@ class HubController extends Notifier<HubState> {
   void removePendingAttachment(int index) {
     final next = List<UploadedAttachment>.from(state.pendingAttachments);
     if (index >= 0 && index < next.length) {
-      next.removeAt(index);
+      final removed = next.removeAt(index);
+      removed.isCancelled = true;
       state = state.copyWith(pendingAttachments: next);
+      if (!removed.isUploading && removed.serverPath != null) {
+        unawaited(_cleanupUploadedAttachment(removed));
+      }
+    }
+  }
+
+  Future<void> _cleanupUploadedAttachment(UploadedAttachment att) async {
+    final nodeId = att.uploadedNodeId ?? state.selectedNodeId;
+    final sid = att.uploadedSessionId ?? (state.activeSessionId.isNotEmpty ? state.activeSessionId : 'draft_uploads');
+    final path = att.serverPath;
+    if (nodeId.isEmpty || sid.isEmpty || path == null || path.isEmpty) return;
+    try {
+      await _api.removeUploadedFile(nodeId, sid, path: path);
+    } catch (_) {
+      // Best-effort cleanup of cancelled temp upload; never disturb user UI.
     }
   }
 

@@ -12,6 +12,7 @@ import '../../core/config/app_update_service.dart';
 import '../../core/config/composer_prefs.dart';
 import '../../core/config/responsive_layout.dart';
 import '../../core/config/sidebar_prefs.dart';
+import '../../core/config/widget_prefs.dart';
 import '../../core/network/api_client.dart';
 import '../../core/platform/android_native_bridge.dart';
 import '../../core/platform/platform_bridge.dart';
@@ -30,6 +31,7 @@ import '../chat/context_menu_sheet.dart';
 import '../chat/message_card.dart';
 import '../chat/model_picker_sheet.dart';
 import '../chat/offline_outbox_bar.dart';
+import '../chat/prompt_jump_rail.dart';
 import '../chat/quick_commands_sheet.dart';
 import '../chat/rewind_sheet.dart';
 import '../chat/session_queue_bar.dart';
@@ -78,17 +80,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   double? _pendingPrependBaseMaxExtent;
   double? _pendingPrependBaseOffset;
   bool _isChatSearching = false;
+  bool _isSearchingEarlierInChat = false;
   String _chatSearchQuery = '';
   int _activeSearchMatchPos = -1;
   final Map<String, GlobalKey> _messageItemKeys = {};
   int _searchJumpSeq = 0;
   String _lastSearchSessionId = '';
+  int _activePromptAnchorIdx = 0;
+  String _jumpHighlightedMsgKey = '';
+  Timer? _jumpHighlightTimer;
+  bool _isRailScrolling = false;
+  Timer? _railScrollTimer;
   VoidCallback? _disposeWebPaste;
   VoidCallback? _disposeWebOnline;
   String _commentSessionId = '';
   List<ReviewCommentItem> _draftComments = const [];
   DateTime? _lastBackPressAt;
   StreamSubscription<SharedIncomingPayload>? _shareSub;
+  StreamSubscription<WidgetActionEvent>? _widgetActionSub;
+  Timer? _widgetSyncTimer;
+  DateTime? _lastWidgetSummaryAt;
+  bool _syncingWidgetSnapshot = false;
   final List<SharedIncomingPayload> _queuedShares = [];
   bool _drainingShares = false;
   bool _isSidebarCollapsed = false;
@@ -144,6 +156,41 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   String _mentionFilesCacheKey = '';
   List<String> _mentionFilesCache = const [];
   bool _loadingMentionFiles = false;
+  final Map<String, List<SlashCommandOption>> _nodeSlashSkillsCache = {};
+  final Set<String> _loadingSlashSkillsNodes = {};
+
+  Future<void> _ensureNodeSlashSkillsLoaded(String nodeId) async {
+    if (nodeId.isEmpty ||
+        _nodeSlashSkillsCache.containsKey(nodeId) ||
+        _loadingSlashSkillsNodes.contains(nodeId)) {
+      return;
+    }
+    _loadingSlashSkillsNodes.add(nodeId);
+    try {
+      final ext = await ref.read(apiClientProvider).getNodeExtensions(nodeId);
+      if (!mounted) return;
+      final options = ext.skills
+          .where((sk) => sk.name.trim().isNotEmpty)
+          .map(
+            (sk) => SlashCommandOption(
+              command: '/${sk.name.trim()}',
+              title: sk.name.trim(),
+              description: sk.description.trim().isNotEmpty ? sk.description.trim() : '运行 ${sk.name} 技能',
+              icon: Icons.auto_awesome_outlined,
+              isSkill: true,
+              expandedPrompt: '请使用 ${sk.name.trim()} 技能：',
+            ),
+          )
+          .toList();
+      setState(() {
+        _nodeSlashSkillsCache[nodeId] = options;
+      });
+    } catch (_) {
+      // 节点能力查询失败时静默回退为仅展示内置工作流
+    } finally {
+      _loadingSlashSkillsNodes.remove(nodeId);
+    }
+  }
 
   List<ReviewCommentItem> _commentsForSession(String sessionId) {
     if (sessionId.isEmpty || sessionId != _commentSessionId) return const [];
@@ -218,6 +265,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     );
   }
 
+  void _flashJumpHighlight(String msgKey) {
+    _jumpHighlightTimer?.cancel();
+    setState(() => _jumpHighlightedMsgKey = msgKey);
+    _jumpHighlightTimer = Timer(const Duration(milliseconds: 750), () {
+      if (!mounted) return;
+      if (_jumpHighlightedMsgKey == msgKey) {
+        setState(() => _jumpHighlightedMsgKey = '');
+      }
+    });
+  }
+
   void _scrollToMatchedMessage({
     required List<AgentMessage> allMessages,
     required int msgIdx,
@@ -225,6 +283,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required bool hasLoadMore,
     int attempt = 0,
     int? seq,
+    double alignment = 0.35,
+    bool highlightJump = false,
   }) {
     if (msgIdx < 0 || msgIdx >= allMessages.length) return;
     final processInfo = computeTurnProcessInfo(allMessages);
@@ -239,7 +299,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       }
     }
     final jumpSeq = seq ?? ++_searchJumpSeq;
-    final targetKey = _messageKeyFor(chatMessageIdentity(allMessages[msgIdx]));
+    final msgKey = chatMessageIdentity(allMessages[msgIdx]);
+    final targetKey = _messageKeyFor(msgKey);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || jumpSeq != _searchJumpSeq) return;
@@ -248,9 +309,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         Scrollable.ensureVisible(
           ctx,
           duration: const Duration(milliseconds: 220),
-          alignment: 0.35,
+          alignment: alignment,
           curve: Curves.easeOutCubic,
         );
+        if (highlightJump) _flashJumpHighlight(msgKey);
         return;
       }
       if (!_scrollController.hasClients || attempt >= 4) return;
@@ -268,8 +330,115 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         hasLoadMore: hasLoadMore,
         attempt: attempt + 1,
         seq: jumpSeq,
+        alignment: alignment,
+        highlightJump: highlightJump,
       );
     });
+  }
+
+  Future<void> _handleSearchEarlierInChat({
+    required String query,
+    required HubController hubNotifier,
+    required HubState hubState,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty || _isSearchingEarlierInChat) return;
+    setState(() => _isSearchingEarlierInChat = true);
+    try {
+      final res = await hubNotifier.searchNodeHistory(
+        trimmed,
+        sessionId: hubState.activeSessionId,
+        limit: 50,
+      );
+      if (!mounted) return;
+      final loadedSteps = hubState.messages.map((m) => m.stepIndex).toSet();
+      final olderHits = res.hits
+          .where((h) => h.stepIndex != null && !loadedSteps.contains(h.stepIndex))
+          .toList();
+      final targetHit = olderHits.isNotEmpty
+          ? olderHits.first
+          : res.hits.where((h) => h.stepIndex != null).firstOrNull;
+      if (targetHit == null || targetHit.stepIndex == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('更早历史中未找到包含「$trimmed」的消息')),
+        );
+        return;
+      }
+      final ok = await hubNotifier.ensureStepLoaded(targetHit.stepIndex!);
+      if (!mounted || !ok) return;
+      final updated = ref.read(hubControllerProvider);
+      final idx = updated.messages.indexWhere((m) => m.stepIndex == targetHit.stepIndex);
+      if (idx >= 0) {
+        final matches = _collectMatchedMessageIndices(updated.messages, trimmed);
+        final matchPos = matches.indexOf(idx);
+        setState(() {
+          if (matchPos >= 0) _activeSearchMatchPos = matchPos;
+        });
+        _scrollToMatchedMessage(
+          allMessages: updated.messages,
+          msgIdx: idx,
+          hasThinking: updated.isActiveSessionRunning,
+          hasLoadMore: updated.hasMoreMessages,
+          highlightJump: true,
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('检索更早历史失败: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _isSearchingEarlierInChat = false);
+    }
+  }
+
+  Future<void> _handleSelectGlobalSearchHit(SessionSearchHit hit) async {
+    if (_showAutomationsView) {
+      setState(() => _showAutomationsView = false);
+    }
+    final hubNotifier = ref.read(hubControllerProvider.notifier);
+    final hubState = ref.read(hubControllerProvider);
+
+    SessionItem? targetSession;
+    for (final list in hubState.projects.values) {
+      for (final s in list) {
+        if (s.id == hit.sessionId) {
+          targetSession = s;
+          break;
+        }
+      }
+      if (targetSession != null) break;
+    }
+    targetSession ??= hubState.generalSessions.where((s) => s.id == hit.sessionId).firstOrNull;
+    targetSession ??= SessionItem(
+      id: hit.sessionId,
+      title: hit.sessionTitle.isNotEmpty ? hit.sessionTitle : '会话 ${hit.sessionId}',
+      preview: hit.snippet,
+      updatedAt: hit.updatedAt,
+      workspacePath: hit.workspacePath,
+      rootId: hit.rootId,
+    );
+
+    if (hubState.activeSessionId != hit.sessionId) {
+      await hubNotifier.selectSession(targetSession, includeStep: hit.stepIndex);
+    } else if (hit.stepIndex != null) {
+      await hubNotifier.ensureStepLoaded(hit.stepIndex!);
+    }
+
+    if (!mounted) return;
+    final latestState = ref.read(hubControllerProvider);
+    if (latestState.activeSessionId != hit.sessionId || hit.stepIndex == null) return;
+    final msgIdx = latestState.messages.indexWhere((m) => m.stepIndex == hit.stepIndex);
+    if (msgIdx >= 0) {
+      _scrollToMatchedMessage(
+        allMessages: latestState.messages,
+        msgIdx: msgIdx,
+        hasThinking: latestState.isActiveSessionRunning,
+        hasLoadMore: latestState.hasMoreMessages,
+        alignment: 0.25,
+        highlightJump: true,
+      );
+    }
   }
 
   @override
@@ -288,9 +457,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     if (AndroidNativeBridge.isAndroidNative) {
       AndroidNativeBridge.ensureInitialized();
       _shareSub = AndroidNativeBridge.incomingShares.listen(_enqueueIncomingShare);
+      _widgetActionSub = AndroidNativeBridge.incomingWidgetActions.listen(_handleWidgetAction);
       unawaited(_loadInitialShares());
+      unawaited(_loadInitialWidgetActions());
       unawaited(AndroidNativeBridge.requestNotificationPermission());
       Future<void>.delayed(const Duration(milliseconds: 1500), _checkAppUpdateSilently);
+      Future<void>.delayed(const Duration(milliseconds: 1200), () {
+        if (mounted) _scheduleSyncWidgetSnapshot(immediate: true);
+      });
     }
     Future.microtask(() {
       ref.read(hubControllerProvider.notifier).initializeForUser(widget.user);
@@ -336,6 +510,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   void dispose() {
     _sessionKeepAliveTimer?.cancel();
     _shareSub?.cancel();
+    _widgetActionSub?.cancel();
+    _widgetSyncTimer?.cancel();
+    _jumpHighlightTimer?.cancel();
+    _railScrollTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _disposeWebPaste?.call();
     _disposeWebOnline?.call();
@@ -349,6 +527,48 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   void _onScrollChanged() {
     if (!_scrollController.hasClients) return;
     _syncScrollIndicators(_scrollController.position);
+    if (!_isRailScrolling) {
+      setState(() => _isRailScrolling = true);
+    }
+    _railScrollTimer?.cancel();
+    _railScrollTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted && _isRailScrolling) {
+        setState(() => _isRailScrolling = false);
+      }
+    });
+    _syncActivePromptAnchor();
+  }
+
+  void _syncActivePromptAnchor() {
+    if (!mounted) return;
+    final vpBox = _chatListViewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (vpBox == null) return;
+    final messages = ref.read(hubControllerProvider).messages;
+    final anchors = extractPromptRailAnchors(messages);
+    if (anchors.length < 3) return;
+    final vpTopY = vpBox.localToGlobal(Offset.zero).dy + 48.0;
+    var bestIdx = _activePromptAnchorIdx.clamp(0, anchors.length - 1);
+    var foundVisible = false;
+    for (var i = 0; i < anchors.length; i++) {
+      final msgKey = chatMessageIdentity(messages[anchors[i].msgIdx]);
+      final ctx = _messageItemKeys[msgKey]?.currentContext;
+      final box = ctx?.findRenderObject() as RenderBox?;
+      if (box == null) continue;
+      final dy = box.localToGlobal(Offset.zero).dy;
+      if (dy <= vpTopY) {
+        bestIdx = i;
+        foundVisible = true;
+      } else if (!foundVisible) {
+        bestIdx = i;
+        foundVisible = true;
+        break;
+      } else {
+        break;
+      }
+    }
+    if (foundVisible && bestIdx != _activePromptAnchorIdx) {
+      setState(() => _activePromptAnchorIdx = bestIdx);
+    }
   }
 
   bool _isNearChatBottom({double threshold = 120.0}) {
@@ -985,6 +1205,165 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     }
   }
 
+  Future<void> _handleToggleWidgetPinSession(SessionItem session) async {
+    HapticFeedback.lightImpact();
+    final hubState = ref.read(hubControllerProvider);
+    final nodeId = hubState.selectedNodeId;
+    if (nodeId.isEmpty) {
+      _showSnack('请先选择目标节点', isError: true);
+      return;
+    }
+    final nodeName = hubState.currentNode?.name ?? nodeId;
+    final entry = PinnedWidgetSession(
+      nodeId: nodeId,
+      nodeName: nodeName,
+      sessionId: session.id,
+      title: session.title,
+      status: hubState.runningSessionIds.contains(session.id) ? 'running' : 'idle',
+      updatedAt: session.updatedAt,
+    );
+    final res = await ref.read(widgetPrefsProvider.notifier).togglePin(entry);
+    if (!mounted) return;
+    if (res == null) {
+      _showSnack(
+        '桌面最多关注 ${WidgetPrefsState.maxPinnedSessions} 个会话，可在设置中调整',
+        isError: true,
+      );
+      return;
+    }
+    _showSnack(res ? '已固定到桌面小组件' : '已取消桌面关注');
+    _scheduleSyncWidgetSnapshot(immediate: true);
+  }
+
+  Future<void> _loadInitialWidgetActions() async {
+    final actions = await AndroidNativeBridge.consumePendingWidgetActions();
+    if (!mounted || actions.isEmpty) return;
+    for (final act in actions) {
+      await _handleWidgetAction(act);
+    }
+  }
+
+  Future<void> _handleWidgetAction(WidgetActionEvent evt) async {
+    if (!mounted) return;
+    if (evt.action == 'manage_widgets') {
+      _showSettingsDialog(initialCategory: SettingsCategory.appearance);
+      return;
+    }
+    if (evt.action == 'open_node' && evt.nodeId.isNotEmpty) {
+      if (_showAutomationsView) {
+        setState(() => _showAutomationsView = false);
+      }
+      await ref.read(hubControllerProvider.notifier).switchNode(evt.nodeId);
+      return;
+    }
+    if (evt.action == 'open_session' && evt.sessionId.isNotEmpty) {
+      if (_showAutomationsView) {
+        setState(() => _showAutomationsView = false);
+      }
+      final hubNotifier = ref.read(hubControllerProvider.notifier);
+      var hubState = ref.read(hubControllerProvider);
+      if (evt.nodeId.isNotEmpty && hubState.selectedNodeId != evt.nodeId) {
+        await hubNotifier.switchNode(evt.nodeId);
+        if (!mounted) return;
+        hubState = ref.read(hubControllerProvider);
+      }
+      SessionItem? matched;
+      for (final s in hubState.generalSessions) {
+        if (s.id == evt.sessionId) {
+          matched = s;
+          break;
+        }
+      }
+      if (matched == null) {
+        for (final list in hubState.projects.values) {
+          for (final s in list) {
+            if (s.id == evt.sessionId) {
+              matched = s;
+              break;
+            }
+          }
+          if (matched != null) break;
+        }
+      }
+      matched ??= SessionItem(
+        id: evt.sessionId,
+        title: '已关注会话',
+        updatedAt: '',
+        lastModified: '',
+      );
+      await hubNotifier.selectSession(matched);
+    }
+  }
+
+  void _scheduleSyncWidgetSnapshot({bool immediate = false}) {
+    if (!AndroidNativeBridge.isAndroidNative) return;
+    _widgetSyncTimer?.cancel();
+    _widgetSyncTimer = Timer(
+      Duration(milliseconds: immediate ? 150 : 900),
+      () => unawaited(_syncWidgetSnapshotNow(forceSummary: immediate)),
+    );
+  }
+
+  Future<void> _syncWidgetSnapshotNow({bool forceSummary = false}) async {
+    if (!mounted || !AndroidNativeBridge.isAndroidNative || _syncingWidgetSnapshot) {
+      return;
+    }
+    _syncingWidgetSnapshot = true;
+    try {
+      final authState = ref.read(authControllerProvider);
+      final tokenStore = ref.read(tokenStoreProvider);
+      final access = tokenStore.accessToken ?? '';
+      final refresh = await tokenStore.readRefreshToken() ?? '';
+      if (access.isNotEmpty) {
+        await AndroidNativeBridge.syncWidgetAuth(
+          gatewayUrl: authState.serverConfig.baseUrl,
+          accessToken: access,
+          refreshToken: refresh,
+          username: widget.user.username,
+          displayName: widget.user.displayName,
+        );
+      }
+      final widgetPrefs = ref.read(widgetPrefsProvider);
+      final pinnedPayload = widgetPrefs.pinnedSessions.map((e) => e.toJson()).toList();
+
+      Map<String, dynamic>? summaryJson;
+      final now = DateTime.now();
+      final shouldFetchSummary = forceSummary ||
+          _lastWidgetSummaryAt == null ||
+          now.difference(_lastWidgetSummaryAt!).inSeconds >= 25;
+      if (shouldFetchSummary) {
+        _lastWidgetSummaryAt = now;
+        summaryJson = await ref.read(apiClientProvider).getWidgetSummary(pinnedPayload);
+        if (summaryJson != null && summaryJson['pinned_sessions'] is List) {
+          final rawPinned = summaryJson['pinned_sessions'] as List;
+          final updates = <PinnedWidgetSession>[];
+          for (final item in rawPinned) {
+            if (item is Map) {
+              updates.add(
+                PinnedWidgetSession.fromJson(
+                  item.map((k, v) => MapEntry(k.toString(), v)),
+                ),
+              );
+            }
+          }
+          if (updates.isNotEmpty) {
+            await ref.read(widgetPrefsProvider.notifier).updateCachedSessionsMeta(updates);
+          }
+        }
+      }
+
+      final latestPrefs = ref.read(widgetPrefsProvider);
+      await AndroidNativeBridge.syncWidgetState(
+        clockFont: latestPrefs.clockFont.id,
+        pinnedSessions: latestPrefs.pinnedSessions.map((e) => e.toJson()).toList(),
+        summaryJson: summaryJson,
+      );
+    } catch (_) {
+    } finally {
+      _syncingWidgetSnapshot = false;
+    }
+  }
+
   Widget _buildDraftOptionsRow(
     BuildContext context,
     HubState hubState,
@@ -1165,16 +1544,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         : val.text.length;
     final prefix = val.text.substring(0, cursor);
 
-    // Leading "/" slash command workflow menu
-    final slashMatch = RegExp(r'^/([a-zA-Z0-9_-]{0,24})$').firstMatch(prefix.trimLeft());
+    // Leading "/" slash command workflow & node Skills menu
+    final slashMatch = RegExp(r'^/([^\s]{0,24})$').firstMatch(prefix.trimLeft());
     if (slashMatch != null && !prefix.contains('\n')) {
       if (!_dismissedSlashMenu) {
+        final nodeId = ref.read(hubControllerProvider).selectedNodeId;
+        _ensureNodeSlashSkillsLoaded(nodeId);
         final sq = (slashMatch.group(1) ?? '').toLowerCase();
-        final matched = kBuiltinSlashCommands
+        final allCommands = <SlashCommandOption>[
+          ...kBuiltinSlashCommands,
+          ...(_nodeSlashSkillsCache[nodeId] ?? const <SlashCommandOption>[]),
+        ];
+        final matched = allCommands
             .where((c) =>
                 sq.isEmpty ||
                 c.command.substring(1).toLowerCase().contains(sq) ||
-                c.title.toLowerCase().contains(sq))
+                c.title.toLowerCase().contains(sq) ||
+                c.description.toLowerCase().contains(sq))
+            .take(10)
             .toList();
         if (matched.isNotEmpty) {
           return SlashCommandPopup(
@@ -2497,6 +2884,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       ),
     );
     if (confirmed != true) return;
+    await AndroidNativeBridge.clearWidgetAuth();
     await ref.read(hubControllerProvider.notifier).reset();
     await ref.read(authControllerProvider.notifier).logout();
   }
@@ -2722,7 +3110,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         }
         hubNotifier.selectSession(s);
       },
+      onSearchHistory: (q, {includeArchived = false}) => hubNotifier.searchNodeHistory(
+        q,
+        includeArchived: includeArchived,
+      ),
+      onSelectSearchHit: _handleSelectGlobalSearchHit,
       onTogglePinSession: _handleTogglePinSession,
+      widgetPinnedSessionIds: ref
+          .watch(widgetPrefsProvider)
+          .pinnedSessions
+          .where((e) => e.nodeId == hubState.selectedNodeId)
+          .map((e) => e.sessionId)
+          .toSet(),
+      onToggleWidgetPinSession: _handleToggleWidgetPinSession,
       onRenameSession: _handleRenameSession,
       onDeleteSession: _handleDeleteSession,
       onPermanentDeleteSession: _handlePermanentDeleteSession,
@@ -3068,6 +3468,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         unawaited(_drainQueuedShares());
       }
       _handleHubMessagesChanged(prev, next);
+      if (AndroidNativeBridge.isAndroidNative &&
+          (prev == null ||
+              prev.nodes.length != next.nodes.length ||
+              prev.selectedNodeId != next.selectedNodeId ||
+              prev.runningSessionIds.length != next.runningSessionIds.length ||
+              prev.quota != next.quota)) {
+        _scheduleSyncWidgetSnapshot();
+      }
+    });
+    ref.listen<WidgetPrefsState>(widgetPrefsProvider, (prev, next) {
+      if (AndroidNativeBridge.isAndroidNative && prev != null && prev.pinnedSessions.length != next.pinnedSessions.length) {
+        _scheduleSyncWidgetSnapshot(immediate: true);
+      }
     });
     final hubState = ref.watch(hubControllerProvider);
     final themeState = ref.watch(themeProvider);
@@ -3153,6 +3566,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final hasThinking = hubState.isActiveSessionRunning;
     final hasLoadMore = hubState.hasMoreMessages;
     final totalItems = messages.length + (hasThinking ? 1 : 0) + (hasLoadMore ? 1 : 0);
+    final promptAnchors = extractPromptRailAnchors(messages);
 
     return PopScope(
       canPop: kIsWeb,
@@ -3409,6 +3823,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         ),
                       ),
                       if (query.isNotEmpty) ...[
+                        if (hasLoadMore)
+                          TextButton(
+                            onPressed: _isSearchingEarlierInChat
+                                ? null
+                                : () => _handleSearchEarlierInChat(
+                                      query: query,
+                                      hubNotifier: hubNotifier,
+                                      hubState: hubState,
+                                    ),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: Text(
+                              _isSearchingEarlierInChat ? '检索中...' : '搜更早历史',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                            ),
+                          ),
                         Padding(
                           padding: const EdgeInsets.only(right: 2),
                           child: Text(
@@ -3617,6 +4050,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                               searchQuery: isChatSearchActive ? query : '',
                                               isFocusedSearchMatch:
                                                   isChatSearchActive && targetIdx == focusedSearchMsgIdx,
+                                              isJumpHighlighted:
+                                                  targetMsgId == _jumpHighlightedMsgKey,
                                               showFooterMeta: showFooterMeta,
                                               isProcessStep: isProcessStep,
                                               resolveMediaUrl: (p) => hubNotifier.resolveMediaUrl(p),
@@ -3799,10 +4234,35 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                 ),
                               ),
                             ),
+                            if (promptAnchors.length >= 3)
+                              PromptJumpRail(
+                                anchors: promptAnchors,
+                                activeAnchorIndex: _activePromptAnchorIdx.clamp(0, promptAnchors.length - 1),
+                                hasMoreHistory: hasLoadMore,
+                                isLoadingMore: hubState.isLoadingMore,
+                                isDark: isDark,
+                                isMobile: !ResponsiveLayout.isTabletOrLarger(context),
+                                isScrolling: _isRailScrolling,
+                                onLoadMoreHistory: () => _handleLoadEarlierMessages(hubNotifier),
+                                onJumpToAnchor: (anchor) {
+                                  final anchorIdx = promptAnchors.indexWhere((a) => a.msgIdx == anchor.msgIdx);
+                                  if (anchorIdx >= 0) {
+                                    setState(() => _activePromptAnchorIdx = anchorIdx);
+                                  }
+                                  _scrollToMatchedMessage(
+                                    allMessages: messages,
+                                    msgIdx: anchor.msgIdx,
+                                    hasThinking: hasThinking,
+                                    hasLoadMore: hasLoadMore,
+                                    alignment: 0.06,
+                                    highlightJump: true,
+                                  );
+                                },
+                              ),
                             if (_showScrollToBottom || _hasUnreadNewMessages)
                               Positioned(
                                 bottom: 20,
-                                right: 22,
+                                right: promptAnchors.length >= 3 ? 42 : 22,
                                 child: InkWell(
                                   key: const ValueKey('chat_scroll_floating_btn'),
                                   onTap: _handleFloatingScrollButtonTap,

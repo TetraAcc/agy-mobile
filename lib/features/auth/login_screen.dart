@@ -55,6 +55,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final borderColor = isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7);
     final textColor = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
     final mutedColor = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final accentPrimary = Theme.of(context).colorScheme.primary;
+    final loginBtnBg = isDark
+        ? Color.alphaBlend(accentPrimary.withValues(alpha: 0.14), const Color(0xFF0E1418))
+        : Color.alphaBlend(accentPrimary.withValues(alpha: 0.10), Colors.white);
+    final loginBtnBorder = accentPrimary.withValues(alpha: isDark ? 0.55 : 0.42);
 
     InputDecoration inputDec({
       required String label,
@@ -82,7 +87,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: isDark ? Colors.white70 : Colors.black87, width: 1.2),
+          borderSide: BorderSide(color: accentPrimary.withValues(alpha: 0.85), width: 1.3),
         ),
       );
     }
@@ -101,8 +106,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 children: [
                   Center(
                     child: Container(
-                      width: 48,
-                      height: 48,
+                      width: 52,
+                      height: 52,
                       decoration: BoxDecoration(
                         color: isDark ? const Color(0xFF18181B) : const Color(0xFFF4F4F5),
                         borderRadius: BorderRadius.circular(14),
@@ -111,7 +116,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       child: Icon(
                         Icons.change_history_rounded,
                         color: textColor,
-                        size: 24,
+                        size: 26,
                       ),
                     ),
                   ),
@@ -229,9 +234,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   FilledButton(
                     onPressed: auth.isLoading ? null : _submit,
                     style: FilledButton.styleFrom(
-                      backgroundColor: isDark ? const Color(0xFFF4F4F5) : const Color(0xFF18181B),
-                      foregroundColor: isDark ? const Color(0xFF111113) : Colors.white,
+                      backgroundColor: loginBtnBg,
+                      foregroundColor: accentPrimary,
+                      disabledBackgroundColor: loginBtnBg.withValues(alpha: 0.6),
+                      disabledForegroundColor: accentPrimary.withValues(alpha: 0.6),
                       padding: const EdgeInsets.symmetric(vertical: 15),
+                      side: BorderSide(color: loginBtnBorder, width: 1.1),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                     child: auth.isLoading
@@ -240,7 +248,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             height: 20,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: isDark ? const Color(0xFF111113) : Colors.white,
+                              color: accentPrimary,
                             ),
                           )
                         : const Text(

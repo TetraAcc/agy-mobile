@@ -296,6 +296,28 @@ class SessionMessagesResponse(BaseModel):
     context_window: ContextWindowUsage | None = None
 
 
+class SessionSearchHit(BaseModel):
+    session_id: str
+    session_title: str
+    project_name: str = ""
+    is_archived: bool = False
+    step_index: int | None = None
+    source: str = ""
+    match_field: str = "content"
+    snippet: str = ""
+    timestamp: str = ""
+    updated_at: str = ""
+    workspace_path: str = ""
+    root_id: str = "scratch"
+
+
+class SessionSearchResponse(BaseModel):
+    query: str
+    hits: list[SessionSearchHit] = Field(default_factory=list)
+    searched_sessions: int = 0
+    truncated: bool = False
+
+
 class RevertPreviewFile(BaseModel):
     file_path: str
     action: Literal["modify", "create", "delete"] = "modify"
@@ -827,3 +849,56 @@ class BtwQuestionResponse(BaseModel):
     answer: str = ""
     model: str = ""
     message: str = ""
+
+
+class WidgetPinnedSessionRef(BaseModel):
+    node_id: str = Field(..., min_length=1, max_length=64)
+    session_id: str = Field(..., min_length=1, max_length=128)
+    title: str = ""
+    node_name: str = ""
+
+
+class WidgetSummaryRequest(BaseModel):
+    pinned_sessions: list[WidgetPinnedSessionRef] = Field(default_factory=list, max_length=5)
+
+
+class WidgetQuotaItem(BaseModel):
+    label: str
+    remaining_pct: int = 0
+
+
+class WidgetCalendarEvent(BaseModel):
+    title: str
+    subtitle: str = ""
+    time_label: str = ""
+    date_iso: str = ""
+    color: Literal["green", "blue", "amber"] = "amber"
+
+
+class WidgetCalendarSummary(BaseModel):
+    year: int
+    month: int
+    today_day: int
+    event_days: list[int] = Field(default_factory=list)
+    upcoming_events: list[WidgetCalendarEvent] = Field(default_factory=list)
+
+
+class WidgetSessionItem(BaseModel):
+    node_id: str
+    node_name: str = ""
+    session_id: str
+    title: str = "未命名会话"
+    status: Literal["running", "waiting_approval", "idle", "offline"] = "idle"
+    summary: str = ""
+    updated_at: str = ""
+
+
+class WidgetSummaryResponse(BaseModel):
+    ok: bool = True
+    generated_at: str = ""
+    username: str = ""
+    display_name: str = ""
+    nodes: list[NodeStatus] = Field(default_factory=list)
+    quotas: list[WidgetQuotaItem] = Field(default_factory=list)
+    calendar: WidgetCalendarSummary
+    pinned_sessions: list[WidgetSessionItem] = Field(default_factory=list)

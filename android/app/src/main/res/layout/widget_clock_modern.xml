@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_card"
+    android:orientation="vertical"
+    android:padding="16dp">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+        <ImageView
+            android:layout_width="8dp"
+            android:layout_height="8dp"
+            android:layout_marginEnd="8dp"
+            android:src="@drawable/widget_dot_green" />
+        <ImageView
+            android:id="@+id/widget_clock_img"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:scaleType="fitStart" />
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="end"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/widget_date_meta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="12月7日 · 周一"
+                android:textColor="@color/widget_text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/widget_clock_sub"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="AGY Remote"
+                android:textColor="@color/widget_text_tertiary"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/clock_next_event_box"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/widget_bg_subcard"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="10dp" android:paddingEnd="10dp"
+        android:paddingTop="8dp" android:paddingBottom="8dp">
+        <ImageView
+            android:layout_width="3dp"
+            android:layout_height="14dp"
+            android:src="@drawable/widget_bar_green" />
+        <TextView
+            android:id="@+id/clock_next_event_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="近期暂无待办日程"
+            android:textColor="@color/widget_text_primary"
+            android:textSize="13sp" />
+        <TextView
+            android:id="@+id/clock_next_event_time"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:text=""
+            android:textColor="@color/widget_text_secondary"
+            android:textSize="12.5sp" />
+    </LinearLayout>
+</LinearLayout>

@@ -80,6 +80,26 @@ def normalize_discord_webhook_url(raw: str) -> str:
     return cleaned.rstrip("/")
 
 
+class NotifyRouteTarget(BaseModel):
+    """Target channel and optional recipient override for per-node external notifications."""
+
+    channel: str
+    to: str = ""
+
+    @field_validator("channel")
+    @classmethod
+    def _normalize_channel(cls, value: str) -> str:
+        cleaned = (value or "").strip().lower()
+        if not cleaned:
+            raise ValueError("notify_node_routes channel must not be empty")
+        return cleaned
+
+    @field_validator("to")
+    @classmethod
+    def _strip_to(cls, value: str) -> str:
+        return (value or "").strip()
+
+
 class GatewayConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = Field(default=8768, ge=1, le=65535)
@@ -97,9 +117,15 @@ class GatewayConfig(BaseModel):
     lockout_seconds: int = Field(default=900, ge=10, le=86400)
     probe_interval_seconds: float = Field(default=5.0, ge=1.0, le=300.0)
     discord_webhook_url: str = ""
+    discord_webhook_enabled: bool = True
     ntfy_url: str = ""
     ntfy_token: str = ""
+    ntfy_enabled: bool = True
     ntfy_nodes: list[str] = Field(default_factory=list)
+    notify_command: str = ""
+    notify_channels: list[str] = Field(default_factory=list)
+    notify_command_nodes: list[str] = Field(default_factory=list)
+    notify_node_routes: dict[str, list[NotifyRouteTarget]] = Field(default_factory=dict)
     notify_min_run_seconds: float = Field(default=15.0, ge=0.0, le=3600.0)
     notify_ask_question_delay_seconds: float = Field(default=10.0, ge=1.0, le=600.0)
     notify_poll_interval_seconds: float = Field(default=4.0, ge=0.5, le=60.0)
@@ -125,10 +151,20 @@ class GatewayConfig(BaseModel):
     def _normalize_ntfy_token(cls, value: str) -> str:
         return (value or "").strip()
 
-    @field_validator("ntfy_nodes")
+    @field_validator("ntfy_nodes", "notify_command_nodes")
     @classmethod
     def _normalize_ntfy_nodes(cls, value: list[str]) -> list[str]:
         return [node.strip() for node in value if node and node.strip()]
+
+    @field_validator("notify_channels")
+    @classmethod
+    def _normalize_notify_channels(cls, value: list[str]) -> list[str]:
+        return [ch.strip().lower() for ch in value if ch and ch.strip()]
+
+    @field_validator("notify_command")
+    @classmethod
+    def _strip_optional_str(cls, value: str) -> str:
+        return (value or "").strip()
 
     @field_validator("signing_secret")
     @classmethod
@@ -165,9 +201,12 @@ def load_gateway_config(config_path: str | Path) -> GatewayConfig:
 
 _ALLOWED_NOTIFY_CONFIG_KEYS = {
     "discord_webhook_url",
+    "discord_webhook_enabled",
     "ntfy_url",
     "ntfy_token",
+    "ntfy_enabled",
     "ntfy_nodes",
+    "notify_channels",
     "notify_min_run_seconds",
     "notify_ask_question_delay_seconds",
 }

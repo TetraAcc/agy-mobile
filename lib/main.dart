@@ -104,7 +104,7 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
     );
 
     return MaterialApp(
-      title: 'AGY Remote Hub',
+      title: 'AGY Remote',
       debugShowCheckedModeBanner: false,
       themeMode: themeState.themeMode,
       builder: (ctx, child) {
@@ -215,17 +215,32 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
           surface: AppColors.darkBg,
         ),
       ),
-      home: switch (authState.status) {
-        AuthStatus.checking => const _AuthCheckingView(),
-        AuthStatus.unauthenticated => const LoginScreen(),
-        AuthStatus.authenticated => HomeScreen(user: authState.user!),
-      },
+      home: Builder(
+        builder: (context) {
+          final animEnabled = themeState.splashAnimationEnabled;
+          final Widget screen = switch (authState.status) {
+            AuthStatus.checking => const _AuthCheckingView(key: ValueKey('auth_checking')),
+            AuthStatus.unauthenticated => const LoginScreen(key: ValueKey('login_screen')),
+            AuthStatus.authenticated => HomeScreen(
+                key: ValueKey('home_${authState.user!.username}'),
+                user: authState.user!,
+              ),
+          };
+
+          return AnimatedSwitcher(
+            duration: animEnabled ? const Duration(milliseconds: 240) : Duration.zero,
+            switchOutCurve: Curves.easeOutCubic,
+            switchInCurve: Curves.easeOutCubic,
+            child: screen,
+          );
+        },
+      ),
     );
   }
 }
 
 class _AuthCheckingView extends StatelessWidget {
-  const _AuthCheckingView();
+  const _AuthCheckingView({super.key});
 
   @override
   Widget build(BuildContext context) {
