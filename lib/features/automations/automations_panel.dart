@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/utils/cron_utils.dart';
 import '../../models/models.dart';
 
 class AutomationFormData {
@@ -343,16 +344,11 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                             border: Border.all(color: primary.withValues(alpha: 0.35), width: 0.8),
                           ),
                           child: Text(
-                            widget.nodeName,
+                            '${_items.where((e) => e.enabled).length}/${_items.length}',
                             style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: primary),
                           ),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '同步自 ~/.gemini/config/sidecars（仅显示定时任务）',
-                      style: TextStyle(fontSize: 11.5, color: muted),
                     ),
                   ],
                 ),
@@ -542,11 +538,21 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                 icon: Icons.schedule_rounded,
                 color: primary,
               ),
-              if (item.nextRunText.isNotEmpty)
-                _buildChip(
-                  text: '下次: ${item.nextRunText}',
+              Builder(builder: (_) {
+                final countdown = item.enabled
+                    ? CronUtils.formatNextRunCountdown(
+                        item.cronExpr,
+                        timezone: item.timezone.isNotEmpty ? item.timezone : 'Asia/Tokyo',
+                      )
+                    : '';
+                final label = countdown.isNotEmpty ? countdown : item.nextRunText;
+                if (label.isEmpty) return const SizedBox.shrink();
+                return _buildChip(
+                  text: label,
+                  icon: Icons.timer_outlined,
                   color: isDark ? Colors.white70 : Colors.black87,
-                ),
+                );
+              }),
               if (item.lastRunOk != null)
                 _buildChip(
                   text:
@@ -573,6 +579,28 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              Builder(builder: (_) {
+                String latestCid = '';
+                for (final ev in item.recentEvents) {
+                  if (ev.conversationId.trim().isNotEmpty) {
+                    latestCid = ev.conversationId.trim();
+                    break;
+                  }
+                }
+                return OutlinedButton.icon(
+                  key: ValueKey('automation_latest_session_${item.id}'),
+                  onPressed: latestCid.isEmpty
+                      ? null
+                      : () => widget.onOpenSession(latestCid, item.displayName),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    textStyle: const TextStyle(fontSize: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 14),
+                  label: Text(latestCid.isEmpty ? '暂无会话' : '最近会话'),
+                );
+              }),
               if (widget.canWrite)
                 ElevatedButton.icon(
                   key: ValueKey('automation_run_${item.id}'),

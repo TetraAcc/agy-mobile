@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import inspect
 import logging
 import time
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 WebhookSender = Callable[[str, dict[str, Any]], Awaitable[tuple[bool, str]]]
 NtfySender = Callable[[str, str, dict[str, str]], Awaitable[tuple[bool, str]]]
+CommandSender = Callable[[str, str, str, str], Awaitable[tuple[bool, str]]]
 
 _COLOR_SUCCESS = 0x10B981
 _COLOR_WARN = 0xF59E0B
@@ -80,6 +82,7 @@ class DiscordNotificationMonitor:
         *,
         webhook_sender: WebhookSender | None = None,
         ntfy_sender: NtfySender | None = None,
+        command_sender: CommandSender | None = None,
         time_fn: Callable[[], float] | None = None,
     ) -> None:
         self.config = config
@@ -87,6 +90,7 @@ class DiscordNotificationMonitor:
         self.http_client = http_client
         self._webhook_sender = webhook_sender
         self._ntfy_sender = ntfy_sender
+        self._command_sender = command_sender
         self._time_fn = time_fn or time.monotonic
         self._active_subs: dict[tuple[str, str], int] = {}
         self._tracked: dict[tuple[str, str], _TrackedSessionState] = {}
@@ -95,21 +99,41 @@ class DiscordNotificationMonitor:
 
     @property
     def discord_enabled(self) -> bool:
-        return bool(self.config.discord_webhook_url.strip())
+        return bool(self.config.discord_webhook_enabled and self.config.discord_webhook_url.strip())
 
     @property
     def ntfy_enabled(self) -> bool:
-        return bool(self.config.ntfy_url.strip())
+        return bool(self.config.ntfy_enabled and self.config.ntfy_url.strip())
+
+    @property
+    def command_enabled(self) -> bool:
+        return bool(
+            self.config.notify_command.strip()
+            and (self.config.notify_channels or any(self.config.notify_node_routes.values()))
+        )
 
     @property
     def is_enabled(self) -> bool:
-        return self.discord_enabled or self.ntfy_enabled
+        return self.discord_enabled or self.ntfy_enabled or self.command_enabled
 
     def _is_ntfy_node_allowed(self, node_id: str) -> bool:
         if not self.ntfy_enabled:
             return False
         allowed = self.config.ntfy_nodes
         return not allowed or node_id in allowed
+
+    def _resolve_command_targets(self, node_id: str) -> list[tuple[str, str]]:
+        if not self.config.notify_command.strip():
+            return []
+        if node_id in self.config.notify_node_routes:
+            return [(t.channel, t.to) for t in self.config.notify_node_routes[node_id]]
+        allowed = self.config.notify_command_nodes
+        if allowed and node_id not in allowed:
+            return []
+        return [(ch, "") for ch in self.config.notify_channels]
+
+    def _is_command_node_allowed(self, node_id: str) -> bool:
+        return bool(self._resolve_command_targets(node_id))
 
     def on_ws_subscription_change(self, node_id: str, session_id: str, is_subscribed: bool) -> None:
         key = (node_id, session_id)
@@ -175,7 +199,7 @@ class DiscordNotificationMonitor:
         if self._webhook_sender is not None:
             return await self._webhook_sender(url, payload)
         headers = {
-            "User-Agent": "AGYRemoteHub/2.4 (+https://github.com/TetraAcc/agy-mobile)",
+            "User-Agent": "AGYRemoteHub/2.6 (+https://github.com/TetraAcc/agy-mobile)",
             "Accept": "application/json",
         }
         try:
@@ -303,6 +327,73 @@ class DiscordNotificationMonitor:
             if not ok:
                 logger.warning("ntfy %s notification failed: %s", event_label, err_msg)
 
+        ext_targets = self._resolve_command_targets(node_id)
+        if ext_targets:
+            for ch, target_to in ext_targets:
+                hint = ntfy_hint if ch == "qq" else (_truncate_text(description, 260) or ntfy_hint)
+                ext_body = self._build_ntfy_message(
+                    summary_hint=hint,
+                    node_cfg=node_cfg,
+                    session_title=session_title,
+                    project_name=project_name,
+                    duration_label=duration_label,
+                )
+                ok, err_msg = await self._post_external_channel(
+                    channel=ch,
+                    title=title,
+                    message=ext_body,
+                    to=target_to,
+                )
+                if not ok:
+                    logger.warning("External notify (%s) %s failed: %s", ch, event_label, err_msg)
+
+    async def _post_external_channel(
+        self,
+        *,
+        channel: str,
+        title: str,
+        message: str,
+        to: str = "",
+    ) -> tuple[bool, str]:
+        cmd = self.config.notify_command.strip()
+        if not cmd:
+            return False, "未配置 notify_command"
+        if self._command_sender is not None:
+            sig = inspect.signature(self._command_sender)
+            if len(sig.parameters) >= 5:
+                return await self._command_sender(cmd, channel, title, message, to)
+            return await self._command_sender(cmd, channel, title, message)
+        argv = [
+            cmd,
+            "--channel",
+            channel,
+            "--title",
+            _truncate_text(title, 120),
+            "--stdin",
+        ]
+        cleaned_to = (to or "").strip()
+        if cleaned_to:
+            argv.extend(["--to", cleaned_to])
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *argv,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await asyncio.wait_for(
+                proc.communicate(input=(message or "").encode("utf-8")),
+                timeout=15.0,
+            )
+            if proc.returncode == 0:
+                return True, f"已发送到 {channel}"
+            err = (stderr or stdout or b"").decode("utf-8", errors="replace").strip()[:180]
+            return False, f"{channel} 推送失败 (exit {proc.returncode}): {err}"
+        except asyncio.TimeoutError:
+            return False, f"{channel} 推送超时 (>15s)"
+        except Exception as exc:
+            return False, f"{channel} 推送异常: {exc}"
+
     def _build_embed_payload(
         self,
         *,
@@ -393,16 +484,17 @@ class DiscordNotificationMonitor:
                 return status_val, content
         return "", ""
 
-    async def send_test_notification(self) -> tuple[bool, str]:
+    async def send_test_notification(self, channel: str | None = None) -> tuple[bool, str]:
         if not self.is_enabled:
-            return False, "网关未配置任何通知渠道（discord_webhook_url / ntfy_url）"
+            return False, "网关未配置任何通知渠道（discord_webhook_url / ntfy_url / notify_command）"
+        target = (channel or "").strip().lower()
         online_names = [
             cfg.name for nid, cfg in list(self.config.nodes.items()) if self.registry.is_node_online(nid)
         ]
         node_summary = "、".join(online_names) if online_names else "暂无在线节点"
         results: list[tuple[bool, str]] = []
 
-        if self.discord_enabled:
+        if self.discord_enabled and target in {"", "discord_webhook"}:
             payload = {
                 "username": "AGY Remote Hub",
                 "embeds": [
@@ -429,7 +521,7 @@ class DiscordNotificationMonitor:
             }
             results.append(await self._post_webhook(payload))
 
-        if self.ntfy_enabled:
+        if self.ntfy_enabled and target in {"", "ntfy"}:
             scope = "、".join(self.config.ntfy_nodes) if self.config.ntfy_nodes else "全部在线节点"
             ntfy_body = (
                 "当后台任务完成（达到耗时阈值）、等待工具审批、需要确认选项或异常中断时，将通过 ntfy 推送提醒。\n\n"
@@ -445,6 +537,21 @@ class DiscordNotificationMonitor:
                 )
             )
 
+        if self.command_enabled:
+            ext_targets = (
+                [target] if target in self.config.notify_channels else ([] if target else list(self.config.notify_channels))
+            )
+            for ch in ext_targets:
+                results.append(
+                    await self._post_external_channel(
+                        channel=ch,
+                        title=f"[测试通知] AGY Remote {ch} 通道已连通",
+                        message=f"在线节点: {node_summary} | 完成阈值: >= {int(self.config.notify_min_run_seconds)}s",
+                    )
+                )
+
+        if not results:
+            return False, f"未启用目标通知通道: {target or 'unknown'}"
         all_ok = all(ok for ok, _ in results)
         summary = "；".join(msg for _, msg in results)
         return all_ok, summary
@@ -457,7 +564,7 @@ class DiscordNotificationMonitor:
         for node_id, node_cfg in list(self.config.nodes.items()):
             if not self.registry.is_node_online(node_id):
                 continue
-            if not self.discord_enabled and not self._is_ntfy_node_allowed(node_id):
+            if not self.discord_enabled and not self._is_ntfy_node_allowed(node_id) and not self._is_command_node_allowed(node_id):
                 continue
             tree = await self._node_get_json(node_cfg, "/agent/sessions")
             if not tree:

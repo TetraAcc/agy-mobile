@@ -230,7 +230,7 @@ def test_gateway_admin_nodes_and_update_rbac(tmp_path: Path) -> None:
         assert node_item["online"] is True
         assert node_item["version"] != ""
 
-        # Admin without explicit grant for 'win' must NOT see or update unassigned nodes
+        # Admin without explicit grant for 'win' must NOT see or update unassigned nodes via regular routes
         a2_login = client.post(
             "/api/v2/auth/login",
             json={"username": "admin_other", "password": "admin-other-password-123"},
@@ -242,6 +242,12 @@ def test_gateway_admin_nodes_and_update_rbac(tmp_path: Path) -> None:
         assert nodes_ungranted.json()["nodes"] == []
         assert client.get("/api/v2/nodes/win/update/status?fetch=false", headers=a2_hdr).status_code == 403
         assert client.post("/api/v2/nodes/win/update/apply", headers=a2_hdr, json={}).status_code == 403
+
+        # Admin maintenance update endpoint can inspect any registered node, while member gets 403
+        adm_st = client.get("/api/v2/admin/nodes/win/update/status?fetch=false", headers=a2_hdr)
+        assert adm_st.status_code == 200
+        assert adm_st.json()["git_available"] is True
+        assert client.get("/api/v2/admin/nodes/win/update/status?fetch=false", headers=m_hdr).status_code == 403
 
         # Admin can check update status
         status_resp = client.get("/api/v2/nodes/win/update/status?fetch=true", headers=a_hdr)

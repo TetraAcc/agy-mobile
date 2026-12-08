@@ -45,11 +45,21 @@ class AppFonts {
 
   static const AppFontOption wenkai = AppFontOption(
     id: 'wenkai',
-    name: '霞鹜文楷',
-    description: '温润楷韵 · 长文护眼',
-    fontFamily: 'AgyWenkai',
-    remoteFile: 'LXGWWenKaiLite-Regular.ttf',
+    name: '仓耳今楷',
+    description: '今楷02 W03 · 温润楷韵护眼',
+    fontFamily: 'AgyTsangerJinKai',
+    remoteFile: 'TsangerJinKai02-W03.ttf',
     fallbacks: ['serif'],
+    slot: AppFontSlot.cjk,
+  );
+
+  static const AppFontOption pixel = AppFontOption(
+    id: 'pixel',
+    name: '缝合像素',
+    description: '复古点阵 · 中日英全字库',
+    fontFamily: 'AgyFusionPixel',
+    remoteFile: 'FusionPixel12px-Regular.ttf',
+    fallbacks: ['monospace'],
     slot: AppFontSlot.cjk,
   );
 
@@ -116,6 +126,7 @@ class AppFonts {
   static const List<AppFontOption> cjkOptions = [
     system,
     wenkai,
+    pixel,
     serif,
     bizUdpGothic,
     shipporiMincho,
@@ -130,6 +141,7 @@ class AppFonts {
   static const List<AppFontOption> options = [
     system,
     wenkai,
+    pixel,
     serif,
     mono,
     inter,

@@ -8,6 +8,7 @@ class SlashCommandOption {
   final String description;
   final IconData icon;
   final String expandedPrompt;
+  final bool isSkill;
 
   const SlashCommandOption({
     required this.command,
@@ -15,6 +16,7 @@ class SlashCommandOption {
     required this.description,
     required this.icon,
     required this.expandedPrompt,
+    this.isSkill = false,
   });
 }
 
@@ -88,6 +90,83 @@ class SlashCommandPopup extends StatelessWidget {
     final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
 
+    final workflows = items.where((e) => !e.isSkill).toList();
+    final skills = items.where((e) => e.isSkill).toList();
+    final skillColor = AppColors.statusGreen(isDark);
+
+    Widget buildItemRow(SlashCommandOption item) {
+      final cmdColor = item.isSkill ? skillColor : primary;
+      return InkWell(
+        onTap: () => onSelect(item),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+          child: Row(
+            children: [
+              Icon(item.icon, size: 15, color: cmdColor),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          item.command,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w600,
+                            color: cmdColor,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (item.description.isNotEmpty) ...[
+                      const SizedBox(height: 1),
+                      Text(
+                        item.description,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: textSecondary),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget buildSectionHeader(String label) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+        decoration: BoxDecoration(
+          color: elevated,
+          border: Border(top: BorderSide(color: hairline), bottom: BorderSide(color: hairline)),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: textTertiary),
+        ),
+      );
+    }
+
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
@@ -110,7 +189,7 @@ class SlashCommandPopup extends StatelessWidget {
                 Icon(Icons.bolt_rounded, size: 13.5, color: primary),
                 const SizedBox(width: 5),
                 Text(
-                  '斜杠工作流',
+                  '斜杠指令',
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: textPrimary),
                 ),
                 const Spacer(),
@@ -134,63 +213,27 @@ class SlashCommandPopup extends StatelessWidget {
             ),
           ),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 220),
-            child: ListView.separated(
-              shrinkWrap: true,
-              padding: EdgeInsets.zero,
-              itemCount: items.length,
-              separatorBuilder: (_, __) => Divider(height: 1, color: hairline),
-              itemBuilder: (_, idx) {
-                final item = items[idx];
-                return InkWell(
-                  onTap: () => onSelect(item),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-                    child: Row(
-                      children: [
-                        Icon(item.icon, size: 15, color: primary),
-                        const SizedBox(width: 9),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    item.command,
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontFamily: 'monospace',
-                                      fontWeight: FontWeight.w600,
-                                      color: primary,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    item.title,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w500,
-                                      color: textPrimary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 1),
-                              Text(
-                                item.description,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 11, color: textSecondary),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+            constraints: const BoxConstraints(maxHeight: 260),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (workflows.isNotEmpty) ...[
+                    if (skills.isNotEmpty) buildSectionHeader('工作流'),
+                    for (var i = 0; i < workflows.length; i++) ...[
+                      if (i > 0) Divider(height: 1, color: hairline),
+                      buildItemRow(workflows[i]),
+                    ],
+                  ],
+                  if (skills.isNotEmpty) ...[
+                    buildSectionHeader('Skills'),
+                    for (var i = 0; i < skills.length; i++) ...[
+                      if (i > 0) Divider(height: 1, color: hairline),
+                      buildItemRow(skills[i]),
+                    ],
+                  ],
+                ],
+              ),
             ),
           ),
         ],

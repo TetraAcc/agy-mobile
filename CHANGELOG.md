@@ -8,6 +8,37 @@
 
 ---
 
+## [2.6.0] - 2026-12-08
+
+### Added
+- **Android 原生桌面小组件全家桶（含平板横屏三列自适应 & Canvas 多字体渲染）**：
+  - 新增 5 款桌面小组件：`综合看板（4×7 竖屏 / 平板横屏三列）`、`极简时钟`、`紧凑双行时钟`、`今日日程` 与 `节点与配额`；
+  - 采用 Canvas 1:1 离屏渲染 6 款时钟字体（DotGothic16、Outfit、Barlow Condensed、DM Serif Display、Space Grotesk、Quicksand）与融合像素中文字体（`fusion_pixel_12px`），搭配 `AlarmManager` 分钟级 `ACTION_CLOCK_TICK` 走分，在 ColorOS / MIUI 等第三方桌面稳定显示自定义字体；
+  - 网关新增 `/api/v2/widget/summary`，聚合多节点在线状态、模型配额与关注会话（支持点击直达指定节点/会话），并支持通过可选环境变量 `AGY_WIDGET_ICS_PATH` 接入标准 `.ics`（iCalendar）本地日程文件；
+  - 设置页新增「Android 桌面小组件」配置中心：支持时钟字体实时切换、固定最多 5 条关注会话、以及「后台保活 / 忽略电池优化」状态检测与一键跳转。
+- **聊天区右侧 Prompt 快速定位条（Prompt Jump Rail）**：
+  - 对话达 3 轮及以上时在右侧自动浮现定位条，支持桌面端鼠标悬停浮出预览卡片（Prompt 前 2 行 + 回复摘要 + `x of N` + 时间）与点击跳转，手机竖屏支持按住上下滑动（Scrubbing）松手跳转与左滑取消；
+  - 长对话超过可视上限（手机 22 点 / 桌面 34 点）自动窗口压缩映射，顶部集成「更早历史」短竖条，跳转后触发柔和脉冲高亮。
+- **跨会话全局历史正文搜索 & 会话内「搜更早历史」**：
+  - 节点新增 `GET /agent/sessions/search`（支持 `include_archived` 与单会话 `session_id` 检索），`/messages` 接口新增 `include_step` 自动扩展加载目标历史区间；
+  - 侧边栏搜索升级为「本地标题/工程即时过滤 + 300ms 防抖同步检索历史对话正文」，展示高亮摘要片段并支持切换「含已归档」，点击直接切换会话并精确定位到对应消息；
+  - 会话内搜索栏新增「搜更早历史」按钮，突破默认最近 60 条 step 分页限制。
+- **待发附件取消即自动清理服务端临时文件**：
+  - 节点新增 `POST /agent/sessions/{sid}/uploads/remove`（含路径越界校验与幂等删除），待发附件栏点击「×」取消时自动清理刚上传的临时文件（含上传中取消的竞态补删）。
+- **斜杠技能菜单（`/skill`）与自动化 Cron 倒计时**：
+  - 输入 `/` 自动联想并展开可用 Skill；自动化面板实时计算并展示下次执行倒计时。
+- **管理员远程全节点自更新 & QQ / Discord 多节点隔离通知路由**：
+  - 网关新增 `/api/v2/admin/nodes/{node_id}/update/{status,apply}`，管理员可在「节点控制」远程查看并一键升级所有在线受控节点；
+  - 外部通知网关新增 `notify_channels` 与 `notify_node_routes`（支持按节点路由至不同 QQ / Discord 接收目标）。
+- **跟随系统主题 & 按需字体加载增强**：
+  - 主题模式新增「跟随系统（`ThemeMode.system`）」，登录页同步适配主题强调色；Web 端支持从 `version.json` 动态解析版本号。
+
+### Fixed
+- 修复桌面小组件在 3x/3.5x 屏幕下离屏 Bitmap 总体积超过 Android Binder 1MB 上限导致静默丢弃更新的问题（文本 `1.25f` / 时钟 `1.65f` 倍率上限 + `bmp.density` 1:1 校准 + 裁剪空白边距）。
+- 将小组件刷新改为同步直推 `AppWidgetManager.updateAppWidget`，消除广播延迟与 `onUpdate` 递归重入，扩大刷新按钮热区至 `34dp` 并明确展示同步失败原因。
+
+---
+
 ## [2.5.0] - 2026-12-06
 
 ### Added

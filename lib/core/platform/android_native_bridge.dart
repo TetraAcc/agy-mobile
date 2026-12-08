@@ -84,16 +84,40 @@ class DownloadedLocalFile {
   });
 }
 
+class WidgetActionEvent {
+  final String action;
+  final String nodeId;
+  final String sessionId;
+
+  const WidgetActionEvent({
+    required this.action,
+    this.nodeId = '',
+    this.sessionId = '',
+  });
+
+  factory WidgetActionEvent.fromMap(Map<dynamic, dynamic> raw) {
+    return WidgetActionEvent(
+      action: raw['action']?.toString() ?? 'open_app',
+      nodeId: raw['nodeId']?.toString() ?? '',
+      sessionId: raw['sessionId']?.toString() ?? '',
+    );
+  }
+}
+
 class AndroidNativeBridge {
   static const MethodChannel _channel = MethodChannel('com.tetra.agyremote/android_native');
   static final StreamController<SharedIncomingPayload> _shareController =
       StreamController<SharedIncomingPayload>.broadcast();
+  static final StreamController<WidgetActionEvent> _widgetActionController =
+      StreamController<WidgetActionEvent>.broadcast();
   static bool _initialized = false;
 
   static bool get isAndroidNative =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   static Stream<SharedIncomingPayload> get incomingShares => _shareController.stream;
+  static Stream<WidgetActionEvent> get incomingWidgetActions =>
+      _widgetActionController.stream;
 
   static void ensureInitialized() {
     if (!isAndroidNative || _initialized) return;
@@ -104,8 +128,108 @@ class AndroidNativeBridge {
         if (!payload.isEmpty && !_shareController.isClosed) {
           _shareController.add(payload);
         }
+      } else if (call.method == 'onWidgetAction' && call.arguments is Map) {
+        final evt = WidgetActionEvent.fromMap(call.arguments as Map);
+        if (!_widgetActionController.isClosed) {
+          _widgetActionController.add(evt);
+        }
       }
     });
+  }
+
+  static Future<List<WidgetActionEvent>> consumePendingWidgetActions() async {
+    if (!isAndroidNative) return const [];
+    ensureInitialized();
+    try {
+      final raw = await _channel.invokeMethod<List<dynamic>>('getPendingWidgetActions');
+      if (raw == null) return const [];
+      final out = <WidgetActionEvent>[];
+      for (final item in raw) {
+        if (item is Map) {
+          out.add(WidgetActionEvent.fromMap(item));
+        }
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Future<void> syncWidgetAuth({
+    required String gatewayUrl,
+    required String accessToken,
+    required String refreshToken,
+    required String username,
+    required String displayName,
+  }) async {
+    if (!isAndroidNative) return;
+    try {
+      await _channel.invokeMethod<void>('syncWidgetAuth', {
+        'gatewayUrl': gatewayUrl,
+        'accessToken': accessToken,
+        'refreshToken': refreshToken,
+        'username': username,
+        'displayName': displayName,
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> clearWidgetAuth() async {
+    if (!isAndroidNative) return;
+    try {
+      await _channel.invokeMethod<void>('clearWidgetAuth');
+    } catch (_) {}
+  }
+
+  static Future<void> syncWidgetState({
+    String? clockFont,
+    List<Map<String, dynamic>>? pinnedSessions,
+    Map<String, dynamic>? summaryJson,
+  }) async {
+    if (!isAndroidNative) return;
+    try {
+      await _channel.invokeMethod<void>('syncWidgetState', {
+        if (clockFont != null) 'clockFont': clockFont,
+        if (pinnedSessions != null) 'pinnedSessions': pinnedSessions,
+        if (summaryJson != null) 'summaryJson': summaryJson,
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> requestWidgetRefresh() async {
+    if (!isAndroidNative) return;
+    try {
+      await _channel.invokeMethod<void>('requestWidgetRefresh');
+    } catch (_) {}
+  }
+
+  static Future<Uint8List?> getWidgetFontBytes(String fontId) async {
+    if (!isAndroidNative) return null;
+    try {
+      return await _channel.invokeMethod<Uint8List>('getWidgetFontBytes', {
+        'fontId': fontId,
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> isIgnoringBatteryOptimizations() async {
+    if (!isAndroidNative) return true;
+    try {
+      return (await _channel.invokeMethod<bool>('isIgnoringBatteryOptimizations')) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> openBatteryOptimizationSettings() async {
+    if (!isAndroidNative) return false;
+    try {
+      return (await _channel.invokeMethod<bool>('openBatteryOptimizationSettings')) ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<List<SharedIncomingPayload>> consumePendingShares() async {

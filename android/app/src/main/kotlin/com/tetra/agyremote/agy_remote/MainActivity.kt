@@ -16,15 +16,21 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.tetra.agyremote.agy_remote.widget.TetraWidgetRenderer
+import com.tetra.agyremote.agy_remote.widget.TetraWidgetStore
+import com.tetra.agyremote.agy_remote.widget.TetraWidgetSyncClient
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
@@ -42,6 +48,8 @@ class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingShares = mutableListOf<Map<String, Any?>>()
     private var dartReadyToReceiveShares = false
+    private val pendingWidgetActions = mutableListOf<Map<String, Any?>>()
+    private var dartReadyToReceiveWidgetActions = false
 
     private var pendingPhotoResult: MethodChannel.Result? = null
     private var pendingPhotoFile: File? = null
@@ -50,12 +58,14 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleIncomingIntent(intent)
+        handleWidgetIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
+        handleWidgetIntent(intent)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -129,6 +139,102 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "getPendingWidgetActions" -> {
+                    dartReadyToReceiveWidgetActions = true
+                    val copy = synchronized(pendingWidgetActions) {
+                        val list = pendingWidgetActions.toList()
+                        pendingWidgetActions.clear()
+                        list
+                    }
+                    result.success(copy)
+                }
+
+                "syncWidgetAuth" -> {
+                    val gatewayUrl = call.argument<String>("gatewayUrl") ?: ""
+                    val accessToken = call.argument<String>("accessToken") ?: ""
+                    val refreshToken = call.argument<String>("refreshToken") ?: ""
+                    val username = call.argument<String>("username") ?: ""
+                    val displayName = call.argument<String>("displayName") ?: ""
+                    TetraWidgetStore.saveAuth(
+                        context = applicationContext,
+                        gatewayUrl = gatewayUrl,
+                        accessToken = accessToken,
+                        refreshToken = refreshToken,
+                        username = username,
+                        displayName = displayName,
+                    )
+                    result.success(null)
+                }
+
+                "clearWidgetAuth" -> {
+                    TetraWidgetStore.clearAuth(applicationContext)
+                    result.success(null)
+                }
+
+                "syncWidgetState" -> {
+                    val clockFont = call.argument<String>("clockFont")
+                    if (!clockFont.isNullOrBlank()) {
+                        TetraWidgetStore.saveClockFont(applicationContext, clockFont)
+                    }
+                    val pinnedList = call.argument<List<*>>("pinnedSessions")
+                    if (pinnedList != null) {
+                        val arr = JSONArray()
+                        for (item in pinnedList) {
+                            if (item is Map<*, *>) {
+                                val obj = JSONObject()
+                                for ((k, v) in item) {
+                                    if (k != null) obj.put(k.toString(), v)
+                                }
+                                arr.put(obj)
+                            }
+                        }
+                        TetraWidgetStore.savePinnedSessions(applicationContext, arr.toString())
+                    }
+                    val summaryMap = call.argument<Map<*, *>>("summaryJson")
+                    if (summaryMap != null) {
+                        val sumObj = JSONObject()
+                        for ((k, v) in summaryMap) {
+                            if (k != null) sumObj.put(k.toString(), JSONObject.wrap(v))
+                        }
+                        TetraWidgetStore.saveSummaryJson(applicationContext, sumObj.toString())
+                    }
+                    TetraWidgetStore.notifyAllWidgets(applicationContext)
+                    result.success(null)
+                }
+
+                "requestWidgetRefresh" -> {
+                    TetraWidgetSyncClient.refreshAsync(applicationContext)
+                    result.success(null)
+                }
+
+                "getWidgetFontBytes" -> {
+                    val fontId = (call.argument<String>("fontId") ?: "").trim().lowercase()
+                    val resId = when (fontId) {
+                        "pixel" -> R.font.fusion_pixel_12px
+                        "pixel_clock" -> R.font.dotgothic16
+                        "outfit" -> R.font.outfit_light
+                        "barlow" -> R.font.barlow_condensed_semibold
+                        "dmserif" -> R.font.dm_serif_display
+                        "space" -> R.font.space_grotesk_bold
+                        "quicksand" -> R.font.quicksand_semibold
+                        else -> 0
+                    }
+                    if (resId == 0) {
+                        result.success(null)
+                    } else {
+                        Thread {
+                            val bytes = try {
+                                resources.openRawResource(resId).use { it.readBytes() }
+                            } catch (_: Exception) {
+                                null
+                            }
+                            Handler(Looper.getMainLooper()).post {
+                                result.success(bytes)
+                            }
+                        }.start()
+                    }
+                }
+
                 "getAppVersion" -> {
                     result.success(readCurrentAppVersion())
                 }
@@ -136,6 +242,41 @@ class MainActivity : FlutterActivity() {
                 "installApk" -> {
                     val path = call.argument<String>("path") ?: ""
                     result.success(installApkFromPath(path))
+                }
+
+                "isIgnoringBatteryOptimizations" -> {
+                    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    val ignoring = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && pm != null) {
+                        pm.isIgnoringBatteryOptimizations(packageName)
+                    } else {
+                        true
+                    }
+                    result.success(ignoring)
+                }
+
+                "openBatteryOptimizationSettings" -> {
+                    var opened = false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        try {
+                            val reqIntent = Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:$packageName"),
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(reqIntent)
+                            opened = true
+                        } catch (_: Exception) {
+                            try {
+                                val listIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(listIntent)
+                                opened = true
+                            } catch (_: Exception) {}
+                        }
+                    }
+                    result.success(opened)
                 }
 
                 else -> result.notImplemented()
@@ -601,6 +742,33 @@ class MainActivity : FlutterActivity() {
         dir.listFiles()?.forEach { f ->
             if (f.isFile && f.lastModified() < cutoff) {
                 f.delete()
+            }
+        }
+    }
+
+    private fun handleWidgetIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.getStringExtra(TetraWidgetRenderer.EXTRA_WIDGET_ACTION)?.trim()
+        if (action.isNullOrEmpty()) return
+        val nodeId = intent.getStringExtra(TetraWidgetRenderer.EXTRA_WIDGET_NODE_ID) ?: ""
+        val sessionId = intent.getStringExtra(TetraWidgetRenderer.EXTRA_WIDGET_SESSION_ID) ?: ""
+        intent.removeExtra(TetraWidgetRenderer.EXTRA_WIDGET_ACTION)
+        intent.removeExtra(TetraWidgetRenderer.EXTRA_WIDGET_NODE_ID)
+        intent.removeExtra(TetraWidgetRenderer.EXTRA_WIDGET_SESSION_ID)
+
+        val payload = mapOf<String, Any?>(
+            "action" to action,
+            "nodeId" to nodeId,
+            "sessionId" to sessionId,
+        )
+        mainHandler.post {
+            val ch = methodChannel
+            if (ch != null && dartReadyToReceiveWidgetActions) {
+                ch.invokeMethod("onWidgetAction", payload)
+            } else {
+                synchronized(pendingWidgetActions) {
+                    pendingWidgetActions.add(payload)
+                }
             }
         }
     }

@@ -32,6 +32,7 @@ class MessageCard extends StatelessWidget {
   final ValueChanged<SessionFileChange>? onOpenTurnFile;
   final String searchQuery;
   final bool isFocusedSearchMatch;
+  final bool isJumpHighlighted;
   final bool showFooterMeta;
   final bool isProcessStep;
 
@@ -60,6 +61,7 @@ class MessageCard extends StatelessWidget {
     this.onOpenTurnFile,
     this.searchQuery = '',
     this.isFocusedSearchMatch = false,
+    this.isJumpHighlighted = false,
     this.showFooterMeta = true,
     this.isProcessStep = false,
     this.onRewindHere,
@@ -109,7 +111,8 @@ class MessageCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 decoration: BoxDecoration(
                   color: isDark ? AppColors.darkUserBubble : AppColors.lightUserBubble,
@@ -124,6 +127,20 @@ class MessageCard extends StatelessWidget {
                           color: SearchHighlightColors.cardBorder(isDark: isDark),
                           width: 1.6,
                         )
+                      : (isJumpHighlighted
+                          ? Border.all(
+                              color: Theme.of(context).colorScheme.primary,
+                              width: 1.6,
+                            )
+                          : null),
+                  boxShadow: isJumpHighlighted
+                      ? [
+                          BoxShadow(
+                            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.28),
+                            blurRadius: 16,
+                            spreadRadius: 1,
+                          ),
+                        ]
                       : null,
                 ),
                 child: Column(

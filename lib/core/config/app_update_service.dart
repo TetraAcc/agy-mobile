@@ -1,9 +1,13 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../platform/android_native_bridge.dart';
 import '../platform/platform_bridge.dart';
 
-const String kFallbackAppVersion = '2.4.0';
+const String kFallbackAppVersion = '2.6.0';
 const String kAppVersionDefine = String.fromEnvironment('APP_VERSION', defaultValue: '');
 
 class AppReleaseInfo {
@@ -88,6 +92,7 @@ bool isAppUpdateAvailable(String currentVersion, String latestVersion) {
 
 class AppUpdateService {
   static const String _ignoredVersionKey = 'agy_ignored_app_update_version';
+  static String? _cachedWebVersion;
 
   static Future<String> resolveCurrentVersion() async {
     if (AndroidNativeBridge.isAndroidNative) {
@@ -97,6 +102,31 @@ class AppUpdateService {
     }
     final defined = normalizeSemver(kAppVersionDefine);
     if (defined.isNotEmpty) return defined;
+    if (kIsWeb) {
+      final cached = _cachedWebVersion;
+      if (cached != null && cached.isNotEmpty) return cached;
+      try {
+        final resp = await Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 3),
+            receiveTimeout: const Duration(seconds: 3),
+          ),
+        ).get<dynamic>(Uri.base.resolve('version.json').toString());
+        if (resp.statusCode == 200) {
+          final data = resp.data;
+          final map = data is Map
+              ? data
+              : (data is String ? jsonDecode(data) : null);
+          if (map is Map) {
+            final v = normalizeSemver(map['version']?.toString() ?? '');
+            if (v.isNotEmpty) {
+              _cachedWebVersion = v;
+              return v;
+            }
+          }
+        }
+      } catch (_) {}
+    }
     return kFallbackAppVersion;
   }
 

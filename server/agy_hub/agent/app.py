@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect, status
+from fastapi import Body, Depends, FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import FileResponse
 
 from agy_hub import __version__
@@ -82,6 +82,7 @@ from agy_hub.common.schemas import (
     SessionChangesResponse,
     SessionMessagesResponse,
     SessionQueueResponse,
+    SessionSearchResponse,
     SessionTreeResponse,
     ToolCallOutputResponse,
     UpdateQueuedMessageRequest,
@@ -200,6 +201,21 @@ def create_agent_app(
     ) -> ArchivedSessionsResponse:
         return await engine_provider.list_archived_sessions()
 
+    @app.get("/agent/sessions/search", response_model=SessionSearchResponse)
+    async def search_sessions(
+        q: str = Query(..., min_length=1),
+        limit: int = Query(default=30, ge=1, le=100),
+        include_archived: bool = Query(default=False),
+        session_id: str | None = Query(default=None),
+        _caller: GatewayCaller = Depends(require_gateway_signature),
+    ) -> SessionSearchResponse:
+        return await engine_provider.search_sessions(
+            query=q,
+            limit=limit,
+            include_archived=include_archived,
+            session_id=session_id,
+        )
+
     @app.post("/agent/sessions/{sid}/restore", response_model=RestoreSessionResponse)
     async def restore_session(
         sid: str,
@@ -234,11 +250,17 @@ def create_agent_app(
     async def get_session_messages(
         sid: str,
         before_step: int | None = Query(default=None),
+        include_step: int | None = Query(default=None),
         limit: int = Query(default=60, ge=1, le=500),
         _caller: GatewayCaller = Depends(require_gateway_signature),
     ) -> SessionMessagesResponse:
         try:
-            return await engine_provider.get_session_messages(sid, before_step=before_step, limit=limit)
+            return await engine_provider.get_session_messages(
+                sid,
+                before_step=before_step,
+                limit=limit,
+                include_step=include_step,
+            )
         except InvalidSessionIdError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -612,6 +634,47 @@ def create_agent_app(
             is_image=is_image,
             size=total_bytes,
         )
+
+    @app.post("/agent/sessions/{sid}/uploads/remove", response_model=ActionAckResponse)
+    async def remove_session_upload(
+        sid: str,
+        payload: dict[str, Any] = Body(...),
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> ActionAckResponse:
+        try:
+            clean_sid = engine_provider.validate_session_id(sid)
+        except InvalidSessionIdError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+        raw_path = str(payload.get("path") or payload.get("filename") or "").strip()
+        if not raw_path:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing upload path")
+
+        brain_resolved = engine_provider.brain_dir.resolve()
+        upload_dir = (engine_provider.brain_dir / clean_sid / ".user_uploaded").resolve()
+        if not upload_dir.is_relative_to(brain_resolved):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid upload directory")
+
+        candidate = (brain_resolved / raw_path).resolve()
+        if not candidate.is_relative_to(upload_dir) or candidate.parent != upload_dir:
+            # Also allow bare filename directly inside .user_uploaded
+            bare_name = Path(raw_path).name
+            if raw_path != bare_name or bare_name in ("", ".", ".."):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Upload path outside session upload dir")
+            candidate = (upload_dir / bare_name).resolve()
+            if not candidate.is_relative_to(upload_dir) or candidate.parent != upload_dir:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Upload path outside session upload dir")
+
+        def _unlink() -> bool:
+            if not candidate.exists():
+                return False
+            if not candidate.is_file():
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Target is not a file")
+            candidate.unlink()
+            return True
+
+        removed = await asyncio.to_thread(_unlink)
+        return ActionAckResponse(ok=True, message="removed" if removed else "not_found")
 
     @app.get("/agent/files/roots", response_model=list[FileRootItem])
     async def list_file_roots(_caller: GatewayCaller = Depends(require_gateway_signature)) -> list[FileRootItem]:

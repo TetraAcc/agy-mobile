@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
+import os
 import re
 import time
 import urllib.parse
@@ -11,9 +13,9 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, status
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from agy_hub import __version__
 from agy_hub.common.schemas import (
@@ -28,11 +30,15 @@ from agy_hub.common.schemas import (
     NodesResponse,
     RefreshRequest,
     UserCreateRequest,
+    UserPermissionGrant,
     UserPermissionsUpdateRequest,
     UserProfile,
+    WidgetSummaryRequest,
+    WidgetSummaryResponse,
 )
 from agy_hub.common.security import issue_file_ticket, verify_file_ticket
 from agy_hub.gateway.auth import REFRESH_COOKIE_NAME, AuthService
+from agy_hub.gateway.widget import build_widget_summary
 from agy_hub.gateway.config import (
     GatewayConfig,
     NodeConfig,
@@ -182,18 +188,57 @@ def create_gateway_app(
     async def health() -> dict[str, Any]:
         return {"status": "healthy", "service": "gateway", "version": __version__}
 
-    _release_cache: dict[str, Any] = {"ts": 0.0, "data": None}
+    _release_cache: dict[str, Any] = {"ts": 0.0, "data": None, "apk_asset_id": 0}
     _release_cache_ttl = 600.0
+    _apk_sig_ttl_seconds = 900
+
+    def _sign_apk_download(asset_id: int, exp: int) -> str:
+        msg = f"apk:{asset_id}:{exp}".encode("utf-8")
+        return hmac.new(config.signing_secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+    def _verify_apk_download(asset_id: int, exp: int, sig: str) -> bool:
+        expected = _sign_apk_download(asset_id, exp)
+        return hmac.compare_digest(expected, sig.strip().lower())
+
+    def _resolve_external_base_url(request: Request) -> str:
+        fwd_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+        fwd_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        if fwd_host:
+            scheme = fwd_proto if fwd_proto in ("http", "https") else (request.url.scheme or "https")
+            return f"{scheme}://{fwd_host}".rstrip("/")
+        pub = (config.public_base_url or "").strip().rstrip("/")
+        if pub:
+            return pub
+        return str(request.base_url).rstrip("/")
+
+    def _decorate_release_for_request(
+        request: Request,
+        info: AppReleaseResponse,
+        asset_id: int,
+        gh_token: str,
+    ) -> AppReleaseResponse:
+        if gh_token and asset_id > 0:
+            exp = int(time.time()) + _apk_sig_ttl_seconds
+            sig = _sign_apk_download(asset_id, exp)
+            signed_url = (
+                f"{_resolve_external_base_url(request)}/api/v2/app/latest/apk"
+                f"?asset_id={asset_id}&exp={exp}&sig={sig}"
+            )
+            return info.model_copy(update={"apk_url": signed_url})
+        return info
 
     @app.get("/api/v2/app/latest", response_model=AppReleaseResponse)
     async def get_latest_app_release(
+        request: Request,
         force: bool = Query(default=False),
         _user: UserProfile = Depends(get_current_user),
     ) -> AppReleaseResponse:
         now = time.monotonic()
+        gh_token = (os.environ.get("AGY_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
         cached_data = _release_cache.get("data")
+        cached_asset_id = int(_release_cache.get("apk_asset_id") or 0)
         if not force and isinstance(cached_data, AppReleaseResponse) and (now - float(_release_cache.get("ts", 0.0))) < _release_cache_ttl:
-            return cached_data
+            return _decorate_release_for_request(request, cached_data, cached_asset_id, gh_token)
 
         repo = (config.github_repo or "TetraAcc/agy-mobile").strip().strip("/")
         api_url = f"https://api.github.com/repos/{repo}/releases/latest"
@@ -201,6 +246,8 @@ def create_gateway_app(
             "Accept": "application/vnd.github+json",
             "User-Agent": f"agy-remote-gateway/{__version__}",
         }
+        if gh_token:
+            headers["Authorization"] = f"Bearer {gh_token}"
         try:
             if release_http_client is not None:
                 resp = await release_http_client.get(api_url, headers=headers, timeout=6.0)
@@ -217,6 +264,7 @@ def create_gateway_app(
             apk_url = ""
             apk_name = ""
             apk_size = 0
+            apk_asset_id = 0
             assets = payload.get("assets")
             if isinstance(assets, list):
                 for asset in assets:
@@ -231,6 +279,10 @@ def create_gateway_app(
                             apk_size = int(asset.get("size") or 0)
                         except (TypeError, ValueError):
                             apk_size = 0
+                        try:
+                            apk_asset_id = int(asset.get("id") or 0)
+                        except (TypeError, ValueError):
+                            apk_asset_id = 0
                         break
 
             release_notes = str(payload.get("body") or "").strip()
@@ -252,10 +304,11 @@ def create_gateway_app(
             )
             _release_cache["ts"] = now
             _release_cache["data"] = release_info
-            return release_info
+            _release_cache["apk_asset_id"] = apk_asset_id
+            return _decorate_release_for_request(request, release_info, apk_asset_id, gh_token)
         except Exception as exc:
             if isinstance(cached_data, AppReleaseResponse):
-                return cached_data
+                return _decorate_release_for_request(request, cached_data, cached_asset_id, gh_token)
             return AppReleaseResponse(
                 latest_version=__version__,
                 tag_name=f"v{__version__}",
@@ -264,6 +317,49 @@ def create_gateway_app(
                 source="gateway_fallback",
                 error=str(exc),
             )
+
+    @app.get("/api/v2/app/latest/apk")
+    async def download_latest_app_apk(
+        asset_id: int = Query(..., gt=0),
+        exp: int = Query(..., gt=0),
+        sig: str = Query(..., min_length=16),
+    ) -> Response:
+        if int(time.time()) > exp:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Download link expired")
+        if not _verify_apk_download(asset_id, exp, sig):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid download signature")
+        gh_token = (os.environ.get("AGY_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+        if not gh_token:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="GitHub token not configured")
+
+        repo = (config.github_repo or "TetraAcc/agy-mobile").strip().strip("/")
+        asset_api_url = f"https://api.github.com/repos/{repo}/releases/assets/{asset_id}"
+        headers = {
+            "Accept": "application/octet-stream",
+            "Authorization": f"Bearer {gh_token}",
+            "User-Agent": f"agy-remote-gateway/{__version__}",
+        }
+        try:
+            if release_http_client is not None:
+                resp = await release_http_client.get(
+                    asset_api_url,
+                    headers=headers,
+                    follow_redirects=False,
+                    timeout=10.0,
+                )
+            else:
+                async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as gh_client:
+                    resp = await gh_client.get(asset_api_url, headers=headers)
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"GitHub asset request failed: {exc}")
+
+        location = str(resp.headers.get("location") or "").strip()
+        if resp.status_code in (301, 302, 303, 307, 308) and location:
+            return RedirectResponse(url=location, status_code=status.HTTP_302_FOUND)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Unexpected GitHub asset response: HTTP {resp.status_code}",
+        )
 
     @app.post("/api/v2/auth/login", response_model=LoginResponse)
     async def login(payload: LoginRequest, request: Request, response: Response) -> LoginResponse:
@@ -305,13 +401,46 @@ def create_gateway_app(
         visible = registry.get_visible_nodes(user)
         return NodesResponse(nodes=visible, default_node=user.default_node)
 
+    @app.get("/api/v2/widget/summary", response_model=WidgetSummaryResponse)
+    async def get_widget_summary(user: UserProfile = Depends(get_current_user)) -> WidgetSummaryResponse:
+        if enable_monitor:
+            await registry.probe_all()
+        return await build_widget_summary(
+            user=user,
+            pinned_refs=[],
+            config=config,
+            registry=registry,
+            http_client=client,
+        )
+
+    @app.post("/api/v2/widget/summary", response_model=WidgetSummaryResponse)
+    async def post_widget_summary(
+        payload: WidgetSummaryRequest = Body(default_factory=WidgetSummaryRequest),
+        user: UserProfile = Depends(get_current_user),
+    ) -> WidgetSummaryResponse:
+        if enable_monitor:
+            await registry.probe_all()
+        return await build_widget_summary(
+            user=user,
+            pinned_refs=payload.pinned_sessions,
+            config=config,
+            registry=registry,
+            http_client=client,
+        )
+
     def _build_notification_status_payload() -> dict[str, Any]:
+        cmd_configured = bool(config.notify_command.strip())
         return {
             "discord_configured": bool(config.discord_webhook_url.strip()),
+            "discord_webhook_enabled": bool(config.discord_webhook_enabled),
             "discord_webhook_masked": DiscordNotificationMonitor.mask_webhook_url(config.discord_webhook_url),
             "ntfy_configured": bool(config.ntfy_url.strip()),
+            "ntfy_enabled": bool(config.ntfy_enabled),
             "ntfy_url_masked": DiscordNotificationMonitor.mask_webhook_url(config.ntfy_url),
             "ntfy_nodes": list(config.ntfy_nodes),
+            "notify_command_configured": cmd_configured,
+            "available_external_channels": ["qq", "discord"] if cmd_configured else [],
+            "external_channels": list(config.notify_channels) if cmd_configured else [],
             "min_run_seconds": config.notify_min_run_seconds,
             "ask_question_delay_seconds": config.notify_ask_question_delay_seconds,
             "can_persist": bool((config.config_file_path or "").strip()),
@@ -365,6 +494,23 @@ def create_gateway_app(
             config.ntfy_nodes = nodes_clean
             updates["ntfy_nodes"] = nodes_clean
 
+        if "external_channels" in payload and isinstance(payload["external_channels"], list):
+            seen_ch: list[str] = []
+            for raw_ch in payload["external_channels"]:
+                c = str(raw_ch).strip().lower()
+                if c in {"qq", "discord"} and c not in seen_ch:
+                    seen_ch.append(c)
+            config.notify_channels = seen_ch
+            updates["notify_channels"] = seen_ch
+
+        if "ntfy_enabled" in payload and isinstance(payload["ntfy_enabled"], bool):
+            config.ntfy_enabled = payload["ntfy_enabled"]
+            updates["ntfy_enabled"] = payload["ntfy_enabled"]
+
+        if "discord_webhook_enabled" in payload and isinstance(payload["discord_webhook_enabled"], bool):
+            config.discord_webhook_enabled = payload["discord_webhook_enabled"]
+            updates["discord_webhook_enabled"] = payload["discord_webhook_enabled"]
+
         if "min_run_seconds" in payload and payload["min_run_seconds"] is not None:
             try:
                 val = float(payload["min_run_seconds"])
@@ -398,8 +544,13 @@ def create_gateway_app(
         return res
 
     @app.post("/api/v2/notifications/test")
-    async def send_test_notification(_admin: UserProfile = Depends(require_admin)) -> dict[str, Any]:
-        ok, message = await notifier.send_test_notification()
+    async def send_test_notification(
+        channel: str | None = Query(default=None),
+        payload: dict[str, Any] | None = Body(default=None),
+        _admin: UserProfile = Depends(require_admin),
+    ) -> dict[str, Any]:
+        target = channel or (str(payload.get("channel") or "").strip() if isinstance(payload, dict) else "")
+        ok, message = await notifier.send_test_notification(channel=target or None)
         return {"ok": ok, "message": message}
 
     # Admin user & node governance endpoints
@@ -414,6 +565,44 @@ def create_gateway_app(
             await registry.probe_all()
         nodes = registry.get_all_nodes() if include_all else registry.get_visible_nodes(_admin)
         return NodesResponse(nodes=nodes, default_node=_admin.default_node)
+
+    @app.get("/api/v2/admin/nodes/{node_id}/update/status")
+    async def admin_node_update_status(
+        node_id: str,
+        request: Request,
+        admin: UserProfile = Depends(require_admin),
+    ) -> Response:
+        if node_id not in config.nodes:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown node: {node_id}")
+        grant = UserPermissionGrant(node_id=node_id, can_write=True, can_delete=True)
+        return await proxy_http_to_node(
+            request=request,
+            http_client=client,
+            node_cfg=config.nodes[node_id],
+            internal_secret=config.internal_secret,
+            user=admin,
+            perms=grant,
+            upstream_path="/agent/update/status",
+        )
+
+    @app.post("/api/v2/admin/nodes/{node_id}/update/apply")
+    async def admin_node_update_apply(
+        node_id: str,
+        request: Request,
+        admin: UserProfile = Depends(require_admin),
+    ) -> Response:
+        if node_id not in config.nodes:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown node: {node_id}")
+        grant = UserPermissionGrant(node_id=node_id, can_write=True, can_delete=True)
+        return await proxy_http_to_node(
+            request=request,
+            http_client=client,
+            node_cfg=config.nodes[node_id],
+            internal_secret=config.internal_secret,
+            user=admin,
+            perms=grant,
+            upstream_path="/agent/update/apply",
+        )
 
     @app.put("/api/v2/admin/nodes/{node_id}", response_model=AdminNodeMutateResponse)
     async def admin_upsert_node(

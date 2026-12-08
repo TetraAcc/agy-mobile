@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AGY Remote</string>
+    <string name="widget_dashboard_label">AGY Remote 综合看板</string>
+    <string name="widget_dashboard_desc">显示实时时间、当月日程、节点在线状态与关注会话</string>
+    <string name="widget_clock_label">AGY Remote 极简时钟</string>
+    <string name="widget_clock_desc">多字体数字时钟与最近待办提示</string>
+    <string name="widget_compact_clock_label">AGY Remote 紧凑双行时钟</string>
+    <string name="widget_compact_clock_desc">2×2 叠放时钟与今日日期提醒</string>
+    <string name="widget_calendar_label">AGY Remote 今日日程</string>
+    <string name="widget_calendar_desc">今日大日期卡片与近期重要事项</string>
+    <string name="widget_status_label">AGY Remote 节点与配额</string>
+    <string name="widget_status_desc">实时节点在线状态与模型剩余配额</string>
+</resources>

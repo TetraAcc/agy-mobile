@@ -1,0 +1,1786 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_card"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <!-- MODULE A: Clock + Enter App Header -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="top"
+        android:orientation="horizontal">
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <ImageView
+                    android:id="@+id/widget_breath_dot"
+                    android:layout_width="9dp"
+                    android:layout_height="9dp"
+                    android:layout_marginEnd="8dp"
+                    android:src="@drawable/widget_dot_green" />
+                <ImageView
+                    android:id="@+id/widget_clock_img"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:scaleType="fitStart" />
+            </LinearLayout>
+            <TextView
+                android:id="@+id/widget_date_meta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:paddingStart="17dp"
+                android:text="12月7日 · 星期一"
+                android:textColor="@color/widget_text_secondary"
+                android:textSize="15.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="end"
+            android:orientation="vertical">
+            <LinearLayout
+                android:id="@+id/widget_enter_app"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/widget_bg_pill"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp" android:paddingEnd="10dp"
+                android:paddingTop="6dp" android:paddingBottom="6dp">
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:src="@mipmap/ic_launcher" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="AGY Remote 进入 ›"
+                    android:textColor="@color/widget_text_primary"
+                    android:textSize="14.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/widget_bg_pill_accent"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="9dp" android:paddingEnd="9dp"
+                    android:paddingTop="4dp" android:paddingBottom="4dp">
+                    <ImageView
+                        android:id="@+id/widget_online_dot"
+                        android:layout_width="7dp"
+                        android:layout_height="7dp"
+                        android:src="@drawable/widget_dot_green" />
+                    <TextView
+                        android:id="@+id/widget_online_text"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:text="节点同步中"
+                        android:textColor="@color/widget_accent"
+                        android:textSize="13.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+                <FrameLayout
+                    android:id="@+id/widget_refresh_box"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/widget_bg_refresh">
+                    <TextView
+                        android:id="@+id/widget_refresh_btn"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:text="↻"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="15.5sp"
+                        android:textStyle="bold" />
+                    <ProgressBar
+                        android:id="@+id/widget_refresh_spinner"
+                        style="?android:attr/progressBarStyleSmall"
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:layout_gravity="center"
+                        android:indeterminate="true"
+                        android:indeterminateTint="@color/widget_accent"
+                        android:visibility="gone" />
+                </FrameLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="10dp" android:layout_marginBottom="10dp"
+        android:background="@color/widget_divider" />
+
+    <!-- MODULE B: Mini Month Calendar + Agenda -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1.0"
+            android:background="@drawable/widget_bg_subcard"
+            android:orientation="vertical"
+            android:padding="8dp">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="4dp"
+                android:orientation="horizontal">
+                <TextView
+                    android:id="@+id/cal_month_label"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="2026年 12月"
+                    android:textColor="@color/widget_accent"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/cal_event_count"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0 日程"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="2dp"
+                android:orientation="horizontal">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:text="日" android:textColor="@color/widget_text_tertiary" android:textSize="12.5sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:text="一" android:textColor="@color/widget_text_tertiary" android:textSize="12.5sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:text="二" android:textColor="@color/widget_text_tertiary" android:textSize="12.5sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:text="三" android:textColor="@color/widget_text_tertiary" android:textSize="12.5sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:text="四" android:textColor="@color/widget_text_tertiary" android:textSize="12.5sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:text="五" android:textColor="@color/widget_text_tertiary" android:textSize="12.5sp" />
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:text="六" android:textColor="@color/widget_text_tertiary" android:textSize="12.5sp" />
+            </LinearLayout>
+            
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+                    <FrameLayout
+                        android:id="@+id/cal_cell_0"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_0"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_0"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_1"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_1"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_1"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_2"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_2"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_2"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_3"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_3"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_3"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_4"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_4"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_4"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_5"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_5"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_5"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_6"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_6"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_6"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                </LinearLayout>
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+                    <FrameLayout
+                        android:id="@+id/cal_cell_7"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_7"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_7"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_8"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_8"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_8"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_9"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_9"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_9"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_10"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_10"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_10"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_11"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_11"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_11"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_12"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_12"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_12"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_13"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_13"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_13"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                </LinearLayout>
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+                    <FrameLayout
+                        android:id="@+id/cal_cell_14"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_14"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_14"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_15"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_15"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_15"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_16"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_16"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_16"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_17"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_17"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_17"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_18"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_18"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_18"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_19"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_19"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_19"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_20"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_20"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_20"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                </LinearLayout>
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+                    <FrameLayout
+                        android:id="@+id/cal_cell_21"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_21"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_21"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_22"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_22"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_22"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_23"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_23"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_23"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_24"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_24"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_24"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_25"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_25"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_25"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_26"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_26"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_26"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_27"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_27"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_27"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                </LinearLayout>
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+                    <FrameLayout
+                        android:id="@+id/cal_cell_28"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_28"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_28"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_29"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_29"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_29"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_30"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_30"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_30"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_31"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_31"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_31"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_32"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_32"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_32"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_33"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_33"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_33"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                    <FrameLayout
+                        android:id="@+id/cal_cell_34"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_weight="1">
+                        <TextView
+                            android:id="@+id/cal_day_34"
+                            android:layout_width="22dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center_horizontal|top"
+                            android:gravity="center"
+                            android:text="1"
+                            android:textColor="@color/widget_text_secondary"
+                            android:textSize="13.5sp" />
+                        <ImageView
+                            android:id="@+id/cal_dot_34"
+                            android:layout_width="4.5dp"
+                            android:layout_height="4.5dp"
+                            android:layout_gravity="center_horizontal|bottom"
+                            android:src="@drawable/widget_dot_blue"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1.15"
+            android:orientation="vertical">
+            
+                <LinearLayout
+                    android:id="@+id/agenda_row_0"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:background="@drawable/widget_bg_subcard"
+                    android:gravity="top"
+                    android:orientation="horizontal"
+                    android:paddingStart="9dp" android:paddingEnd="9dp"
+                    android:paddingTop="8dp" android:paddingBottom="8dp">
+                    <ImageView
+                        android:id="@+id/agenda_bar_0"
+                        android:layout_width="3dp"
+                        android:layout_height="34dp"
+                        android:layout_marginTop="2dp"
+                        android:src="@drawable/widget_bar_green" />
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="7dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+                        <TextView
+                            android:id="@+id/agenda_title_0"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:lineSpacingExtra="1dp"
+                            android:text="日程标题"
+                            android:textColor="@color/widget_text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+                            <TextView
+                                android:id="@+id/agenda_time_0"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="12/9"
+                                android:textColor="@color/widget_text_secondary"
+                                android:textSize="12.5sp" />
+                            <TextView
+                                android:id="@+id/agenda_sub_0"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:gravity="end"
+                                android:maxLines="1"
+                                android:text="说明"
+                                android:textColor="@color/widget_text_tertiary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/agenda_row_1"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:background="@drawable/widget_bg_subcard"
+                    android:gravity="top"
+                    android:orientation="horizontal"
+                    android:paddingStart="9dp" android:paddingEnd="9dp"
+                    android:paddingTop="8dp" android:paddingBottom="8dp">
+                    <ImageView
+                        android:id="@+id/agenda_bar_1"
+                        android:layout_width="3dp"
+                        android:layout_height="34dp"
+                        android:layout_marginTop="2dp"
+                        android:src="@drawable/widget_bar_green" />
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="7dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+                        <TextView
+                            android:id="@+id/agenda_title_1"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:lineSpacingExtra="1dp"
+                            android:text="日程标题"
+                            android:textColor="@color/widget_text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+                            <TextView
+                                android:id="@+id/agenda_time_1"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="12/9"
+                                android:textColor="@color/widget_text_secondary"
+                                android:textSize="12.5sp" />
+                            <TextView
+                                android:id="@+id/agenda_sub_1"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:gravity="end"
+                                android:maxLines="1"
+                                android:text="说明"
+                                android:textColor="@color/widget_text_tertiary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+                <LinearLayout
+                    android:id="@+id/agenda_row_2"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/widget_bg_subcard"
+                    android:gravity="top"
+                    android:orientation="horizontal"
+                    android:paddingStart="9dp" android:paddingEnd="9dp"
+                    android:paddingTop="8dp" android:paddingBottom="8dp">
+                    <ImageView
+                        android:id="@+id/agenda_bar_2"
+                        android:layout_width="3dp"
+                        android:layout_height="34dp"
+                        android:layout_marginTop="2dp"
+                        android:src="@drawable/widget_bar_green" />
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="7dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+                        <TextView
+                            android:id="@+id/agenda_title_2"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="2"
+                            android:lineSpacingExtra="1dp"
+                            android:text="日程标题"
+                            android:textColor="@color/widget_text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+                            <TextView
+                                android:id="@+id/agenda_time_2"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="12/9"
+                                android:textColor="@color/widget_text_secondary"
+                                android:textSize="12.5sp" />
+                            <TextView
+                                android:id="@+id/agenda_sub_2"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:gravity="end"
+                                android:maxLines="1"
+                                android:text="说明"
+                                android:textColor="@color/widget_text_tertiary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+            <TextView
+                android:id="@+id/agenda_empty"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/widget_bg_subcard"
+                android:gravity="center"
+                android:padding="10dp"
+                android:text="近期暂无待办日程"
+                android:textColor="@color/widget_text_tertiary"
+                android:textSize="14sp"
+                android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="10dp" android:layout_marginBottom="10dp"
+        android:background="@color/widget_divider" />
+
+    <!-- MODULE C: Account-scoped Nodes + Quota -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <TextView
+            android:id="@+id/nodes_account_label"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="当前账号节点"
+            android:textColor="@color/widget_text_tertiary"
+            android:textSize="13.5sp" />
+        <TextView
+            android:id="@+id/nodes_sync_time"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="未同步"
+            android:textColor="@color/widget_text_tertiary"
+            android:textSize="12.5sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/nodes_container"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:orientation="horizontal">
+        
+            <LinearLayout
+                android:id="@+id/node_chip_0"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content" android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_bg_subcard"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp" android:paddingEnd="10dp"
+                android:paddingTop="9dp" android:paddingBottom="9dp">
+                <ImageView
+                    android:id="@+id/node_dot_0"
+                    android:layout_width="7dp"
+                    android:layout_height="7dp"
+                    android:src="@drawable/widget_dot_green" />
+                <TextView
+                    android:id="@+id/node_name_0"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Node"
+                    android:textColor="@color/widget_text_primary"
+                    android:textSize="14.5sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/node_state_0"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="空闲"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="13sp" />
+            </LinearLayout>
+            <LinearLayout
+                android:id="@+id/node_chip_1"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content" android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_bg_subcard"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp" android:paddingEnd="10dp"
+                android:paddingTop="9dp" android:paddingBottom="9dp">
+                <ImageView
+                    android:id="@+id/node_dot_1"
+                    android:layout_width="7dp"
+                    android:layout_height="7dp"
+                    android:src="@drawable/widget_dot_green" />
+                <TextView
+                    android:id="@+id/node_name_1"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Node"
+                    android:textColor="@color/widget_text_primary"
+                    android:textSize="14.5sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/node_state_1"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="空闲"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="13sp" />
+            </LinearLayout>
+            <LinearLayout
+                android:id="@+id/node_chip_2"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@drawable/widget_bg_subcard"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp" android:paddingEnd="10dp"
+                android:paddingTop="9dp" android:paddingBottom="9dp">
+                <ImageView
+                    android:id="@+id/node_dot_2"
+                    android:layout_width="7dp"
+                    android:layout_height="7dp"
+                    android:src="@drawable/widget_dot_green" />
+                <TextView
+                    android:id="@+id/node_name_2"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Node"
+                    android:textColor="@color/widget_text_primary"
+                    android:textSize="14.5sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/node_state_2"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="空闲"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="13sp" />
+            </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/quota_container"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
+        <LinearLayout
+            android:id="@+id/quota_item_0"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="10dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <TextView android:id="@+id/quota_label_0" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Gemini" android:textColor="@color/widget_text_secondary" android:textSize="13sp" />
+                <TextView android:id="@+id/quota_pct_0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="--" android:textColor="@color/widget_text_secondary" android:textSize="13sp" />
+            </LinearLayout>
+            <ProgressBar
+                android:id="@+id/quota_bar_0"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="5dp"
+                android:layout_marginTop="3dp"
+                android:max="100"
+                android:progress="0"
+                android:progressDrawable="@drawable/widget_progress_green" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/quota_item_1"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <TextView android:id="@+id/quota_label_1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Claude" android:textColor="@color/widget_text_secondary" android:textSize="13sp" />
+                <TextView android:id="@+id/quota_pct_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="--" android:textColor="@color/widget_text_secondary" android:textSize="13sp" />
+            </LinearLayout>
+            <ProgressBar
+                android:id="@+id/quota_bar_1"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="5dp"
+                android:layout_marginTop="3dp"
+                android:max="100"
+                android:progress="0"
+                android:progressDrawable="@drawable/widget_progress_blue" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="10dp" android:layout_marginBottom="10dp"
+        android:background="@color/widget_divider" />
+
+    <!-- MODULE D: Pinned Sessions -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+        <TextView
+            android:id="@+id/sessions_header_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="关注会话 (0/5)"
+            android:textColor="@color/widget_text_primary"
+            android:textSize="15.5sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/widget_manage_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="＋ 管理关注"
+            android:textColor="@color/widget_accent"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    
+        <LinearLayout
+            android:id="@+id/session_row_0"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/widget_bg_subcard"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="11dp" android:paddingEnd="11dp"
+            android:paddingTop="10dp" android:paddingBottom="10dp">
+            <ImageView
+                android:id="@+id/session_dot_0"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:src="@drawable/widget_dot_green" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/session_title_0"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="会话标题"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="15.5sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/session_node_0"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:background="@drawable/widget_bg_pill"
+                        android:paddingStart="6dp" android:paddingEnd="6dp"
+                        android:paddingTop="1dp" android:paddingBottom="1dp"
+                        android:text="Win"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="12.5sp" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/session_summary_0"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="点击直达会话"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="13.5sp" />
+            </LinearLayout>
+            <TextView
+                android:id="@+id/session_arrow_0"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="›"
+                android:textColor="@color/widget_text_tertiary"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/session_row_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/widget_bg_subcard"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="11dp" android:paddingEnd="11dp"
+            android:paddingTop="10dp" android:paddingBottom="10dp">
+            <ImageView
+                android:id="@+id/session_dot_1"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:src="@drawable/widget_dot_green" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/session_title_1"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="会话标题"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="15.5sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/session_node_1"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:background="@drawable/widget_bg_pill"
+                        android:paddingStart="6dp" android:paddingEnd="6dp"
+                        android:paddingTop="1dp" android:paddingBottom="1dp"
+                        android:text="Win"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="12.5sp" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/session_summary_1"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="点击直达会话"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="13.5sp" />
+            </LinearLayout>
+            <TextView
+                android:id="@+id/session_arrow_1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="›"
+                android:textColor="@color/widget_text_tertiary"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/session_row_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/widget_bg_subcard"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="11dp" android:paddingEnd="11dp"
+            android:paddingTop="10dp" android:paddingBottom="10dp">
+            <ImageView
+                android:id="@+id/session_dot_2"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:src="@drawable/widget_dot_green" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/session_title_2"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="会话标题"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="15.5sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/session_node_2"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:background="@drawable/widget_bg_pill"
+                        android:paddingStart="6dp" android:paddingEnd="6dp"
+                        android:paddingTop="1dp" android:paddingBottom="1dp"
+                        android:text="Win"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="12.5sp" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/session_summary_2"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="点击直达会话"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="13.5sp" />
+            </LinearLayout>
+            <TextView
+                android:id="@+id/session_arrow_2"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="›"
+                android:textColor="@color/widget_text_tertiary"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/session_row_3"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/widget_bg_subcard"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="11dp" android:paddingEnd="11dp"
+            android:paddingTop="10dp" android:paddingBottom="10dp">
+            <ImageView
+                android:id="@+id/session_dot_3"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:src="@drawable/widget_dot_green" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/session_title_3"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="会话标题"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="15.5sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/session_node_3"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:background="@drawable/widget_bg_pill"
+                        android:paddingStart="6dp" android:paddingEnd="6dp"
+                        android:paddingTop="1dp" android:paddingBottom="1dp"
+                        android:text="Win"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="12.5sp" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/session_summary_3"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="点击直达会话"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="13.5sp" />
+            </LinearLayout>
+            <TextView
+                android:id="@+id/session_arrow_3"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="›"
+                android:textColor="@color/widget_text_tertiary"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/session_row_4"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/widget_bg_subcard"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="11dp" android:paddingEnd="11dp"
+            android:paddingTop="10dp" android:paddingBottom="10dp">
+            <ImageView
+                android:id="@+id/session_dot_4"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:src="@drawable/widget_dot_green" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/session_title_4"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="会话标题"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="15.5sp"
+                        android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/session_node_4"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:background="@drawable/widget_bg_pill"
+                        android:paddingStart="6dp" android:paddingEnd="6dp"
+                        android:paddingTop="1dp" android:paddingBottom="1dp"
+                        android:text="Win"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="12.5sp" />
+                </LinearLayout>
+                <TextView
+                    android:id="@+id/session_summary_4"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="点击直达会话"
+                    android:textColor="@color/widget_text_tertiary"
+                    android:textSize="13.5sp" />
+            </LinearLayout>
+            <TextView
+                android:id="@+id/session_arrow_4"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="›"
+                android:textColor="@color/widget_text_tertiary"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/sessions_empty_card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/widget_bg_subcard"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:visibility="gone">
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="暂未固定任何关注会话"
+            android:textColor="@color/widget_text_primary"
+            android:textSize="15.5sp"
+            android:textStyle="bold" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:text="在 App 会话列表点击「固定到桌面小组件」即可在此一键直达"
+            android:textColor="@color/widget_text_tertiary"
+            android:textSize="13.5sp" />
+    </LinearLayout>
+</LinearLayout>
