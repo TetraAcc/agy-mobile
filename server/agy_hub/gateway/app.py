@@ -776,6 +776,17 @@ def create_gateway_app(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="Admin privilege required to update gateway host node",
                     )
+            elif clean_subpath in (
+                "engine/restart",
+                "account/oauth/relay",
+                "account/oauth/start",
+                "account/oauth/complete",
+            ):
+                perms = auth_service.check_node_access(
+                    user,
+                    node_id,
+                    require_write=True,
+                )
             elif clean_subpath in ("power/status", "power/schedule", "power/cancel"):
                 require_write = request.method != "GET"
                 perms = auth_service.check_node_access(
@@ -851,8 +862,9 @@ def create_gateway_app(
         if not user:
             await websocket.close(code=4401, reason="Unauthorized")
             return
-        if user.role != "admin":
-            await websocket.close(code=4403, reason="Admin privilege required for terminal")
+        raw_elevated = (websocket.query_params.get("elevated") or "").strip().lower()
+        if raw_elevated in ("1", "true", "yes") and user.role != "admin":
+            await websocket.close(code=4403, reason="Admin privilege required for elevated terminal")
             return
         try:
             perms = auth_service.check_node_access(user, node_id, require_write=True)

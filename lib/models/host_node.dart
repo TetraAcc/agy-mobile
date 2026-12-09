@@ -9,6 +9,7 @@ class HostNode {
   final String engine;
   final bool canWrite;
   final bool canDelete;
+  final bool terminalElevatedAvailable;
 
   const HostNode({
     required this.id,
@@ -21,6 +22,7 @@ class HostNode {
     this.engine = '',
     this.canWrite = false,
     this.canDelete = false,
+    this.terminalElevatedAvailable = false,
   });
 
   factory HostNode.fromJson(Map<String, dynamic> json) {
@@ -35,6 +37,7 @@ class HostNode {
       engine: json['engine']?.toString() ?? '',
       canWrite: json['can_write'] == true,
       canDelete: json['can_delete'] == true,
+      terminalElevatedAvailable: json['terminal_elevated_available'] == true,
     );
   }
 
@@ -48,6 +51,7 @@ class HostNode {
         'version': version,
         'can_write': canWrite,
         'can_delete': canDelete,
+        'terminal_elevated_available': terminalElevatedAvailable,
       };
 }
 

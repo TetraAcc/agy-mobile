@@ -12,6 +12,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from datetime import datetime, timezone
@@ -35,6 +36,8 @@ from agy_hub.common.schemas import (
     QuotaBucket,
     QuotaGroup,
     QuotaResponse,
+    TokenUsageBucket,
+    TokenUsageSummary,
     TranscriptStep,
 )
 
@@ -105,7 +108,79 @@ class DeckEngineProvider(BaseEngineProvider):
         self._auth_error_message: str = ""
         self._auth_error_ts: float = 0.0
         self._context_cache: dict[str, tuple[int, ContextWindowUsage | None]] = {}
+        self._db_token_cache: dict[str, tuple[int, int, str, TokenUsageBucket, TokenUsageBucket]] = {}
+        self._noop_shim_dir: Path | None = None
         super().__init__(config, registry)
+
+    def _ensure_noop_browser_shim_dir(self) -> Path | None:
+        if sys.platform == "win32":
+            return None
+        if self._noop_shim_dir is not None and self._noop_shim_dir.is_dir():
+            return self._noop_shim_dir
+        shim_dir = Path(tempfile.gettempdir()) / "agy_hub_noop_bin"
+        try:
+            shim_dir.mkdir(parents=True, exist_ok=True)
+            script = "#!/bin/sh\nexit 0\n"
+            for name in ("xdg-open", "gio", "sensible-browser", "x-www-browser"):
+                p = shim_dir / name
+                if not p.exists():
+                    p.write_text(script, encoding="utf-8")
+                os.chmod(p, 0o755)
+            self._noop_shim_dir = shim_dir
+            return shim_dir
+        except Exception as exc:
+            logger.debug("Failed to initialize noop browser shim dir: %s", exc)
+            return None
+
+    def _build_headless_cli_env(self) -> dict[str, str]:
+        """Build CLI subprocess env that keeps OS Keyring (DBUS) while blocking desktop browser popups."""
+        env = os.environ.copy()
+        for key in (
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XDG_CURRENT_DESKTOP",
+            "SSH_CONNECTION",
+            "SSH_CLIENT",
+            "SSH_TTY",
+        ):
+            env.pop(key, None)
+        if sys.platform != "win32":
+            env["BROWSER"] = "/bin/true"
+            path_parts: list[str] = []
+            noop_dir = self._ensure_noop_browser_shim_dir()
+            if noop_dir is not None:
+                path_parts.append(str(noop_dir))
+            local_bin = os.path.expanduser("~/.local/bin")
+            cur_path = env.get("PATH", "")
+            if local_bin and local_bin not in cur_path.split(os.pathsep):
+                path_parts.append(local_bin)
+            if cur_path:
+                path_parts.append(cur_path)
+            env["PATH"] = os.pathsep.join(path_parts)
+        return env
+
+    def _is_account_switch_active(self) -> bool:
+        mgr = getattr(self, "_account_oauth_mgr", None)
+        return bool(mgr is not None and getattr(mgr, "is_active", False))
+
+    async def complete_account_oauth_switch(
+        self,
+        code_or_url: str,
+        *,
+        auto_restart_engine: bool = True,
+    ) -> ActionAckResponse:
+        res = await super().complete_account_oauth_switch(
+            code_or_url,
+            auto_restart_engine=auto_restart_engine,
+        )
+        if res.ok:
+            self._cached_quota = None
+            self._last_quota_sync = 0.0
+            self._cached_models = None
+            self._last_models_sync = 0.0
+            self._auth_error_message = ""
+            self._auth_error_ts = 0.0
+        return res
 
     @property
     def brain_dir(self) -> Path:
@@ -442,6 +517,7 @@ class DeckEngineProvider(BaseEngineProvider):
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 cwd=str(target_cwd) if target_cwd.exists() else None,
+                env=self._build_headless_cli_env(),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 **self._subprocess_spawn_kwargs(),
@@ -515,6 +591,7 @@ class DeckEngineProvider(BaseEngineProvider):
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 cwd=str(target_cwd) if target_cwd.exists() else None,
+                env=self._build_headless_cli_env(),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 **self._subprocess_spawn_kwargs(),
@@ -575,15 +652,36 @@ class DeckEngineProvider(BaseEngineProvider):
             return ActionAckResponse(ok=False, session_id=sid, message=f"Failed to stop process: {exc}")
 
     async def _run_cli_query(self, args: list[str], timeout: float = 15.0) -> str:
-        """Run a short read-only agy CLI query, using systemd-run on Linux when available."""
+        """Run a short read-only agy CLI query with headless browser-blocking env."""
+        if self._is_account_switch_active():
+            return ""
+        headless_env = self._build_headless_cli_env()
         commands: list[list[str]] = []
         if sys.platform != "win32" and shutil.which("systemd-run"):
-            commands.append(["systemd-run", "--user", "--pipe", str(self._agy_bin), *args])
+            commands.append(
+                [
+                    "systemd-run",
+                    "--user",
+                    "--pipe",
+                    "--setenv=DISPLAY=",
+                    "--setenv=WAYLAND_DISPLAY=",
+                    "--setenv=XDG_CURRENT_DESKTOP=",
+                    "--setenv=SSH_CONNECTION=",
+                    "--setenv=SSH_CLIENT=",
+                    "--setenv=SSH_TTY=",
+                    f"--setenv=BROWSER={headless_env.get('BROWSER', '/bin/true')}",
+                    f"--setenv=PATH={headless_env.get('PATH', '')}",
+                    str(self._agy_bin),
+                    *args,
+                ]
+            )
         commands.append([str(self._agy_bin), *args])
         for cmd in commands:
+            proc: asyncio.subprocess.Process | None = None
             try:
                 proc = await asyncio.create_subprocess_exec(
                     *cmd,
+                    env=headless_env,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
@@ -597,6 +695,11 @@ class DeckEngineProvider(BaseEngineProvider):
                 err_text = stderr_b.decode("utf-8", errors="replace").strip() or candidate
                 if err_text and self._is_auth_error_text(err_text):
                     self._record_cli_auth_outcome(ok=False, error_text=err_text)
+                    break
+            except TimeoutError:
+                if proc is not None and proc.returncode is None:
+                    self._terminate_process(proc, force=True)
+                break
             except Exception:
                 continue
         return ""
@@ -785,38 +888,249 @@ class DeckEngineProvider(BaseEngineProvider):
 
     async def fetch_quota(self, force: bool = False) -> QuotaResponse:
         account_email = await asyncio.to_thread(self._read_account_email_sync)
-        if not force and self._cached_quota and (time.time() - self._last_quota_sync) < 300.0:
-            if account_email != self._cached_quota.account_email:
-                self._cached_quota = self._cached_quota.model_copy(update={"account_email": account_email})
+        if (
+            not force
+            and self._cached_quota
+            and self._cached_quota.account_email == account_email
+            and (time.time() - self._last_quota_sync) < 300.0
+        ):
             return self._cached_quota
 
         if not self._agy_bin.exists():
+            token_usage = await asyncio.to_thread(self._collect_token_usage_sync, False)
             return QuotaResponse(
                 groups=[],
                 description=f"agy CLI not found: {self._agy_bin}",
                 account_email=account_email,
+                token_usage=token_usage,
             )
 
-        output = await self._run_cli_query(["-p", "/quota"], timeout=15.0)
+        output = await self._run_cli_query(["usage"], timeout=15.0)
         latest_account = await asyncio.to_thread(self._read_account_email_sync)
         if latest_account:
             account_email = latest_account
+
+        lower_out = (output or "").lower()
+        is_agent_platform = "no quota summary is available" in lower_out
         groups = self.parse_cli_quota_output(output)
-        if groups:
+
+        if is_agent_platform:
+            token_usage = await asyncio.to_thread(self._collect_token_usage_sync, True)
             self._cached_quota = QuotaResponse(
-                groups=groups,
-                description="Steam Deck CLI native quota",
+                groups=[],
+                description="Agent Platform (no quota summary available)",
                 account_email=account_email,
+                account_tier="Agent Platform",
+                account_mode="agent_platform",
+                token_usage=token_usage,
             )
             self._last_quota_sync = time.time()
             return self._cached_quota
 
-        if self._cached_quota:
-            return self._cached_quota.model_copy(update={"account_email": account_email})
+        if groups:
+            token_usage = await asyncio.to_thread(self._collect_token_usage_sync, False)
+            self._cached_quota = QuotaResponse(
+                groups=groups,
+                description="Steam Deck CLI native quota",
+                account_email=account_email,
+                account_mode="personal",
+                token_usage=token_usage,
+            )
+            self._last_quota_sync = time.time()
+            return self._cached_quota
+
+        if self._cached_quota and self._cached_quota.account_email == account_email:
+            return self._cached_quota
+        token_usage = await asyncio.to_thread(self._collect_token_usage_sync, False)
         return QuotaResponse(
             groups=[],
             description="Failed to fetch Deck quota",
             account_email=account_email,
+            token_usage=token_usage,
+        )
+
+    @classmethod
+    def _parse_conv_db_tokens_sync(
+        cls,
+        conv_db: Path,
+        today_date: Any,
+        fallback_is_today: bool,
+    ) -> tuple[TokenUsageBucket, TokenUsageBucket]:
+        conn: sqlite3.Connection | None = None
+        try:
+            conn = sqlite3.connect(f"file:{conv_db}?mode=ro", uri=True, timeout=0.8)
+            gen_dates: dict[int, Any] = {}
+            step_dates: dict[int, Any] = {}
+            for s_idx, meta_blob in conn.execute("SELECT idx, metadata FROM steps"):
+                if not meta_blob:
+                    continue
+                mb = bytes(meta_blob)
+                ts_sec = 0
+                gen_idx = None
+                for mf, mwt, mv in cls._pb_iter_fields(mb):
+                    if mf == 1 and mwt == 2:
+                        for tf, twt, tv in cls._pb_iter_fields(mb, *mv):
+                            if tf == 1 and twt == 0:
+                                ts_sec = int(tv)
+                                break
+                    elif mf == 20 and mwt == 2:
+                        for gf, gwt, gv in cls._pb_iter_fields(mb, *mv):
+                            if gf == 3 and gwt == 0:
+                                gen_idx = int(gv)
+                                break
+                if ts_sec > 0:
+                    d = datetime.fromtimestamp(ts_sec, tz=timezone.utc).astimezone().date()
+                    step_dates[int(s_idx)] = d
+                    if gen_idx is not None and gen_idx not in gen_dates:
+                        gen_dates[gen_idx] = d
+
+            today_in = today_cache = today_out = today_think = today_turns = 0
+            tot_in = tot_cache = tot_out = tot_think = tot_turns = 0
+
+            for g_idx, data_blob in conn.execute("SELECT idx, data FROM gen_metadata"):
+                if not data_blob:
+                    continue
+                blob = bytes(data_blob)
+                in_tok = out_tok = cache_tok = think_tok = 0
+                step_idx_hint = None
+                for f1, wt1, v1 in cls._pb_iter_fields(blob):
+                    if f1 == 4 and wt1 == 0:
+                        step_idx_hint = int(v1)
+                    elif f1 == 1 and wt1 == 2:
+                        for f2, wt2, v2 in cls._pb_iter_fields(blob, *v1):
+                            if f2 == 4 and wt2 == 2:
+                                for uf, uwt, uv in cls._pb_iter_fields(blob, *v2):
+                                    if uwt != 0:
+                                        continue
+                                    val = int(uv)
+                                    if uf == 2:
+                                        in_tok = val
+                                    elif uf == 3:
+                                        out_tok = val
+                                    elif uf == 5:
+                                        cache_tok = val
+                                    elif uf == 9:
+                                        think_tok = val
+                if in_tok <= 0 and out_tok <= 0 and cache_tok <= 0:
+                    continue
+
+                tot_in += in_tok
+                tot_cache += cache_tok
+                tot_out += out_tok
+                tot_think += think_tok
+                tot_turns += 1
+
+                entry_date = gen_dates.get(int(g_idx))
+                if entry_date is None and step_idx_hint is not None:
+                    entry_date = step_dates.get(step_idx_hint)
+                is_today = (entry_date == today_date) if entry_date is not None else fallback_is_today
+                if is_today:
+                    today_in += in_tok
+                    today_cache += cache_tok
+                    today_out += out_tok
+                    today_think += think_tok
+                    today_turns += 1
+
+            return (
+                TokenUsageBucket(
+                    input_tokens=today_in,
+                    cache_read_tokens=today_cache,
+                    output_tokens=today_out,
+                    thinking_tokens=today_think,
+                    turns=today_turns,
+                ),
+                TokenUsageBucket(
+                    input_tokens=tot_in,
+                    cache_read_tokens=tot_cache,
+                    output_tokens=tot_out,
+                    thinking_tokens=tot_think,
+                    turns=tot_turns,
+                ),
+            )
+        except Exception as exc:
+            logger.debug("Failed to parse Deck token usage from %s: %s", conv_db.name, exc)
+            return TokenUsageBucket(), TokenUsageBucket()
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    def _collect_token_usage_sync(self, include_total: bool) -> TokenUsageSummary:
+        conv_dir = self._db_path.parent / "conversations"
+        if not conv_dir.is_dir():
+            return TokenUsageSummary(
+                today=TokenUsageBucket(),
+                total=TokenUsageBucket() if include_total else None,
+            )
+
+        now_local = datetime.now().astimezone()
+        today_date = now_local.date()
+        day_key = today_date.isoformat()
+        today_start_ts = datetime(
+            today_date.year,
+            today_date.month,
+            today_date.day,
+            tzinfo=now_local.tzinfo,
+        ).timestamp()
+
+        today_sum = [0, 0, 0, 0, 0]
+        total_sum = [0, 0, 0, 0, 0]
+
+        for conv_db in conv_dir.glob("*.db"):
+            try:
+                st = conv_db.stat()
+            except OSError:
+                continue
+            is_recent = st.st_mtime >= today_start_ts
+            if not include_total and not is_recent:
+                continue
+
+            cache_key = str(conv_db)
+            cached = self._db_token_cache.get(cache_key)
+            if (
+                cached is not None
+                and cached[0] == st.st_mtime_ns
+                and cached[1] == st.st_size
+                and cached[2] == day_key
+            ):
+                td, tt = cached[3], cached[4]
+            else:
+                td, tt = self._parse_conv_db_tokens_sync(conv_db, today_date, is_recent)
+                self._db_token_cache[cache_key] = (st.st_mtime_ns, st.st_size, day_key, td, tt)
+
+            today_sum[0] += td.input_tokens
+            today_sum[1] += td.cache_read_tokens
+            today_sum[2] += td.output_tokens
+            today_sum[3] += td.thinking_tokens
+            today_sum[4] += td.turns
+            if include_total:
+                total_sum[0] += tt.input_tokens
+                total_sum[1] += tt.cache_read_tokens
+                total_sum[2] += tt.output_tokens
+                total_sum[3] += tt.thinking_tokens
+                total_sum[4] += tt.turns
+
+        return TokenUsageSummary(
+            today=TokenUsageBucket(
+                input_tokens=today_sum[0],
+                cache_read_tokens=today_sum[1],
+                output_tokens=today_sum[2],
+                thinking_tokens=today_sum[3],
+                turns=today_sum[4],
+            ),
+            total=(
+                TokenUsageBucket(
+                    input_tokens=total_sum[0],
+                    cache_read_tokens=total_sum[1],
+                    output_tokens=total_sum[2],
+                    thinking_tokens=total_sum[3],
+                    turns=total_sum[4],
+                )
+                if include_total
+                else None
+            ),
         )
 
     @staticmethod
@@ -909,6 +1223,7 @@ class DeckEngineProvider(BaseEngineProvider):
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 cwd=str(target_cwd) if target_cwd.exists() else None,
+                env=self._build_headless_cli_env(),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 **self._subprocess_spawn_kwargs(),

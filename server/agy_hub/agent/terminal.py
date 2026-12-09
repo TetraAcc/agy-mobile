@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import ctypes
 import logging
 import os
 import shutil
@@ -24,7 +25,7 @@ class TerminalUnavailableError(RuntimeError):
 
 
 def _clamp_dimensions(cols: int, rows: int) -> tuple[int, int]:
-    return max(20, min(300, int(cols))), max(8, min(120, int(rows)))
+    return max(20, min(500, int(cols))), max(8, min(120, int(rows)))
 
 
 def _resolve_shell(platform_name: str) -> tuple[list[str], str]:
@@ -55,17 +56,70 @@ def _resolve_shell(platform_name: str) -> tuple[list[str], str]:
     return ["/bin/sh"], "sh"
 
 
+def _refresh_windows_path(current_path: str) -> str:
+    """Merge latest Machine + User PATH from Windows registry so newly installed CLIs (e.g. agy) work without rebooting Node Agent."""
+    entries: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw: str) -> None:
+        for seg in raw.split(os.pathsep):
+            clean = seg.strip()
+            if not clean:
+                continue
+            key = clean.lower().rstrip("\\")
+            if key and key not in seen:
+                seen.add(key)
+                entries.append(clean)
+
+    try:
+        import winreg  # type: ignore[import-not-found]
+
+        for root, subkey in (
+            (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+            (winreg.HKEY_CURRENT_USER, r"Environment"),
+        ):
+            try:
+                with winreg.OpenKey(root, subkey) as k:
+                    val, _ = winreg.QueryValueEx(k, "Path")
+                    if isinstance(val, str):
+                        _add(os.path.expandvars(val))
+            except OSError:
+                continue
+    except Exception:
+        pass
+
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app_data:
+        agy_bin = os.path.join(local_app_data, "agy", "bin")
+        if os.path.isdir(agy_bin):
+            _add(agy_bin)
+    _add(current_path)
+    return os.pathsep.join(entries) if entries else current_path
+
+
 def _build_pty_env() -> dict[str, str]:
     env = os.environ.copy()
     env.setdefault("TERM", "xterm-256color")
     env.setdefault("COLORTERM", "truecolor")
-    if sys.platform != "win32":
+    if sys.platform == "win32":
+        env["PATH"] = _refresh_windows_path(env.get("PATH", ""))
+    else:
         env.setdefault("LANG", "C.UTF-8")
         local_bin = os.path.expanduser("~/.local/bin")
         cur_path = env.get("PATH", "")
         if local_bin and local_bin not in cur_path.split(os.pathsep):
             env["PATH"] = f"{local_bin}{os.pathsep}{cur_path}" if cur_path else local_bin
     return env
+
+
+def is_windows_process_elevated() -> bool:
+    """Return True if the current Windows process holds administrator privileges."""
+    if sys.platform != "win32":
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
 
 
 class PtySession:
@@ -78,10 +132,18 @@ class PtySession:
         cols: int = 96,
         rows: int = 28,
         platform_name: str = "",
+        command_argv: list[str] | None = None,
+        extra_env: dict[str, str] | None = None,
+        unset_env: list[str] | set[str] | None = None,
+        elevated: bool = False,
     ) -> None:
         self.cwd = cwd if (cwd.exists() and cwd.is_dir()) else Path.home()
         self.cols, self.rows = _clamp_dimensions(cols, rows)
         self.platform_name = platform_name or ("windows" if sys.platform == "win32" else "linux")
+        self._command_argv = list(command_argv) if command_argv else None
+        self._extra_env = dict(extra_env) if extra_env else None
+        self._unset_env = {str(k) for k in unset_env if str(k)} if unset_env else set()
+        self._elevated = bool(elevated)
         self.shell_name = ""
         self._closed = False
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -116,8 +178,19 @@ class PtySession:
         import pty
         import termios
 
-        argv, shell_name = _resolve_shell(self.platform_name)
+        if self._command_argv:
+            argv = list(self._command_argv)
+            shell_name = Path(argv[0]).name
+        else:
+            argv, shell_name = _resolve_shell(self.platform_name)
+            if is_windows_process_elevated() and not self._elevated:
+                argv = [sys.executable, "-m", "agy_hub.agent.win_restricted_shell", *argv]
         self.shell_name = shell_name
+        env = _build_pty_env()
+        for key in self._unset_env:
+            env.pop(key, None)
+        if self._extra_env:
+            env.update(self._extra_env)
         master_fd, slave_fd = pty.openpty()
         try:
             winsize = struct.pack("HHHH", self.rows, self.cols, 0, 0)
@@ -129,7 +202,7 @@ class PtySession:
                 stdout=slave_fd,
                 stderr=slave_fd,
                 cwd=str(self.cwd),
-                env=_build_pty_env(),
+                env=env,
                 start_new_session=True,
                 close_fds=True,
             )
@@ -180,13 +253,26 @@ class PtySession:
                 "Windows 终端需要安装 pywinpty（请在后端 venv 中运行 pip install pywinpty）"
             ) from exc
 
-        argv, shell_name = _resolve_shell(self.platform_name)
+        if self._command_argv:
+            argv = list(self._command_argv)
+            shell_name = Path(argv[0]).name
+        else:
+            argv, shell_name = _resolve_shell(self.platform_name)
+            if is_windows_process_elevated() and not self._elevated:
+                argv = [sys.executable, "-m", "agy_hub.agent.win_restricted_shell", *argv]
         self.shell_name = shell_name
+        env = _build_pty_env()
+        if self._unset_env:
+            unset_lower = {k.lower() for k in self._unset_env}
+            for existing_key in [k for k in env if k.lower() in unset_lower]:
+                env.pop(existing_key, None)
+        if self._extra_env:
+            env.update(self._extra_env)
         try:
             proc = PtyProcess.spawn(
                 argv,
                 cwd=str(self.cwd),
-                env=_build_pty_env(),
+                env=env,
                 dimensions=(self.rows, self.cols),
             )
         except Exception as exc:

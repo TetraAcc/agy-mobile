@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_highlight/flutter_highlight.dart';
 import 'package:flutter_highlight/themes/atom-one-dark.dart';
 import 'package:flutter_highlight/themes/atom-one-light.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:highlight/highlight.dart' show Node, highlight;
 import 'package:markdown/markdown.dart' as md;
 
 import '../../core/theme/app_colors.dart';
@@ -52,6 +52,65 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
         backgroundColor: Colors.transparent,
       ),
     };
+  }
+
+  List<TextSpan> _convertHighlightNodes(
+    List<Node> nodes,
+    Map<String, TextStyle> theme,
+  ) {
+    final spans = <TextSpan>[];
+    var currentSpans = spans;
+    final stack = <List<TextSpan>>[];
+
+    void traverse(Node node) {
+      if (node.value != null) {
+        currentSpans.add(
+          node.className == null
+              ? TextSpan(text: node.value)
+              : TextSpan(text: node.value, style: theme[node.className!]),
+        );
+      } else if (node.children != null && node.children!.isNotEmpty) {
+        final tmp = <TextSpan>[];
+        currentSpans.add(TextSpan(children: tmp, style: theme[node.className!]));
+        stack.add(currentSpans);
+        currentSpans = tmp;
+        for (final child in node.children!) {
+          traverse(child);
+        }
+        currentSpans = stack.isEmpty ? spans : stack.removeLast();
+      }
+    }
+
+    for (final node in nodes) {
+      traverse(node);
+    }
+    return spans;
+  }
+
+  TextSpan _buildSelectableHighlightedSpan(TextStyle baseStyle) {
+    final theme = _buildSeamlessHighlightTheme();
+    final rootColor = theme['root']?.color ??
+        (widget.isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155));
+    final mergedStyle = baseStyle.copyWith(color: rootColor);
+    final normalizedCode = widget.code.replaceAll('\t', '  ');
+    try {
+      final lang = widget.language.trim().toLowerCase();
+      final result = highlight.parse(
+        normalizedCode,
+        language: lang.isEmpty ? null : lang,
+        autoDetection: lang.isEmpty,
+      );
+      final nodes = result.nodes;
+      if (nodes != null && nodes.isNotEmpty) {
+        return TextSpan(
+          style: mergedStyle,
+          children: _convertHighlightNodes(nodes, theme),
+        );
+      }
+    } catch (_) {
+      // Unknown language fallback: plain selectable text with base style.
+    }
+    return TextSpan(text: normalizedCode, style: mergedStyle);
   }
 
   @override
@@ -164,13 +223,12 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
                             ),
                           ),
                         )
-                      : HighlightView(
-                          widget.code,
-                          language: widget.language.toLowerCase(),
-                          theme: _buildSeamlessHighlightTheme(),
+                      : Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          textStyle: codeTextStyle.copyWith(
-                            fontSize: MediaQuery.textScalerOf(context).scale(12.5),
+                          child: SelectableText.rich(
+                            _buildSelectableHighlightedSpan(
+                              codeTextStyle.copyWith(fontSize: 12.5),
+                            ),
                           ),
                         ),
                 ),

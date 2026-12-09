@@ -10,8 +10,10 @@ import os
 import re
 import shutil
 import socket
+import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -49,6 +51,8 @@ from agy_hub.common.schemas import (
     RevertPreviewFile,
     RevertPreviewResponse,
     RevertSessionResponse,
+    TokenUsageBucket,
+    TokenUsageSummary,
     ToolApprovalItem,
 )
 
@@ -163,6 +167,7 @@ class WindowsEngineProvider(BaseEngineProvider):
         self._last_models_sync: float = 0.0
         self._context_gm_offsets: dict[str, int] = {}
         self._context_cache: dict[str, tuple[float, ContextWindowUsage | None]] = {}
+        self._session_token_cache: dict[str, dict[str, Any]] = {}
         super().__init__(config, registry)
 
     @property
@@ -897,6 +902,7 @@ class WindowsEngineProvider(BaseEngineProvider):
 
         account_email = ""
         account_tier = ""
+        account_mode = "personal"
         if isinstance(status_res, dict):
             user_status = status_res.get("userStatus")
             if isinstance(user_status, dict):
@@ -904,6 +910,16 @@ class WindowsEngineProvider(BaseEngineProvider):
                 tier_obj = user_status.get("userTier")
                 if isinstance(tier_obj, dict):
                     account_tier = str(tier_obj.get("name") or "").strip()
+                    tier_id = str(tier_obj.get("id") or "").strip().lower()
+                    uses_gcp_tos = bool(tier_obj.get("usesGcpTos"))
+                    if (
+                        tier_id == "agy-business-paygo-tier"
+                        or "agent platform" in account_tier.lower()
+                        or uses_gcp_tos
+                    ):
+                        account_mode = "agent_platform"
+
+        token_usage = await self._collect_token_usage(include_total=(account_mode == "agent_platform"))
 
         if isinstance(quota_res, Exception):
             return QuotaResponse(
@@ -911,6 +927,8 @@ class WindowsEngineProvider(BaseEngineProvider):
                 description=f"Failed to retrieve Windows quota: {quota_res}",
                 account_email=account_email,
                 account_tier=account_tier,
+                account_mode=account_mode,
+                token_usage=token_usage,
             )
 
         data = quota_res
@@ -920,6 +938,8 @@ class WindowsEngineProvider(BaseEngineProvider):
                 description="Antigravity LanguageServer is not running",
                 account_email=account_email,
                 account_tier=account_tier,
+                account_mode=account_mode,
+                token_usage=token_usage,
             )
 
         raw_groups = data.get("response", {}).get("groups", [])
@@ -956,6 +976,219 @@ class WindowsEngineProvider(BaseEngineProvider):
             description="Windows Antigravity native quota",
             account_email=account_email,
             account_tier=account_tier,
+            account_mode=account_mode,
+            token_usage=token_usage,
+        )
+
+    @staticmethod
+    def _parse_iso_local_date(raw_ts: Any) -> Any:
+        text = str(raw_ts or "").strip()
+        if not text:
+            return None
+        try:
+            if text.endswith("Z"):
+                text = text[:-1] + "+00:00"
+            if "." in text:
+                head, tail = text.split(".", 1)
+                tz_idx = max(tail.find("+"), tail.find("-"))
+                if tz_idx != -1:
+                    frac = tail[:tz_idx][:6]
+                    tz = tail[tz_idx:]
+                    text = f"{head}.{frac}{tz}"
+                else:
+                    text = f"{head}.{tail[:6]}"
+            dt = datetime.fromisoformat(text)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone().date()
+        except Exception:
+            return None
+
+    async def _summarize_session_tokens(
+        self,
+        sid: str,
+        last_modified: str,
+        today_date: Any,
+        *,
+        sem: asyncio.Semaphore,
+    ) -> tuple[TokenUsageBucket, TokenUsageBucket]:
+        day_key = today_date.isoformat()
+        cached = self._session_token_cache.get(sid)
+        if cached and cached.get("modified") == last_modified and cached.get("day_key") == day_key:
+            return cached["today"], cached["total"]
+
+        fallback_date = self._parse_iso_local_date(last_modified)
+        is_modified_today = fallback_date == today_date
+
+        async with sem:
+            if is_modified_today:
+                gm_res, steps_res = await asyncio.gather(
+                    self._rpc_post("GetCascadeTrajectoryGeneratorMetadata", {"cascadeId": sid}, timeout=8.0),
+                    self._fetch_trajectory_steps(sid, tail_count=200, force_full=False),
+                    return_exceptions=True,
+                )
+            else:
+                gm_res = await self._rpc_post(
+                    "GetCascadeTrajectoryGeneratorMetadata", {"cascadeId": sid}, timeout=8.0
+                )
+                steps_res = None
+
+        gm_list = gm_res.get("generatorMetadata", []) if isinstance(gm_res, dict) else []
+        step_dates: dict[int, Any] = {}
+        if isinstance(steps_res, tuple) and len(steps_res) == 3:
+            _traj_id, base_offset, steps = steps_res
+            if isinstance(steps, list):
+                for idx, step in enumerate(steps):
+                    if not isinstance(step, dict):
+                        continue
+                    meta = step.get("metadata")
+                    if isinstance(meta, dict):
+                        d = self._parse_iso_local_date(meta.get("createdAt"))
+                        if d is not None:
+                            step_dates[int(base_offset) + idx] = d
+
+        today_in = today_cache = today_out = today_think = today_turns = 0
+        tot_in = tot_cache = tot_out = tot_think = tot_turns = 0
+
+        if isinstance(gm_list, list):
+            for entry in gm_list:
+                if not isinstance(entry, dict):
+                    continue
+                cm = entry.get("chatModel")
+                if not isinstance(cm, dict):
+                    continue
+                usage = cm.get("usage")
+                if not isinstance(usage, dict):
+                    continue
+                in_tok = self._safe_int(usage.get("inputTokens"))
+                out_tok = self._safe_int(usage.get("outputTokens"))
+                cache_tok = self._safe_int(usage.get("cacheReadTokens"))
+                think_tok = self._safe_int(usage.get("thinkingOutputTokens"))
+                if in_tok <= 0 and out_tok <= 0 and cache_tok <= 0:
+                    continue
+
+                tot_in += in_tok
+                tot_cache += cache_tok
+                tot_out += out_tok
+                tot_think += think_tok
+                tot_turns += 1
+
+                if not is_modified_today:
+                    continue
+
+                entry_date = None
+                step_indices = entry.get("stepIndices")
+                if isinstance(step_indices, list):
+                    for s_idx in step_indices:
+                        if s_idx is None:
+                            continue
+                        d = step_dates.get(self._safe_int(s_idx))
+                        if d is not None:
+                            entry_date = d
+                            break
+                if entry_date is None:
+                    entry_date = fallback_date
+
+                if entry_date == today_date:
+                    today_in += in_tok
+                    today_cache += cache_tok
+                    today_out += out_tok
+                    today_think += think_tok
+                    today_turns += 1
+
+        today_bucket = TokenUsageBucket(
+            input_tokens=today_in,
+            cache_read_tokens=today_cache,
+            output_tokens=today_out,
+            thinking_tokens=today_think,
+            turns=today_turns,
+        )
+        total_bucket = TokenUsageBucket(
+            input_tokens=tot_in,
+            cache_read_tokens=tot_cache,
+            output_tokens=tot_out,
+            thinking_tokens=tot_think,
+            turns=tot_turns,
+        )
+        self._session_token_cache[sid] = {
+            "modified": last_modified,
+            "day_key": day_key,
+            "today": today_bucket,
+            "total": total_bucket,
+        }
+        return today_bucket, total_bucket
+
+    async def _collect_token_usage(self, *, include_total: bool) -> TokenUsageSummary | None:
+        try:
+            res = await self._rpc_post("GetAllCascadeTrajectories", {}, timeout=5.0)
+        except Exception as exc:
+            logger.debug("GetAllCascadeTrajectories failed during token aggregation: %s", exc)
+            return None
+        summaries = (res or {}).get("trajectorySummaries", {})
+        if not isinstance(summaries, dict):
+            return None
+
+        today_date = datetime.now().astimezone().date()
+        targets: list[tuple[str, str]] = []
+        for sid, info in summaries.items():
+            if not isinstance(info, dict):
+                continue
+            modified = str(info.get("lastModifiedTime") or "")
+            if include_total or self._parse_iso_local_date(modified) == today_date:
+                targets.append((str(sid), modified))
+
+        if not targets:
+            return TokenUsageSummary(
+                today=TokenUsageBucket(),
+                total=TokenUsageBucket() if include_total else None,
+            )
+
+        sem = asyncio.Semaphore(4)
+        results = await asyncio.gather(
+            *(
+                self._summarize_session_tokens(sid, modified, today_date, sem=sem)
+                for sid, modified in targets
+            ),
+            return_exceptions=True,
+        )
+
+        today_sum = [0, 0, 0, 0, 0]
+        total_sum = [0, 0, 0, 0, 0]
+        for item in results:
+            if isinstance(item, Exception):
+                continue
+            td, tt = item
+            today_sum[0] += td.input_tokens
+            today_sum[1] += td.cache_read_tokens
+            today_sum[2] += td.output_tokens
+            today_sum[3] += td.thinking_tokens
+            today_sum[4] += td.turns
+            if include_total:
+                total_sum[0] += tt.input_tokens
+                total_sum[1] += tt.cache_read_tokens
+                total_sum[2] += tt.output_tokens
+                total_sum[3] += tt.thinking_tokens
+                total_sum[4] += tt.turns
+
+        return TokenUsageSummary(
+            today=TokenUsageBucket(
+                input_tokens=today_sum[0],
+                cache_read_tokens=today_sum[1],
+                output_tokens=today_sum[2],
+                thinking_tokens=today_sum[3],
+                turns=today_sum[4],
+            ),
+            total=(
+                TokenUsageBucket(
+                    input_tokens=total_sum[0],
+                    cache_read_tokens=total_sum[1],
+                    output_tokens=total_sum[2],
+                    thinking_tokens=total_sum[3],
+                    turns=total_sum[4],
+                )
+                if include_total
+                else None
+            ),
         )
 
     @staticmethod
@@ -1861,6 +2094,103 @@ class WindowsEngineProvider(BaseEngineProvider):
         except Exception as exc:
             detail = self._extract_rpc_error_detail(exc) if hasattr(self, "_extract_rpc_error_detail") else str(exc)
             return ActionAckResponse(ok=False, message=f"完成授权失败: {detail}")
+
+    @staticmethod
+    def _discover_antigravity_desktop_exe() -> Path | None:
+        if sys.platform != "win32":
+            return None
+        candidates: list[Path] = []
+        local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+        if local_app_data:
+            candidates.append(Path(local_app_data) / "Programs" / "antigravity" / "Antigravity.exe")
+        candidates.append(Path.home() / "AppData" / "Local" / "Programs" / "antigravity" / "Antigravity.exe")
+        for cand in candidates:
+            if cand.is_file():
+                return cand
+        return None
+
+    async def restart_engine_app(self) -> ActionAckResponse:
+        """Gracefully restart Antigravity desktop app on Windows so newly switched account takes effect."""
+        if sys.platform != "win32":
+            return ActionAckResponse(ok=False, message="仅 Windows 桌面端节点支持远程重启 IDE")
+
+        exe_path = self._discover_antigravity_desktop_exe()
+        if exe_path is None:
+            return ActionAckResponse(ok=False, message="未在默认安装目录找到 Antigravity.exe")
+
+        def _is_antigravity_running() -> bool:
+            probe = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq Antigravity.exe", "/NH"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=5,
+            )
+            return "antigravity.exe" in (probe.stdout or "").lower()
+
+        def _stop_and_launch() -> None:
+            # 1. Kill entire Antigravity process tree so Electron single-instance lock is released cleanly.
+            subprocess.run(
+                ["taskkill", "/IM", "Antigravity.exe", "/T", "/F"],
+                capture_output=True,
+                check=False,
+                timeout=10,
+            )
+            wait_exit = time.monotonic() + 6.0
+            while time.monotonic() < wait_exit and _is_antigravity_running():
+                time.sleep(0.4)
+            time.sleep(0.8)
+
+            # 2. Launch via Windows Explorer shell so Electron starts in the interactive desktop
+            #    session with normal window visibility (identical to double-clicking the app icon),
+            #    instead of inheriting hidden PowerShell / DETACHED_PROCESS attributes.
+            try:
+                subprocess.Popen(
+                    ["explorer.exe", str(exe_path)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                )
+            except Exception:
+                os.startfile(str(exe_path))  # type: ignore[attr-defined]
+
+            # 3. Verify a fresh Antigravity.exe process actually spawned.
+            wait_spawn = time.monotonic() + 6.0
+            while time.monotonic() < wait_spawn:
+                if _is_antigravity_running():
+                    return
+                time.sleep(0.4)
+            # Fallback direct launch via os.startfile if explorer.exe didn't spawn it.
+            os.startfile(str(exe_path))  # type: ignore[attr-defined]
+
+        try:
+            await asyncio.to_thread(_stop_and_launch)
+        except Exception as exc:
+            return ActionAckResponse(ok=False, message=f"重启 Antigravity 桌面端失败: {exc}")
+
+        # Clear cached hub discovery & model catalog so the next probe discovers the fresh language server.
+        self._hub_cache = None
+        self._hub_cache_ts = 0.0
+        self._model_catalog_cache = None
+        self._last_models_sync = 0.0
+
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            await asyncio.sleep(1.2)
+            try:
+                alive, _, _ = await self.get_engine_health_detail()
+                if alive:
+                    return ActionAckResponse(
+                        ok=True,
+                        message="已重启 Antigravity 桌面端并重新连接就绪",
+                    )
+            except Exception:
+                continue
+
+        return ActionAckResponse(
+            ok=True,
+            message="已拉起 Antigravity 桌面端，服务仍在初始化中，请稍候几秒刷新配额",
+        )
 
 
 IdeEngineProvider = WindowsEngineProvider

@@ -97,15 +97,15 @@ def test_agent_terminal_real_pty_roundtrip_resize_and_cleanup(tmp_agent_env: dic
         assert app.state.terminal_manager.active_count == 0
 
 
-def test_gateway_terminal_ws_requires_admin_role(tmp_path) -> None:
+def test_gateway_terminal_ws_requires_write_permission(tmp_path) -> None:
     db = HubDatabase(tmp_path / "gw.db")
     db.create_user(
-        username="member",
-        password="member-password-123",
-        display_name="Member",
+        username="viewer",
+        password="viewer-password-123",
+        display_name="Viewer",
         role="member",
         default_node="win",
-        grants=[UserPermissionGrant(node_id="win", can_write=True, can_delete=False)],
+        grants=[UserPermissionGrant(node_id="win", can_write=False, can_delete=False)],
     )
     cfg = GatewayConfig(
         db_path=str(tmp_path / "gw.db"),
@@ -118,7 +118,7 @@ def test_gateway_terminal_ws_requires_admin_role(tmp_path) -> None:
     with TestClient(app) as client:
         login = client.post(
             "/api/v2/auth/login",
-            json={"username": "member", "password": "member-password-123"},
+            json={"username": "viewer", "password": "viewer-password-123"},
         )
         assert login.status_code == 200
         token = login.json()["tokens"]["access_token"]

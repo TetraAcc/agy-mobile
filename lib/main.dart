@@ -10,7 +10,7 @@ import 'core/theme/app_colors.dart';
 import 'core/theme/theme_provider.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/login_screen.dart';
-import 'features/hub/home_screen.dart';
+import 'features/hub/split_workspace_host.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -221,7 +221,7 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
           final Widget screen = switch (authState.status) {
             AuthStatus.checking => const _AuthCheckingView(key: ValueKey('auth_checking')),
             AuthStatus.unauthenticated => const LoginScreen(key: ValueKey('login_screen')),
-            AuthStatus.authenticated => HomeScreen(
+            AuthStatus.authenticated => SplitWorkspaceHost(
                 key: ValueKey('home_${authState.user!.username}'),
                 user: authState.user!,
               ),

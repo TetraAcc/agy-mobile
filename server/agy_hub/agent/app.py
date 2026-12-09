@@ -29,12 +29,14 @@ from agy_hub.agent.power import NodePowerManager
 from agy_hub.agent.providers.base import BaseEngineProvider, InvalidSessionIdError
 from agy_hub.agent.providers.deck import CliEngineProvider
 from agy_hub.agent.providers.windows import IdeEngineProvider
-from agy_hub.agent.terminal import PtySession, TerminalManager, TerminalUnavailableError
+from agy_hub.agent.terminal import PtySession, TerminalManager, TerminalUnavailableError, is_windows_process_elevated
 from agy_hub.agent.updater import NodeSelfUpdater
 from agy_hub.agent.watcher import SessionEventHub
 from agy_hub.common.office_preview import OfficePreviewError, extract_office_preview_markdown
 from agy_hub.common.sandbox import BinaryFileError, RootRegistry, SandboxError, is_sensitive_path
 from agy_hub.common.schemas import (
+    AccountOAuthCompleteRequest,
+    AccountOAuthRelayRequest,
     ActionAckResponse,
     ApprovalDecisionRequest,
     ApprovalDecisionResponse,
@@ -160,6 +162,7 @@ def create_agent_app(
             "engine_alive": engine_alive,
             "engine_status": engine_status,
             "engine_message": engine_message,
+            "terminal_elevated_available": is_windows_process_elevated(),
             "time": time.time(),
         }
 
@@ -998,6 +1001,35 @@ def create_agent_app(
             state=payload.state,
         )
 
+    @app.post("/agent/account/oauth/start", response_model=RemoteOAuthStartResponse)
+    async def start_account_oauth_switch(
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> RemoteOAuthStartResponse:
+        return await engine_provider.start_account_oauth_switch()
+
+    @app.post("/agent/account/oauth/complete", response_model=ActionAckResponse)
+    async def complete_account_oauth_switch(
+        payload: AccountOAuthCompleteRequest,
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> ActionAckResponse:
+        return await engine_provider.complete_account_oauth_switch(
+            payload.code_or_url,
+            auto_restart_engine=payload.auto_restart_engine,
+        )
+
+    @app.post("/agent/account/oauth/relay", response_model=ActionAckResponse)
+    async def relay_account_oauth_callback(
+        payload: AccountOAuthRelayRequest,
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> ActionAckResponse:
+        return await engine_provider.relay_local_oauth_callback(payload.callback_url)
+
+    @app.post("/agent/engine/restart", response_model=ActionAckResponse)
+    async def restart_engine_app(
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> ActionAckResponse:
+        return await engine_provider.restart_engine_app()
+
     @app.websocket("/agent/ws/events")
     async def ws_events(websocket: WebSocket) -> None:
         caller = verify_ws_gateway_signature(websocket, config.internal_secret)
@@ -1074,6 +1106,11 @@ def create_agent_app(
             rows = 28
 
         raw_cwd = (qp.get("cwd") or "").strip()
+        raw_elevated = (qp.get("elevated") or "").strip().lower()
+        want_elevated = raw_elevated in ("1", "true", "yes")
+        if want_elevated and caller.role != "admin":
+            await websocket.close(code=4403, reason="Admin privilege required for elevated terminal")
+            return
         target_cwd = engine_provider.default_workspace
         if raw_cwd:
             cand = Path(os.path.expanduser(raw_cwd))
@@ -1089,6 +1126,7 @@ def create_agent_app(
             cols=cols,
             rows=rows,
             platform_name=terminal_platform,
+            elevated=want_elevated and caller.role == "admin",
         )
         out_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=256)
         loop = asyncio.get_running_loop()

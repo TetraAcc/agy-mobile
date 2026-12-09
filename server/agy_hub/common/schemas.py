@@ -79,6 +79,7 @@ class NodeStatus(BaseModel):
     is_local: bool = False
     last_seen: float = 0.0
     version: str = ""
+    terminal_elevated_available: bool = False
     can_write: bool = False
     can_delete: bool = False
     engine: str = ""
@@ -612,11 +613,26 @@ class QuotaGroup(BaseModel):
     buckets: list[QuotaBucket] = Field(default_factory=list)
 
 
+class TokenUsageBucket(BaseModel):
+    input_tokens: int = 0
+    cache_read_tokens: int = 0
+    output_tokens: int = 0
+    thinking_tokens: int = 0
+    turns: int = 0
+
+
+class TokenUsageSummary(BaseModel):
+    today: TokenUsageBucket | None = None
+    total: TokenUsageBucket | None = None
+
+
 class QuotaResponse(BaseModel):
     groups: list[QuotaGroup] = Field(default_factory=list)
     description: str = ""
     account_email: str = ""
     account_tier: str = ""
+    account_mode: str = ""
+    token_usage: TokenUsageSummary | None = None
 
 
 class ModelOption(BaseModel):
@@ -679,7 +695,7 @@ class RemoteOAuthStartResponse(BaseModel):
     ok: bool = False
     auth_url: str = ""
     mode: str = "paste"  # paste | localhost_callback
-    resolved_target_type: Literal["mcp", "plugin"] = "mcp"
+    resolved_target_type: Literal["mcp", "plugin", "account"] = "mcp"
     resolved_name: str = ""
     message: str = ""
 
@@ -689,6 +705,15 @@ class RemoteOAuthCompleteRequest(BaseModel):
     name: str = Field(..., min_length=1)
     code_or_url: str = Field(..., min_length=1)
     state: str = ""
+
+
+class AccountOAuthRelayRequest(BaseModel):
+    callback_url: str = Field(..., min_length=1)
+
+
+class AccountOAuthCompleteRequest(BaseModel):
+    code_or_url: str = Field(..., min_length=1)
+    auto_restart_engine: bool = True
 
 
 class ModelsResponse(BaseModel):
