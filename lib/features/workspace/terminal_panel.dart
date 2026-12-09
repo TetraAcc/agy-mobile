@@ -10,6 +10,7 @@ import 'package:xterm/xterm.dart';
 
 import '../../core/config/server_config.dart';
 import '../../core/network/token_store.dart';
+import '../../core/platform/platform_bridge.dart';
 import '../../core/realtime/ws_connector.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
@@ -29,6 +30,12 @@ class TerminalPanel extends StatefulWidget {
   final VoidCallback? onClose;
   final ValueChanged<bool>? onConnectionChanged;
   final WebSocketConnectFn? wsConnectOverride;
+  final bool accountSwitchMode;
+  final bool isIdeEngine;
+  final Future<(bool ok, String message)> Function(String callbackUrl)? onRelayOAuthCallback;
+  final Future<(bool ok, String message)> Function()? onRestartEngine;
+  final VoidCallback? onAccountSwitched;
+  final bool canElevate;
 
   const TerminalPanel({
     super.key,
@@ -45,6 +52,12 @@ class TerminalPanel extends StatefulWidget {
     this.onClose,
     this.onConnectionChanged,
     this.wsConnectOverride,
+    this.accountSwitchMode = false,
+    this.isIdeEngine = false,
+    this.onRelayOAuthCallback,
+    this.onRestartEngine,
+    this.onAccountSwitched,
+    this.canElevate = false,
   });
 
   static const Map<String, String> _shiftSymbolMap = {
@@ -235,11 +248,15 @@ class _TerminalPanelState extends State<TerminalPanel> {
   bool _disposed = false;
   String _shellName = '';
   String _platformName = '';
+  bool _elevatedMode = false;
   String _cwdDisplay = '';
   String _statusError = '';
   int _cols = 90;
   int _rows = 28;
   bool _retriedAuthOnce = false;
+  bool _autoStartedAccountSwitch = false;
+  bool _isRestartingEngine = false;
+  bool _isRelayingCallback = false;
   bool _monoFontLoaded = FontLoaderService.isLoaded(AppFonts.mono);
   bool _showFullKeyboard = false;
   bool _ctrlActive = false;
@@ -336,8 +353,17 @@ class _TerminalPanelState extends State<TerminalPanel> {
       'cols': '$_cols',
       'rows': '$_rows',
       if (widget.initialCwd.trim().isNotEmpty) 'cwd': widget.initialCwd.trim(),
+      if (widget.canElevate && _elevatedMode) 'elevated': '1',
     };
     return Uri.parse('$wsBase/ws/v2/nodes/${widget.nodeId}/terminal').replace(queryParameters: query);
+  }
+
+  void _toggleElevatedMode() {
+    if (!widget.canElevate) return;
+    setState(() {
+      _elevatedMode = !_elevatedMode;
+    });
+    _reconnect();
   }
 
   Future<void> _connect() async {
@@ -483,6 +509,14 @@ class _TerminalPanelState extends State<TerminalPanel> {
         _notifyConnectionChanged(true);
         // Sync actual xterm grid dimensions once ready
         _sendJson({'type': 'resize', 'cols': _cols, 'rows': _rows});
+        if (widget.accountSwitchMode && !_autoStartedAccountSwitch) {
+          _autoStartedAccountSwitch = true;
+          Future<void>.delayed(const Duration(milliseconds: 350), () {
+            if (!_disposed && _connected) {
+              _sendQuickBytes('agy\r');
+            }
+          });
+        }
       } else if (type == 'output') {
         final data = decoded['data']?.toString() ?? '';
         if (data.isNotEmpty) {
@@ -607,12 +641,452 @@ class _TerminalPanelState extends State<TerminalPanel> {
     _sendQuickBytes('agy --conversation=$sid\r');
   }
 
+  Future<void> _showRelayCallbackDialog() async {
+    final relayFn = widget.onRelayOAuthCallback;
+    if (relayFn == null) return;
+    final ctrl = TextEditingController();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final submitted = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: isDark ? const Color(0xFF181920) : Colors.white,
+        title: const Text('转发官方 OAuth 回调链接', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '在手机/平板浏览器完成 Google 登录后，页面跳转到 localhost 会提示无法访问。复制地址栏里的完整链接（http://localhost:...）粘贴到下方即可完成本机回调：',
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.45,
+                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              maxLines: 3,
+              minLines: 1,
+              style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace'),
+              decoration: InputDecoration(
+                hintText: 'http://localhost:xxxxx/callback?code=...',
+                isDense: true,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('转发完成登录'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (submitted == null || submitted.isEmpty || !mounted) return;
+    setState(() => _isRelayingCallback = true);
+    try {
+      final (ok, msg) = await relayFn(submitted);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg.isNotEmpty ? msg : (ok ? '回调已转发' : '回调转发失败')),
+          backgroundColor: ok ? null : AppColors.statusRed(isDark),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      if (ok && !widget.isIdeEngine) {
+        widget.onAccountSwitched?.call();
+      }
+    } finally {
+      if (mounted) setState(() => _isRelayingCallback = false);
+    }
+  }
+
+  Future<void> _handleRestartEngineFromGuide() async {
+    final restartFn = widget.onRestartEngine;
+    if (restartFn == null) {
+      widget.onAccountSwitched?.call();
+      return;
+    }
+    setState(() => _isRestartingEngine = true);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    try {
+      final (ok, msg) = await restartFn();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg.isNotEmpty ? msg : (ok ? '已重启桌面端' : '重启失败')),
+          backgroundColor: ok ? null : AppColors.statusRed(isDark),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 3),
+        ),
+      );
+      if (ok) {
+        widget.onAccountSwitched?.call();
+      }
+    } finally {
+      if (mounted) setState(() => _isRestartingEngine = false);
+    }
+  }
+
+  Widget _buildAccountSwitchGuideBar(bool isDark, Color primary, Color borderColor) {
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: primary.withValues(alpha: isDark ? 0.10 : 0.06),
+        border: Border(bottom: BorderSide(color: borderColor)),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            Icon(Icons.switch_account_rounded, size: 14, color: primary),
+            const SizedBox(width: 6),
+            Text(
+              '官方切号：',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: textSecondary),
+            ),
+            const SizedBox(width: 6),
+            OutlinedButton.icon(
+              onPressed: _connected ? () => _sendQuickBytes('/logout\r') : null,
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: const Icon(Icons.logout_rounded, size: 13),
+              label: const Text('1. /logout', style: TextStyle(fontSize: 11.5)),
+            ),
+            const SizedBox(width: 6),
+            OutlinedButton.icon(
+              onPressed: _handleCopyOrSelectText,
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: const Icon(Icons.link_rounded, size: 13),
+              label: const Text('打开登录链接', style: TextStyle(fontSize: 11.5)),
+            ),
+            if (widget.onRelayOAuthCallback != null) ...[
+              const SizedBox(width: 6),
+              OutlinedButton.icon(
+                onPressed: _isRelayingCallback ? null : _showRelayCallbackDialog,
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: _isRelayingCallback
+                    ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.8))
+                    : const Icon(Icons.send_rounded, size: 13),
+                label: const Text('2. 转发回调', style: TextStyle(fontSize: 11.5)),
+              ),
+            ],
+            const SizedBox(width: 6),
+            FilledButton.tonalIcon(
+              key: const ValueKey('terminal_restart_engine_btn'),
+              onPressed: _isRestartingEngine ? null : _handleRestartEngineFromGuide,
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: _isRestartingEngine
+                  ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.8))
+                  : Icon(widget.isIdeEngine ? Icons.restart_alt_rounded : Icons.check_circle_outline_rounded, size: 14),
+              label: Text(
+                widget.isIdeEngine
+                    ? (_isRestartingEngine ? '正在重启 IDE...' : '3. 重启 IDE 并刷新')
+                    : '3. 刷新配额',
+                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _pasteFromClipboard() async {
     final clip = await Clipboard.getData(Clipboard.kTextPlain);
     final text = clip?.text ?? '';
     if (text.isNotEmpty) {
       _sendQuickBytes(text);
     }
+  }
+
+  String _extractBufferPlainText() {
+    try {
+      final raw = _terminal.buffer.getText();
+      final lines = raw.split('\n').map((l) => l.trimRight()).toList();
+      while (lines.isNotEmpty && lines.last.isEmpty) {
+        lines.removeLast();
+      }
+      while (lines.isNotEmpty && lines.first.isEmpty) {
+        lines.removeAt(0);
+      }
+      return lines.join('\n');
+    } catch (_) {
+      return '';
+    }
+  }
+
+  List<String> _extractUrlsFromText(String text) {
+    final matches = RegExp(r'https?://[^\s<>"\x27\]\)]+').allMatches(text);
+    final seen = <String>{};
+    final out = <String>[];
+    for (final m in matches) {
+      var u = m.group(0) ?? '';
+      while (u.isNotEmpty && '.,;:!?'.contains(u[u.length - 1])) {
+        u = u.substring(0, u.length - 1);
+      }
+      if (u.isNotEmpty && seen.add(u)) {
+        out.add(u);
+      }
+    }
+    return out;
+  }
+
+  Future<void> _handleCopyOrSelectText() async {
+    final sel = _termController.selection;
+    if (sel != null) {
+      final selectedText = _terminal.buffer.getText(sel).trimRight();
+      if (selectedText.isNotEmpty) {
+        await Clipboard.setData(ClipboardData(text: selectedText));
+        _termController.clearSelection();
+        HapticFeedback.lightImpact();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('已复制终端选中内容'),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+        return;
+      }
+    }
+
+    final text = _extractBufferPlainText();
+    if (text.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('当前终端暂无可复制的输出'),
+            behavior: SnackBarBehavior.floating,
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+      return;
+    }
+
+    final urls = _extractUrlsFromText(text);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primary = Theme.of(context).colorScheme.primary;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final scrollCtrl = ScrollController();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isDark ? const Color(0xFF121318) : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (scrollCtrl.hasClients) {
+            scrollCtrl.jumpTo(scrollCtrl.position.maxScrollExtent);
+          }
+        });
+        return SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(ctx).height * 0.72,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 10, 8),
+                  child: Row(
+                    children: [
+                      Icon(Icons.content_copy_rounded, size: 17, color: primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '终端文本选择与复制',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: textPrimary,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () async {
+                          await Clipboard.setData(ClipboardData(text: text));
+                          if (ctx.mounted) {
+                            Navigator.of(ctx).pop();
+                          }
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('已复制终端全部输出'),
+                                behavior: SnackBarBehavior.floating,
+                                duration: Duration(seconds: 2),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.copy_all_rounded, size: 16),
+                        label: const Text('复制全部'),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.close_rounded, size: 19, color: textSecondary),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                ),
+                if (urls.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                    decoration: BoxDecoration(
+                      border: Border(bottom: BorderSide(color: borderColor, width: 0.7)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '检测到链接（点击直接打开或复制）',
+                          style: TextStyle(fontSize: 11.5, color: textSecondary),
+                        ),
+                        const SizedBox(height: 6),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 92),
+                          child: ListView.separated(
+                            shrinkWrap: true,
+                            itemCount: urls.length,
+                            separatorBuilder: (_, __) => const SizedBox(height: 5),
+                            itemBuilder: (_, i) {
+                              final u = urls[i];
+                              return Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: primary.withValues(alpha: isDark ? 0.12 : 0.08),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: primary.withValues(alpha: 0.30),
+                                    width: 0.8,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        u,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontFamily: AppFonts.codeFontFamily,
+                                          color: primary,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    InkWell(
+                                      onTap: () async {
+                                        await Clipboard.setData(ClipboardData(text: u));
+                                        if (mounted) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(
+                                              content: Text('已复制链接'),
+                                              behavior: SnackBarBehavior.floating,
+                                              duration: Duration(seconds: 1),
+                                            ),
+                                          );
+                                        }
+                                      },
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(4),
+                                        child: Icon(Icons.copy_rounded, size: 15, color: textSecondary),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    InkWell(
+                                      onTap: () => PlatformBridge.openExternalUrl(u),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(4),
+                                        child: Icon(Icons.open_in_new_rounded, size: 15, color: primary),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+                  child: Text(
+                    '长按下方任意文本即可原生拖选并局部复制：',
+                    style: TextStyle(fontSize: 11.5, color: textSecondary),
+                  ),
+                ),
+                Expanded(
+                  child: Container(
+                    margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0E1016),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: borderColor, width: 0.8),
+                    ),
+                    child: SingleChildScrollView(
+                      controller: scrollCtrl,
+                      child: SelectableText(
+                        text,
+                        style: TextStyle(
+                          fontFamily: AppFonts.codeFontFamily,
+                          fontFamilyFallback: AppFonts.codeFallbacks,
+                          fontSize: 12.5,
+                          height: 1.5,
+                          color: const Color(0xFFE4E4E7),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    scrollCtrl.dispose();
   }
 
   @override
@@ -660,7 +1134,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                     children: [
                       Text(
                         _shellName.isNotEmpty
-                            ? '${widget.nodeName} · $_shellName'
+                            ? '${widget.nodeName} · $_shellName${_elevatedMode ? ' (管理员)' : ''}'
                             : '${widget.nodeName} · 远程终端',
                         style: TextStyle(
                           fontSize: 12.5,
@@ -684,6 +1158,56 @@ class _TerminalPanelState extends State<TerminalPanel> {
                     ],
                   ),
                 ),
+                if (widget.canElevate)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: Tooltip(
+                      message: _elevatedMode ? '切回普通权限终端' : '切换为管理员权限终端',
+                      child: InkWell(
+                        key: const ValueKey('terminal_elevated_toggle_btn'),
+                        onTap: _toggleElevatedMode,
+                        borderRadius: BorderRadius.circular(6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+                          decoration: BoxDecoration(
+                            color: _elevatedMode
+                                ? AppColors.statusAmber(isDark).withValues(alpha: 0.16)
+                                : (isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04)),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: _elevatedMode
+                                  ? AppColors.statusAmber(isDark).withValues(alpha: 0.65)
+                                  : borderColor,
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _elevatedMode ? Icons.shield_rounded : Icons.shield_outlined,
+                                size: 13,
+                                color: _elevatedMode
+                                    ? AppColors.statusAmber(isDark)
+                                    : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                _elevatedMode ? '管理员' : '普通',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: _elevatedMode ? FontWeight.w600 : FontWeight.w500,
+                                  color: _elevatedMode
+                                      ? AppColors.statusAmber(isDark)
+                                      : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 if (canAttachAgyCli)
                   Padding(
                     padding: const EdgeInsets.only(right: 4),
@@ -701,6 +1225,13 @@ class _TerminalPanelState extends State<TerminalPanel> {
                       ),
                     ),
                   ),
+                IconButton(
+                  key: const ValueKey('terminal_copy_btn'),
+                  tooltip: '复制选中 / 选择终端文本',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.content_copy_rounded, size: 16),
+                  onPressed: _handleCopyOrSelectText,
+                ),
                 IconButton(
                   tooltip: '粘贴剪贴板',
                   visualDensity: VisualDensity.compact,
@@ -745,6 +1276,50 @@ class _TerminalPanelState extends State<TerminalPanel> {
               ],
             ),
           ),
+          if (widget.canElevate && _elevatedMode)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: AppColors.statusAmber(isDark).withValues(alpha: 0.14),
+                border: Border(
+                  bottom: BorderSide(
+                    color: AppColors.statusAmber(isDark).withValues(alpha: 0.35),
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.warning_amber_rounded, size: 14, color: AppColors.statusAmber(isDark)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '当前为管理员 PowerShell（无 UAC 拦截），用完请切回普通模式',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.statusAmber(isDark),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  InkWell(
+                    onTap: _toggleElevatedMode,
+                    child: Text(
+                      '切回普通',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        decoration: TextDecoration.underline,
+                        color: AppColors.statusAmber(isDark),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (widget.accountSwitchMode)
+            _buildAccountSwitchGuideBar(isDark, primary, borderColor),
           if (_statusError.isNotEmpty)
             Container(
               width: double.infinity,

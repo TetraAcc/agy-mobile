@@ -19,6 +19,10 @@ Future<bool> showRemoteOAuthDialog(
     required String resolvedName,
     required String codeOrUrl,
   }) onCompleteOAuth,
+  bool autoLaunchBrowser = false,
+  String? loadingMessage,
+  String? submittingMessage,
+  VoidCallback? onFallbackManual,
 }) async {
   final isWide = ResponsiveLayout.useDesktopWorkbench(context);
   bool? result;
@@ -37,6 +41,10 @@ Future<bool> showRemoteOAuthDialog(
             onStartOAuth: onStartOAuth,
             onCompleteOAuth: onCompleteOAuth,
             showDragHandle: false,
+            autoLaunchBrowser: autoLaunchBrowser,
+            loadingMessage: loadingMessage,
+            submittingMessage: submittingMessage,
+            onFallbackManual: onFallbackManual,
           ),
         ),
       ),
@@ -61,6 +69,10 @@ Future<bool> showRemoteOAuthDialog(
             onStartOAuth: onStartOAuth,
             onCompleteOAuth: onCompleteOAuth,
             showDragHandle: true,
+            autoLaunchBrowser: autoLaunchBrowser,
+            loadingMessage: loadingMessage,
+            submittingMessage: submittingMessage,
+            onFallbackManual: onFallbackManual,
           ),
         ),
       ),
@@ -79,6 +91,10 @@ class _RemoteOAuthBody extends StatefulWidget {
     required String codeOrUrl,
   }) onCompleteOAuth;
   final bool showDragHandle;
+  final bool autoLaunchBrowser;
+  final String? loadingMessage;
+  final String? submittingMessage;
+  final VoidCallback? onFallbackManual;
 
   const _RemoteOAuthBody({
     required this.isDark,
@@ -86,6 +102,10 @@ class _RemoteOAuthBody extends StatefulWidget {
     required this.onStartOAuth,
     required this.onCompleteOAuth,
     required this.showDragHandle,
+    this.autoLaunchBrowser = false,
+    this.loadingMessage,
+    this.submittingMessage,
+    this.onFallbackManual,
   });
 
   @override
@@ -99,6 +119,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
   RemoteOAuthStartData? _startData;
   String? _errorText;
   bool _copiedUrl = false;
+  bool _autoLaunched = false;
 
   @override
   void initState() {
@@ -127,6 +148,10 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
           _errorText = data.message.isNotEmpty ? data.message : '无法生成授权链接';
         }
       });
+      if (widget.autoLaunchBrowser && !_autoLaunched && data.ok && data.authUrl.isNotEmpty) {
+        _autoLaunched = true;
+        PlatformBridge.openExternalUrl(data.authUrl);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -244,7 +269,10 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
                     child: CircularProgressIndicator(strokeWidth: 2, color: primary),
                   ),
                   const SizedBox(width: 10),
-                  Text('正在从节点获取官方授权链接...', style: TextStyle(fontSize: 12.5, color: textSecondary)),
+                  Text(
+                    widget.loadingMessage ?? '正在从节点获取官方授权链接...',
+                    style: TextStyle(fontSize: 12.5, color: textSecondary),
+                  ),
                 ],
               ),
             )
@@ -322,9 +350,44 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
               ),
             ),
           ],
+          if (_submitting && widget.submittingMessage != null) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                SizedBox(
+                  width: 13,
+                  height: 13,
+                  child: CircularProgressIndicator(strokeWidth: 1.8, color: primary),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.submittingMessage!,
+                    style: TextStyle(fontSize: 12, color: textSecondary),
+                  ),
+                ),
+              ],
+            ),
+          ],
           if (_errorText != null && _errorText!.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(_errorText!, style: TextStyle(fontSize: 12, color: errColor)),
+            if (widget.onFallbackManual != null) ...[
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: _submitting
+                      ? null
+                      : () {
+                          Navigator.of(context).pop(false);
+                          widget.onFallbackManual?.call();
+                        },
+                  icon: const Icon(Icons.terminal_rounded, size: 15),
+                  label: const Text('改用手动终端切号', style: TextStyle(fontSize: 12.5)),
+                ),
+              ),
+            ],
           ],
           const SizedBox(height: 14),
           Row(

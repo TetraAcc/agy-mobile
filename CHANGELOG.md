@@ -8,6 +8,31 @@
 
 ---
 
+## [2.6.3] - 2026-12-09
+
+### Added
+- **平板/宽屏双原生分屏工作台（`SplitWorkspaceHost`）**：
+  - 宽屏与平板横屏支持一键开启双原生 `HomeScreen` 独立分屏，两栏可独立连接不同节点与会话。
+- **全自动无头官方账号切换与远程重启桌面端 IDE**：
+  - 新增 `AccountOAuthManager`（`/agent/account/oauth/start|complete|relay` 与 `/agent/engine/restart`）：在后台宽终端 PTY 中自动执行官方 `agy` `/logout` 与登录流程，通过会话级浏览器拦截垫片（Linux `xdg-open`/`gio` + Windows `rundll32_capture_v2.exe`）零弹窗捕获 OAuth 链接并校验登录态；
+  - Windows 端重启 Antigravity IDE 时等待进程树彻底退出后经 `explorer.exe` 拉起新实例；
+  - Linux / Steam Deck 端配额查询改用官方只读 `agy usage` 命令并注入无害垫片，消除后台刷新时的浏览器标签风暴，并修复切号后复用旧账号缓存的问题。
+- **Agent Platform (Google Cloud) 识别与 Token 用量统计展示**：
+  - 自动识别个人账户与 Agent Platform (GCP) 登录态，聚合统计输入、缓存读取、输出、思考输出与对话轮次（个人账户展示当日用量，Agent Platform 展示当日 + 累计总用量）。
+- **节点写权限解锁终端/切号/重启 IDE + 设置页用户与权限管理 + 终端按需提权开关**：
+  - 将远程终端、切号与重启 IDE 准入条件改为按节点写权限（`canWrite`）控制；
+  - 设置页「节点控制」新增管理员专属「用户与权限管理」卡片，支持查看/新建用户、按节点调整「读 / 写 / 删 / 默认」权限及强制踢下线；
+  - `install_windows_task.ps1` 新增可选 `-Elevated` 参数；Windows Node Agent 在管理员上下文运行时默认通过 `SaferCreateLevel(SAFER_LEVELID_NORMALUSER)` 降权启动标准用户 PowerShell，仅当管理员在终端顶栏手动开启「🛡 管理员」开关（`?elevated=1`）时才切入管理员终端。
+- **代码块与远程终端选择复制增强**：
+  - 对话内代码块改用 `highlight.parse` + `SelectableText.rich`，保留语法高亮并支持局部选择复制；
+  - `TerminalPanel` 新增「复制 / 选文」视图与终端 `https://` 链接一键提取，Windows ConPTY 自动合并注册表最新 `PATH`。
+
+### Fixed
+- **修复同标签页退出或切换账号后 `HubState` 残留旧节点 ID 的问题**：
+  - `HubController` 监听 `authControllerProvider`，在退出登录或切换用户时自动重置 `HubState`。
+
+---
+
 ## [2.6.0] - 2026-12-08
 
 ### Added

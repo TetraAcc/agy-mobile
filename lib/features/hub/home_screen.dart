@@ -54,11 +54,17 @@ import '../workspace/workspace_file_picker_dialog.dart';
 import 'download_progress_dialog.dart';
 import 'hub_controller.dart';
 import 'node_power_banner.dart';
+import 'split_workspace_host.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   final UserProfile user;
+  final bool isSecondaryPane;
 
-  const HomeScreen({super.key, required this.user});
+  const HomeScreen({
+    super.key,
+    required this.user,
+    this.isSecondaryPane = false,
+  });
 
   @override
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
@@ -450,25 +456,40 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       if (!mounted) return;
       unawaited(ref.read(apiClientProvider).ensureFreshSessionIfNeeded());
     });
-    _disposeWebPaste = PlatformBridge.registerWebDropAndPaste(_onPickedLocalFile);
-    _disposeWebOnline = PlatformBridge.registerWebOnlineListener(
-      () => ref.read(hubControllerProvider.notifier).handleNetworkOnline(),
-    );
-    if (AndroidNativeBridge.isAndroidNative) {
-      AndroidNativeBridge.ensureInitialized();
-      _shareSub = AndroidNativeBridge.incomingShares.listen(_enqueueIncomingShare);
-      _widgetActionSub = AndroidNativeBridge.incomingWidgetActions.listen(_handleWidgetAction);
-      unawaited(_loadInitialShares());
-      unawaited(_loadInitialWidgetActions());
-      unawaited(AndroidNativeBridge.requestNotificationPermission());
-      Future<void>.delayed(const Duration(milliseconds: 1500), _checkAppUpdateSilently);
-      Future<void>.delayed(const Duration(milliseconds: 1200), () {
-        if (mounted) _scheduleSyncWidgetSnapshot(immediate: true);
+    if (!widget.isSecondaryPane) {
+      _disposeWebPaste = PlatformBridge.registerWebDropAndPaste(_onPickedLocalFile);
+      _disposeWebOnline = PlatformBridge.registerWebOnlineListener(
+        () => ref.read(hubControllerProvider.notifier).handleNetworkOnline(),
+      );
+      if (AndroidNativeBridge.isAndroidNative) {
+        AndroidNativeBridge.ensureInitialized();
+        _shareSub = AndroidNativeBridge.incomingShares.listen(_enqueueIncomingShare);
+        _widgetActionSub = AndroidNativeBridge.incomingWidgetActions.listen(_handleWidgetAction);
+        unawaited(_loadInitialShares());
+        unawaited(_loadInitialWidgetActions());
+        unawaited(AndroidNativeBridge.requestNotificationPermission());
+        Future<void>.delayed(const Duration(milliseconds: 1500), _checkAppUpdateSilently);
+        Future<void>.delayed(const Duration(milliseconds: 1200), () {
+          if (mounted) _scheduleSyncWidgetSnapshot(immediate: true);
+        });
+      }
+      Future.microtask(() {
+        ref.read(hubControllerProvider.notifier).initializeForUser(widget.user);
+      });
+    } else {
+      Future.microtask(() {
+        final split = ref.read(splitWorkspaceProvider);
+        ref.read(hubControllerProvider.notifier).initializeForUser(
+              widget.user,
+              preferredNodeId: split.pendingTargetNodeId,
+              preferredSessionId: split.pendingTargetSessionId,
+              preferredSessionTitle: split.pendingTargetSessionTitle,
+              preferredRootId: split.pendingTargetRootId,
+              avoidNodeId: split.primaryNodeId,
+              avoidSessionId: split.primarySessionId,
+            );
       });
     }
-    Future.microtask(() {
-      ref.read(hubControllerProvider.notifier).initializeForUser(widget.user);
-    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _hasInitializedSessionScroll) return;
       final current = ref.read(hubControllerProvider);
@@ -2033,8 +2054,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       _showSnack('当前尚未连接节点', isError: true);
       return;
     }
-    if (widget.user.role != 'admin' || !hubState.canWrite) {
-      _showSnack('仅具备写权限的管理员可打开远程终端', isError: true);
+    if (!hubState.canWrite) {
+      _showSnack('当前节点为只读权限，无法打开远程终端', isError: true);
       return;
     }
     if (ResponsiveLayout.useSideWorkspacePanel(context)) {
@@ -3063,6 +3084,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required bool isPermanent,
   }) {
     final sidebarGroupBy = ref.watch(sidebarPrefsProvider);
+    final splitState = ref.watch(splitWorkspaceProvider);
+    final canSplit = !widget.isSecondaryPane && splitState.canSplitByViewport;
+    final allowNewSession = !widget.isSecondaryPane ||
+        splitState.primaryNodeId.isEmpty ||
+        hubState.selectedNodeId != splitState.primaryNodeId;
     return QuotaDrawer(
       nodes: hubState.nodes,
       selectedNode: hubState.selectedNodeId,
@@ -3084,6 +3110,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       },
       canWrite: hubState.canWrite,
       canDelete: hubState.canDelete,
+      allowNewSession: allowNewSession,
       onNewSession: () {
         if (_showAutomationsView) {
           setState(() => _showAutomationsView = false);
@@ -3157,7 +3184,180 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ? () => setState(() => _isSidebarCollapsed = true)
           : null,
       hasAppUpdate: _availableAppUpdate != null,
+      secondaryNodeId: (!widget.isSecondaryPane && splitState.isOpen)
+          ? splitState.secondaryNodeId
+          : null,
+      secondarySessionId: (!widget.isSecondaryPane && splitState.isOpen)
+          ? splitState.secondarySessionId
+          : null,
+      secondaryPaneBadgeLabel: splitState.isSwapped ? '左' : '右',
+      onOpenInSplitPane: canSplit
+          ? (session) {
+              setState(() {
+                _showAutomationsView = false;
+                _rightPanelOpen = false;
+              });
+              final splitNotifier = ref.read(splitWorkspaceProvider.notifier);
+              splitNotifier.syncPrimaryContext(
+                nodeId: hubState.selectedNodeId,
+                sessionId: hubState.activeSessionId,
+              );
+              splitNotifier.openSplit(
+                    targetNodeId: hubState.selectedNodeId,
+                    targetSessionId: session.id,
+                    targetSessionTitle: session.title,
+                    targetRootId: session.rootId,
+                  );
+            }
+          : null,
+      onSwitchAccount: (hubState.canWrite && hubState.selectedNodeId.isNotEmpty)
+          ? () => _openAccountSwitchSheet(hubState, hubNotifier)
+          : null,
+      onRestartEngine: (hubState.canWrite &&
+              hubState.selectedNodeId.isNotEmpty &&
+              hubState.currentNode?.engine == 'ide')
+          ? () => _confirmAndRestartNodeEngine(hubState, hubNotifier)
+          : null,
     );
+  }
+
+  Future<void> _confirmAndRestartNodeEngine(
+    HubState hubState,
+    HubController hubNotifier,
+  ) async {
+    final nodeId = hubState.selectedNodeId;
+    final nodeName = hubState.currentNode?.name ?? nodeId;
+    if (nodeId.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('重启 Antigravity 桌面端？'),
+        content: Text('将通过网关重启【$nodeName】的 Antigravity.exe 进程并等待重新连接（当前会话历史不会丢失）。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('立即重启'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    _showSnack('正在重启 $nodeName 的 Antigravity 桌面端...');
+    final api = ref.read(apiClientProvider);
+    final (ok, msg) = await api.restartNodeEngine(nodeId);
+    if (!mounted) return;
+    _showSnack(
+      msg.isNotEmpty ? msg : (ok ? '已重启桌面端' : '重启失败'),
+      isError: !ok,
+    );
+    if (ok) {
+      unawaited(hubNotifier.refreshNodes());
+      unawaited(hubNotifier.fetchQuota(force: true));
+    }
+  }
+
+  Future<void> _openAccountSwitchSheet(
+    HubState hubState,
+    HubController hubNotifier,
+  ) async {
+    final nodeId = hubState.selectedNodeId;
+    final node = hubState.currentNode;
+    if (nodeId.isEmpty) return;
+    final api = ref.read(apiClientProvider);
+    final isIde = node?.engine == 'ide';
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    String? completedMessage;
+
+    final ok = await showRemoteOAuthDialog(
+      context,
+      isDark: isDark,
+      title: '${node?.name ?? nodeId} · 官方账号切换',
+      autoLaunchBrowser: true,
+      loadingMessage: '正在后台驱动 agy 登出并拉取官方 Google 登录链接...',
+      submittingMessage: isIde
+          ? '正在完成官方登录并自动重启桌面端 IDE...'
+          : '正在完成官方登录并刷新配额...',
+      onStartOAuth: () => api.startAccountOAuthSwitch(nodeId),
+      onCompleteOAuth: ({
+        required String targetType,
+        required String resolvedName,
+        required String codeOrUrl,
+      }) async {
+        final res = await api.completeAccountOAuthSwitch(
+          nodeId,
+          codeOrUrl: codeOrUrl,
+          autoRestartEngine: isIde,
+        );
+        if (res.$1 && res.$2.isNotEmpty) {
+          completedMessage = res.$2;
+        }
+        return res;
+      },
+      onFallbackManual: () {
+        if (mounted) {
+          unawaited(_openManualAccountSwitchTerminal(hubState, hubNotifier));
+        }
+      },
+    );
+    if (!mounted) return;
+    if (ok) {
+      _showSnack(completedMessage ?? '官方账号切换完成，正在刷新配额');
+      unawaited(hubNotifier.refreshNodes());
+      unawaited(hubNotifier.fetchQuota(force: true));
+    }
+  }
+
+  Future<void> _openManualAccountSwitchTerminal(
+    HubState hubState,
+    HubController hubNotifier,
+  ) async {
+    final nodeId = hubState.selectedNodeId;
+    final node = hubState.currentNode;
+    if (nodeId.isEmpty) return;
+    final api = ref.read(apiClientProvider);
+    final isIde = node?.engine == 'ide';
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      constraints: ResponsiveLayout.workspaceSheetConstraints(context),
+      backgroundColor: const Color(0xFF0E1016),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        return SizedBox(
+          height: MediaQuery.sizeOf(ctx).height * 0.84,
+          child: TerminalPanel(
+            serverConfig: api.serverConfig,
+            tokenStore: api.tokenStore,
+            onRefreshAuth: api.refreshSessionLocked,
+            nodeId: nodeId,
+            nodeName: node?.name ?? nodeId,
+            initialCwd: hubNotifier.activeWorkspacePath,
+            activeSessionId: hubState.activeSessionId,
+            isEmbedded: false,
+            isActive: true,
+            accountSwitchMode: true,
+            isIdeEngine: isIde,
+            onRelayOAuthCallback: (url) =>
+                api.relayAccountOAuthCallback(nodeId, callbackUrl: url),
+            onRestartEngine: isIde ? () => api.restartNodeEngine(nodeId) : null,
+            onAccountSwitched: () {
+              unawaited(hubNotifier.refreshNodes());
+              unawaited(hubNotifier.fetchQuota(force: true));
+            },
+            onClose: () => Navigator.of(ctx).pop(),
+          ),
+        );
+      },
+    );
+    if (mounted) {
+      unawaited(hubNotifier.fetchQuota(force: true));
+    }
   }
 
   void _collapseSidebarIfTightForRightPanel() {
@@ -3192,6 +3392,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required bool isDark,
     required bool canUseTerminal,
     required bool useSideWorkspacePanel,
+    required bool useSplitPane,
+    required bool isSplitPaneOpen,
   }) {
     final primary = Theme.of(context).colorScheme.primary;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
@@ -3325,6 +3527,76 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               tooltip: '会话文档 (Artifacts)',
               onPressed: _openSessionArtifacts,
             ),
+          ],
+          if (useSplitPane && !_showAutomationsView && hubState.nodes.isNotEmpty) ...[
+            const SizedBox(width: 4),
+            if (widget.isSecondaryPane)
+              IconButton(
+                key: const ValueKey('split_pane_close_btn'),
+                visualDensity: VisualDensity.compact,
+                tooltip: '关闭分屏',
+                icon: Icon(Icons.close_rounded, size: 19, color: textSecondary),
+                onPressed: () =>
+                    ref.read(splitWorkspaceProvider.notifier).closeSplit(),
+              )
+            else if (isSplitPaneOpen)
+              IconButton(
+                key: const ValueKey('split_pane_swap_btn'),
+                visualDensity: VisualDensity.compact,
+                tooltip: '互换左右窗格位置',
+                icon: Icon(Icons.swap_horiz_rounded, size: 19, color: textSecondary),
+                onPressed: () =>
+                    ref.read(splitWorkspaceProvider.notifier).toggleSwapSides(),
+              )
+            else
+              Tooltip(
+                message: '开启双栏分屏（跨节点 / 跨会话独立并行）',
+                child: InkWell(
+                  key: const ValueKey('desktop_split_pane_toggle_btn'),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () {
+                    setState(() {
+                      _showAutomationsView = false;
+                      _rightPanelOpen = false;
+                    });
+                    final splitNotifier =
+                        ref.read(splitWorkspaceProvider.notifier);
+                    splitNotifier.syncPrimaryContext(
+                      nodeId: hubState.selectedNodeId,
+                      sessionId: hubState.activeSessionId,
+                    );
+                    splitNotifier.openSplit();
+                  },
+                  child: Container(
+                    height: 32,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: borderColor, width: 0.9),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.view_column_outlined,
+                          size: 16,
+                          color: textSecondary,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '分屏',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
           ],
           if (hasWorkspaceContent) ...[
             const SizedBox(width: 4),
@@ -3468,7 +3740,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         unawaited(_drainQueuedShares());
       }
       _handleHubMessagesChanged(prev, next);
-      if (AndroidNativeBridge.isAndroidNative &&
+      if (widget.isSecondaryPane) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ref.read(splitWorkspaceProvider.notifier).syncSecondaryContext(
+                nodeId: next.selectedNodeId,
+                sessionId: next.activeSessionId,
+              );
+        });
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ref.read(splitWorkspaceProvider.notifier).syncPrimaryContext(
+                nodeId: next.selectedNodeId,
+                sessionId: next.activeSessionId,
+              );
+        });
+      }
+      if (!widget.isSecondaryPane &&
+          AndroidNativeBridge.isAndroidNative &&
           (prev == null ||
               prev.nodes.length != next.nodes.length ||
               prev.selectedNodeId != next.selectedNodeId ||
@@ -3477,11 +3767,46 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         _scheduleSyncWidgetSnapshot();
       }
     });
-    ref.listen<WidgetPrefsState>(widgetPrefsProvider, (prev, next) {
-      if (AndroidNativeBridge.isAndroidNative && prev != null && prev.pinnedSessions.length != next.pinnedSessions.length) {
-        _scheduleSyncWidgetSnapshot(immediate: true);
-      }
-    });
+    if (widget.isSecondaryPane) {
+      ref.listen<int>(
+        splitWorkspaceProvider.select((s) => s.targetRequestSeq),
+        (prev, next) {
+          if (prev == null || prev == next) return;
+          final split = ref.read(splitWorkspaceProvider);
+          final targetNode = (split.pendingTargetNodeId ?? '').trim();
+          final targetSid = (split.pendingTargetSessionId ?? '').trim();
+          if (targetNode.isEmpty && targetSid.isEmpty) return;
+          unawaited(() async {
+            final hubNotifier = ref.read(hubControllerProvider.notifier);
+            if (targetNode.isNotEmpty &&
+                targetNode != ref.read(hubControllerProvider).selectedNodeId) {
+              await hubNotifier.switchNode(targetNode);
+            }
+            if (!mounted) return;
+            if (targetSid.isNotEmpty) {
+              await hubNotifier.selectSession(
+                SessionItem(
+                  id: targetSid,
+                  title: (split.pendingTargetSessionTitle ?? '').trim().isNotEmpty
+                      ? split.pendingTargetSessionTitle!.trim()
+                      : '会话',
+                  rootId: (split.pendingTargetRootId ?? '').trim().isNotEmpty
+                      ? split.pendingTargetRootId!.trim()
+                      : 'scratch',
+                ),
+              );
+            }
+          }());
+        },
+      );
+    }
+    if (!widget.isSecondaryPane) {
+      ref.listen<WidgetPrefsState>(widgetPrefsProvider, (prev, next) {
+        if (AndroidNativeBridge.isAndroidNative && prev != null && prev.pinnedSessions.length != next.pinnedSessions.length) {
+          _scheduleSyncWidgetSnapshot(immediate: true);
+        }
+      });
+    }
     final hubState = ref.watch(hubControllerProvider);
     final themeState = ref.watch(themeProvider);
     final composerPrefs = ref.watch(composerPrefsProvider);
@@ -3490,10 +3815,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
     final usePermanentSidebar = ResponsiveLayout.usePermanentSidebar(context);
     final showPermanentSidebar = usePermanentSidebar && !_isSidebarCollapsed;
+    final splitState = ref.watch(splitWorkspaceProvider);
+    final useSplitPane = splitState.canSplitByViewport;
     final useSideWorkspacePanel = ResponsiveLayout.useSideWorkspacePanel(context);
-    final canUseTerminal = widget.user.role == 'admin' &&
-        hubState.canWrite &&
-        hubState.selectedNodeId.isNotEmpty;
+    final canUseTerminal = hubState.canWrite && hubState.selectedNodeId.isNotEmpty;
     final needsTerminalReset = !canUseTerminal &&
         (_terminalMounted || _terminalLive || _mobileTerminalOpen);
     final needsSideToMobileMigration = !useSideWorkspacePanel && _rightPanelOpen;
@@ -3569,7 +3894,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final promptAnchors = extractPromptRailAnchors(messages);
 
     return PopScope(
-      canPop: kIsWeb,
+      canPop: kIsWeb || widget.isSecondaryPane,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (_scaffoldKey.currentState?.isDrawerOpen == true) {
@@ -3740,6 +4065,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       );
                     },
                   ),
+                if (splitState.isOpen && widget.isSecondaryPane)
+                  IconButton(
+                    key: const ValueKey('split_pane_close_btn'),
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                    tooltip: '关闭分屏',
+                    onPressed: () =>
+                        ref.read(splitWorkspaceProvider.notifier).closeSplit(),
+                  )
+                else if (splitState.isOpen && !widget.isSecondaryPane)
+                  IconButton(
+                    key: const ValueKey('split_pane_swap_btn'),
+                    icon: const Icon(Icons.swap_horiz_rounded, size: 20),
+                    tooltip: '互换左右窗格位置',
+                    onPressed: () =>
+                        ref.read(splitWorkspaceProvider.notifier).toggleSwapSides(),
+                  ),
               ],
             ),
       body: Stack(
@@ -3758,6 +4099,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     isDark: isDark,
                     canUseTerminal: canUseTerminal,
                     useSideWorkspacePanel: useSideWorkspacePanel,
+                    useSplitPane: useSplitPane,
+                    isSplitPaneOpen: splitState.isOpen,
                   ),
                 Expanded(
                   child: _showAutomationsView
@@ -5140,6 +5483,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       activeSessionId: hubState.activeSessionId,
       isEmbedded: true,
       isActive: isActive,
+      canElevate: widget.user.isAdmin && (hubState.currentNode?.terminalElevatedAvailable ?? false),
       onMinimize: withMobileControls
           ? () {
               setState(() => _mobileTerminalOpen = false);

@@ -998,7 +998,7 @@ async def test_quota_masked_account_and_force_refresh(tmp_path: Path, monkeypatc
     async def fake_cli(args: list[str], timeout: float = 15.0) -> str:
         nonlocal calls
         calls += 1
-        assert args == ["-p", "/quota"]
+        assert args == ["usage"]
         pct = 90 if calls == 1 else 85
         if calls >= 2:
             # Simulate agy CLI switching account without updating stale google_accounts.json

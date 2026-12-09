@@ -1302,6 +1302,86 @@ class BaseEngineProvider(ABC):
     ) -> ActionAckResponse:
         return ActionAckResponse(ok=False, message="当前节点运行模式不支持远程 OAuth 授权")
 
+    async def relay_local_oauth_callback(self, callback_url: str) -> ActionAckResponse:
+        """Relay a browser-captured localhost OAuth callback URL to the local CLI listener."""
+        from urllib.parse import parse_qs, urlparse, urlunparse
+        import httpx
+
+        raw = (callback_url or "").strip()
+        if not raw:
+            return ActionAckResponse(ok=False, message="请先粘贴浏览器地址栏的回调链接")
+
+        parsed = urlparse(raw)
+        qs = parse_qs(parsed.query)
+        if (
+            parsed.scheme != "http"
+            or parsed.hostname not in ("127.0.0.1", "localhost")
+            or parsed.port is None
+            or not (1024 <= parsed.port <= 65535)
+            or not (qs.get("code") or qs.get("error"))
+        ):
+            return ActionAckResponse(
+                ok=False,
+                message="回调链接格式无效，请粘贴完整的 http://localhost:<端口>/...?code=... 链接",
+            )
+
+        local_url = urlunparse(
+            (
+                "http",
+                f"127.0.0.1:{parsed.port}",
+                parsed.path or "/",
+                parsed.params,
+                parsed.query,
+                "",
+            )
+        )
+        try:
+            async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
+                resp = await client.get(local_url)
+            if 200 <= resp.status_code < 400:
+                return ActionAckResponse(ok=True, message="已将官方 OAuth 回调安全转发给本机 CLI，登录完成")
+            return ActionAckResponse(
+                ok=False,
+                message=f"本机回调监听返回状态 {resp.status_code}，请确认终端中的 agy 登录仍在等待回调",
+            )
+        except Exception as exc:
+            return ActionAckResponse(ok=False, message=f"转发回调失败（请确认 agy 正在等待登录回调）: {exc}")
+
+    async def restart_engine_app(self) -> ActionAckResponse:
+        """Restart the local desktop IDE engine if applicable."""
+        return ActionAckResponse(ok=True, message="当前为 CLI 引擎，无需重启桌面端，刷新配额即可生效")
+
+    def _get_account_oauth_manager(self):
+        mgr = getattr(self, "_account_oauth_mgr", None)
+        if mgr is None:
+            from agy_hub.agent.account_oauth import AccountOAuthManager
+
+            mgr = AccountOAuthManager(
+                cwd=self.default_workspace,
+                platform_name=self.platform_name,
+            )
+            self._account_oauth_mgr = mgr
+        return mgr
+
+    async def start_account_oauth_switch(self) -> RemoteOAuthStartResponse:
+        return await self._get_account_oauth_manager().start_switch()
+
+    async def complete_account_oauth_switch(
+        self,
+        code_or_url: str,
+        *,
+        auto_restart_engine: bool = True,
+    ) -> ActionAckResponse:
+        restart_cb = (
+            self.restart_engine_app
+            if (auto_restart_engine and self.engine_type == "ide")
+            else None
+        )
+        return await self._get_account_oauth_manager().complete_switch(
+            code_or_url,
+            on_restart_engine=restart_cb,
+        )
+
     async def get_pending_approvals(self, session_id: str) -> list[ToolApprovalItem]:
         """List currently pending interactive tool approvals for a session."""
         return []

@@ -51,21 +51,87 @@ class QuotaGroup {
   }
 }
 
+class TokenUsageBucket {
+  final int inputTokens;
+  final int cacheReadTokens;
+  final int outputTokens;
+  final int thinkingTokens;
+  final int turns;
+
+  const TokenUsageBucket({
+    this.inputTokens = 0,
+    this.cacheReadTokens = 0,
+    this.outputTokens = 0,
+    this.thinkingTokens = 0,
+    this.turns = 0,
+  });
+
+  int get totalTokens => inputTokens + cacheReadTokens + outputTokens;
+
+  bool get hasAny => totalTokens > 0 || turns > 0;
+
+  factory TokenUsageBucket.fromJson(Map<String, dynamic> json) {
+    return TokenUsageBucket(
+      inputTokens: (json['input_tokens'] ?? json['inputTokens'] as num?)?.toInt() ?? 0,
+      cacheReadTokens: (json['cache_read_tokens'] ?? json['cacheReadTokens'] as num?)?.toInt() ?? 0,
+      outputTokens: (json['output_tokens'] ?? json['outputTokens'] as num?)?.toInt() ?? 0,
+      thinkingTokens: (json['thinking_tokens'] ?? json['thinkingTokens'] as num?)?.toInt() ?? 0,
+      turns: (json['turns'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class TokenUsageSummary {
+  final TokenUsageBucket? today;
+  final TokenUsageBucket? total;
+
+  const TokenUsageSummary({
+    this.today,
+    this.total,
+  });
+
+  bool get hasAny => (today?.hasAny ?? false) || (total?.hasAny ?? false);
+
+  factory TokenUsageSummary.fromJson(Map<String, dynamic> json) {
+    final rawToday = json['today'];
+    final rawTotal = json['total'];
+    return TokenUsageSummary(
+      today: rawToday is Map
+          ? TokenUsageBucket.fromJson(Map<String, dynamic>.from(rawToday))
+          : null,
+      total: rawTotal is Map
+          ? TokenUsageBucket.fromJson(Map<String, dynamic>.from(rawTotal))
+          : null,
+    );
+  }
+}
+
 class QuotaData {
   final List<QuotaGroup> groups;
   final String description;
   final String accountEmail;
   final String accountTier;
+  final String accountMode;
+  final TokenUsageSummary? tokenUsage;
 
   const QuotaData({
     this.groups = const [],
     this.description = '',
     this.accountEmail = '',
     this.accountTier = '',
+    this.accountMode = '',
+    this.tokenUsage,
   });
+
+  bool get isAgentPlatform {
+    final mode = accountMode.trim().toLowerCase();
+    if (mode == 'agent_platform') return true;
+    return accountTier.trim().toLowerCase().contains('agent platform');
+  }
 
   factory QuotaData.fromJson(Map<String, dynamic> json) {
     final rawGroups = json['groups'] as List<dynamic>? ?? const [];
+    final rawTokenUsage = json['token_usage'] ?? json['tokenUsage'];
     return QuotaData(
       groups: rawGroups
           .whereType<Map>()
@@ -74,6 +140,10 @@ class QuotaData {
       description: json['description']?.toString() ?? '',
       accountEmail: (json['account_email'] ?? json['accountEmail'])?.toString() ?? '',
       accountTier: (json['account_tier'] ?? json['accountTier'])?.toString() ?? '',
+      accountMode: (json['account_mode'] ?? json['accountMode'])?.toString() ?? '',
+      tokenUsage: rawTokenUsage is Map
+          ? TokenUsageSummary.fromJson(Map<String, dynamic>.from(rawTokenUsage))
+          : null,
     );
   }
 }

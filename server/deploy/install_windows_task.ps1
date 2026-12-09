@@ -6,7 +6,8 @@ param(
     [string]$TaskName = "AGY_NodeAgent_v2",
     [string]$ConfigPath = "agent_config.json",
     [string]$BindHost = "127.0.0.1",
-    [int]$Port = 8765
+    [int]$Port = 8765,
+    [switch]$Elevated
 )
 
 $ErrorActionPreference = "Stop"
@@ -39,7 +40,13 @@ try {
         -RestartInterval (New-TimeSpan -Minutes 1) `
         -ExecutionTimeLimit ([TimeSpan]::Zero)
 
-    Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Force -ErrorAction Stop | Out-Null
+    if ($Elevated) {
+        $Principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+        Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Principal $Principal -Force -ErrorAction Stop | Out-Null
+    }
+    else {
+        Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Force -ErrorAction Stop | Out-Null
+    }
     $registeredTask = $true
     Write-Host "[+] Registered Windows Scheduled Task '$TaskName' -> $RunnerScript"
 }

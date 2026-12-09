@@ -37,6 +37,7 @@ class QuotaDrawer extends StatefulWidget {
   final VoidCallback onRequestQuota;
   final bool canWrite;
   final bool canDelete;
+  final bool allowNewSession;
   final VoidCallback onNewSession;
   final void Function(String projectName, String workspacePath, String rootId)? onNewSessionInProject;
   final Map<String, List<SessionItem>> projects;
@@ -60,6 +61,7 @@ class QuotaDrawer extends StatefulWidget {
   final SidebarGroupBy groupBy;
   final ValueChanged<SidebarGroupBy>? onGroupByChanged;
   final DateTime Function()? nowProvider;
+  final VoidCallback? onOpenAssistant;
   final VoidCallback? onOpenAutomations;
   final int enabledAutomationsCount;
   final bool isAutomationsOpen;
@@ -73,6 +75,12 @@ class QuotaDrawer extends StatefulWidget {
   final String selectedModel;
   final Future<SessionSearchResult> Function(String query, {bool includeArchived})? onSearchHistory;
   final ValueChanged<SessionSearchHit>? onSelectSearchHit;
+  final String? secondaryNodeId;
+  final String? secondarySessionId;
+  final String secondaryPaneBadgeLabel;
+  final ValueChanged<SessionItem>? onOpenInSplitPane;
+  final VoidCallback? onSwitchAccount;
+  final VoidCallback? onRestartEngine;
 
   const QuotaDrawer({
     super.key,
@@ -85,6 +93,7 @@ class QuotaDrawer extends StatefulWidget {
     required this.onRequestQuota,
     this.canWrite = true,
     this.canDelete = false,
+    this.allowNewSession = true,
     required this.onNewSession,
     this.onNewSessionInProject,
     required this.projects,
@@ -108,6 +117,7 @@ class QuotaDrawer extends StatefulWidget {
     this.groupBy = SidebarGroupBy.project,
     this.onGroupByChanged,
     this.nowProvider,
+    this.onOpenAssistant,
     this.onOpenAutomations,
     this.enabledAutomationsCount = 0,
     this.isAutomationsOpen = false,
@@ -121,6 +131,12 @@ class QuotaDrawer extends StatefulWidget {
     this.selectedModel = '',
     this.onSearchHistory,
     this.onSelectSearchHit,
+    this.secondaryNodeId,
+    this.secondarySessionId,
+    this.secondaryPaneBadgeLabel = '右',
+    this.onOpenInSplitPane,
+    this.onSwitchAccount,
+    this.onRestartEngine,
   });
 
   @override
@@ -592,6 +608,47 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     );
   }
 
+  Widget _buildAssistantEntryButton(BuildContext context) {
+    final isDark = widget.isDark;
+    final fg = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const ValueKey('sidebar_assistant_entry'),
+        onTap: () {
+          _closeIfDrawer(context);
+          widget.onOpenAssistant?.call();
+        },
+        child: SizedBox(
+          height: 34,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                Icon(Icons.dashboard_customize_outlined, size: 16, color: fg),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '个人助理',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: fg,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildAutomationsEntryButton(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
     final selected = widget.isAutomationsOpen;
@@ -872,7 +929,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (widget.canWrite && entry.value.isNotEmpty)
+                        if (widget.canWrite && widget.allowNewSession && entry.value.isNotEmpty)
                           IconButton(
                             icon: const Icon(Icons.add_rounded, size: 17),
                             color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
@@ -1225,14 +1282,15 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
         children: [
           _buildBrandHeader(context),
           _buildNodeAndQuotaCard(context),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-            child: Column(
-              children: [
-                Material(
-                  color: widget.canWrite
-                      ? primary
-                      : (isDark ? AppColors.darkCard : AppColors.lightCard),
+          if (widget.allowNewSession)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Column(
+                children: [
+                  Material(
+                    color: widget.canWrite
+                        ? primary
+                        : (isDark ? AppColors.darkCard : AppColors.lightCard),
                   borderRadius: BorderRadius.circular(9),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
@@ -1273,6 +1331,10 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                     ),
                   ),
                 ),
+                if (widget.onOpenAssistant != null) ...[
+                  const SizedBox(height: 5),
+                  _buildAssistantEntryButton(context),
+                ],
                 if (widget.onOpenAutomations != null) ...[
                   const SizedBox(height: 4),
                   _buildAutomationsEntryButton(context),
@@ -1590,6 +1652,11 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     final groups = widget.quotaData?.groups ?? const <QuotaGroup>[];
     final accountEmail = (widget.quotaData?.accountEmail ?? '').trim();
     final accountTier = (widget.quotaData?.accountTier ?? '').trim();
+    final isAgentPlatform = widget.quotaData?.isAgentPlatform ?? false;
+    final tokenUsage = widget.quotaData?.tokenUsage;
+    final todayUsage = tokenUsage?.today;
+    final totalUsage = tokenUsage?.total;
+    final showTokenOnlySummary = groups.isEmpty && (isAgentPlatform || (tokenUsage?.hasAny ?? false));
     final activeNode = widget.nodes.isEmpty
         ? null
         : widget.nodes.firstWhere(
@@ -1792,9 +1859,86 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
               ],
             ),
           ],
+          if (widget.onSwitchAccount != null || widget.onRestartEngine != null) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                if (widget.onSwitchAccount != null)
+                  Expanded(
+                    child: InkWell(
+                      key: const ValueKey('sidebar_switch_account_btn'),
+                      borderRadius: BorderRadius.circular(7),
+                      onTap: () {
+                        _closeIfDrawer(context);
+                        widget.onSwitchAccount?.call();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04),
+                          borderRadius: BorderRadius.circular(7),
+                          border: Border.all(
+                            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                            width: 0.7,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.switch_account_outlined, size: 13, color: textSecondary),
+                            const SizedBox(width: 5),
+                            Text(
+                              '切换账号',
+                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                if (widget.onSwitchAccount != null && widget.onRestartEngine != null)
+                  const SizedBox(width: 6),
+                if (widget.onRestartEngine != null)
+                  Expanded(
+                    child: InkWell(
+                      key: const ValueKey('sidebar_restart_engine_btn'),
+                      borderRadius: BorderRadius.circular(7),
+                      onTap: () {
+                        _closeIfDrawer(context);
+                        widget.onRestartEngine?.call();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04),
+                          borderRadius: BorderRadius.circular(7),
+                          border: Border.all(
+                            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                            width: 0.7,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.restart_alt_rounded, size: 13.5, color: textSecondary),
+                            const SizedBox(width: 4),
+                            Text(
+                              '重启 IDE',
+                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 8),
           Tooltip(
-            message: _isQuotaExpanded ? '收起多模型详细配额' : '点击展开多模型详细配额',
+            message: _isQuotaExpanded
+                ? (showTokenOnlySummary ? '收起 Token 用量详情' : '收起多模型详细配额')
+                : (showTokenOnlySummary ? '点击展开 Token 用量详情' : '点击展开多模型详细配额'),
             child: InkWell(
               key: const ValueKey('sidebar_quota_toggle'),
               onTap: () => setState(() => _isQuotaExpanded = !_isQuotaExpanded),
@@ -1803,30 +1947,67 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Row(
                   children: [
-                    Expanded(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(999),
-                        child: LinearProgressIndicator(
-                          value: hasQuotaBucket ? overallFraction : 0.0,
-                          minHeight: 4,
-                          backgroundColor: isDark
-                              ? Colors.white.withValues(alpha: 0.08)
-                              : AppColors.lightBorder,
-                          valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                    if (showTokenOnlySummary) ...[
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: primary,
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      widget.isLoadingQuota && !hasQuotaBucket ? '...' : pctSummary,
-                      key: const ValueKey('sidebar_quota_summary_text'),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: textSecondary,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          totalUsage != null
+                              ? '今日 ${_formatCompactTokenCount(todayUsage?.totalTokens ?? 0)} · 累计 ${_formatCompactTokenCount(totalUsage.totalTokens)}'
+                              : '今日 ${_formatCompactTokenCount(todayUsage?.totalTokens ?? 0)}',
+                          key: const ValueKey('sidebar_token_summary_text'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: textPrimary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 6),
+                      Text(
+                        widget.isLoadingQuota ? '...' : 'tokens',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: textTertiary,
+                        ),
+                      ),
+                    ] else ...[
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            value: hasQuotaBucket ? overallFraction : 0.0,
+                            minHeight: 4,
+                            backgroundColor: isDark
+                                ? Colors.white.withValues(alpha: 0.08)
+                                : AppColors.lightBorder,
+                            valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        widget.isLoadingQuota && !hasQuotaBucket ? '...' : pctSummary,
+                        key: const ValueKey('sidebar_quota_summary_text'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: textSecondary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                     const SizedBox(width: 2),
                     Icon(
                       _isQuotaExpanded
@@ -1849,7 +2030,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 children: [
                   Divider(color: border, height: 1),
                   const SizedBox(height: 8),
-                  if (groups.isEmpty)
+                  if (groups.isEmpty && !showTokenOnlySummary)
                     Center(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 4),
@@ -1862,24 +2043,165 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                         ),
                       ),
                     )
-                  else
-                    Column(
-                      children: [
-                        for (int i = 0; i < groups.length; i++) ...[
-                          if (i > 0)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 5),
-                              child: Divider(color: border.withValues(alpha: 0.7), height: 1),
-                            ),
-                          _buildQuotaGroup(groups[i]),
+                  else ...[
+                    if (groups.isNotEmpty)
+                      Column(
+                        children: [
+                          for (int i = 0; i < groups.length; i++) ...[
+                            if (i > 0)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 5),
+                                child: Divider(color: border.withValues(alpha: 0.7), height: 1),
+                              ),
+                            _buildQuotaGroup(groups[i]),
+                          ],
                         ],
-                      ],
-                    ),
+                      ),
+                    if (todayUsage != null || isAgentPlatform) ...[
+                      if (groups.isNotEmpty) const SizedBox(height: 8),
+                      _buildTokenUsageBlock(
+                        context: context,
+                        title: '今日 Token 用量',
+                        bucket: todayUsage ?? const TokenUsageBucket(),
+                      ),
+                    ],
+                    if (isAgentPlatform && (totalUsage != null || groups.isEmpty)) ...[
+                      const SizedBox(height: 6),
+                      _buildTokenUsageBlock(
+                        context: context,
+                        title: '累计总用量',
+                        bucket: totalUsage ?? const TokenUsageBucket(),
+                      ),
+                    ],
+                  ],
                 ],
               ),
             ),
             crossFadeState: _isQuotaExpanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
             duration: const Duration(milliseconds: 200),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _formatCompactTokenCount(int count) {
+    if (count <= 0) return '0';
+    if (count < 1000) return '$count';
+    if (count < 1000000) {
+      return '${(count / 1000).toStringAsFixed(1)}K';
+    }
+    return '${(count / 1000000).toStringAsFixed(2)}M';
+  }
+
+  Widget _buildTokenUsageBlock({
+    required BuildContext context,
+    required String title,
+    required TokenUsageBucket bucket,
+  }) {
+    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final cardBg = isDark ? AppColors.darkCard.withValues(alpha: 0.55) : AppColors.lightCard;
+    final cellBg = isDark ? AppColors.darkSurface : AppColors.lightBg;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final primary = Theme.of(context).colorScheme.primary;
+
+    Widget buildCell(String label, int value) {
+      return Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          decoration: BoxDecoration(
+            color: cellBg,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: border.withValues(alpha: 0.8), width: 0.6),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: TextStyle(fontSize: 10, color: textTertiary),
+              ),
+              const SizedBox(height: 1),
+              Text(
+                _formatCompactTokenCount(value),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: textPrimary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: border.withValues(alpha: 0.85), width: 0.7),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: textPrimary,
+                  ),
+                ),
+              ),
+              Text(
+                _formatCompactTokenCount(bucket.totalTokens),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: primary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              buildCell('输入', bucket.inputTokens),
+              const SizedBox(width: 5),
+              buildCell('缓存', bucket.cacheReadTokens),
+              const SizedBox(width: 5),
+              buildCell('输出', bucket.outputTokens),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '含思考输出 ${_formatCompactTokenCount(bucket.thinkingTokens)}',
+                  style: TextStyle(fontSize: 10.5, color: textSecondary),
+                ),
+              ),
+              Text(
+                '${bucket.turns} 轮对话',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: textTertiary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -2005,6 +2327,10 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
 
   Widget _buildSessionTile(BuildContext context, SessionItem s, {required bool isIndented, String? projectTag}) {
     final isCurrent = s.id == widget.activeSessionId;
+    final isInRightPane = widget.secondarySessionId != null &&
+        widget.secondarySessionId!.isNotEmpty &&
+        widget.secondaryNodeId == widget.selectedNode &&
+        s.id == widget.secondarySessionId;
     final isRunning = widget.runningSessionIds.contains(s.id) || s.isRunning;
     final primary = Theme.of(context).colorScheme.primary;
     final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
@@ -2085,6 +2411,24 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
+                              if (isInRightPane) ...[
+                                const SizedBox(width: 5),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: primary.withValues(alpha: isDark ? 0.22 : 0.14),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    widget.secondaryPaneBadgeLabel,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      color: primary,
+                                    ),
+                                  ),
+                                ),
+                              ],
                               if (widget.widgetPinnedSessionIds.contains(s.id)) ...[
                                 const SizedBox(width: 5),
                                 Tooltip(
@@ -2203,6 +2547,9 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
       onSelected: (action) => _handleSessionMenuAction(context, s, action),
       itemBuilder: (_) {
         final entries = <PopupMenuEntry<String>>[];
+        if (widget.onOpenInSplitPane != null) {
+          entries.add(buildItem('open_split', Icons.splitscreen_rounded, '在右侧分屏打开'));
+        }
         if (canRename) {
           entries.add(buildItem('rename', Icons.edit_outlined, '重命名'));
         }
@@ -2256,6 +2603,10 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
 
   void _handleSessionMenuAction(BuildContext context, SessionItem s, String action) {
     switch (action) {
+      case 'open_split':
+        _closeIfDrawer(context);
+        widget.onOpenInSplitPane?.call(s);
+        break;
       case 'rename':
         _showRenameSessionDialog(context, s);
         break;
@@ -2327,6 +2678,12 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                   ),
                 ),
                 const Divider(height: 1),
+                if (widget.onOpenInSplitPane != null)
+                  ListTile(
+                    leading: Icon(Icons.splitscreen_rounded, color: Theme.of(context).colorScheme.primary),
+                    title: const Text('在右侧分屏打开'),
+                    onTap: () => runAction('open_split'),
+                  ),
                 if (canRename)
                   ListTile(
                     leading: Icon(Icons.edit_outlined, color: iconColor),

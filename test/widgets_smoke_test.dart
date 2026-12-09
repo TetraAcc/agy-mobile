@@ -1716,12 +1716,12 @@ void main() {
     );
     await tester.pump();
 
-    final richText = tester.widget<RichText>(
-      find.byWidgetPredicate(
-        (w) => w is RichText && w.text.toPlainText().contains('print("hello")'),
-      ),
-    );
-    expect(richText.text.style?.fontSize, closeTo(12.5 * 1.4, 0.01));
+    final selectable = tester.widget<SelectableText>(find.byType(SelectableText));
+    expect(selectable.textSpan?.toPlainText(), contains('print("hello")'));
+    expect(selectable.textSpan?.style?.fontSize, closeTo(12.5, 0.01));
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    expect(editable.style.fontSize, closeTo(12.5, 0.01));
+    expect(MediaQuery.textScalerOf(tester.element(find.byType(EditableText))).scale(12.5), closeTo(12.5 * 1.4, 0.01));
   });
 
   testWidgets('ChangeReviewSheet 行级 Diff 在窄屏下默认随容器自动折行且支持切换单行横滚', (tester) async {

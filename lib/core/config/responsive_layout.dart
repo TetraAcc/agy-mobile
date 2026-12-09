@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 class ResponsiveLayout {
   static const double tabletBreakpoint = 600.0;
   static const double wideSidebarBreakpoint = 900.0;
+  static const double splitPaneBreakpoint = 980.0;
   static const double sidePanelBreakpoint = 1080.0;
   static const double permanentSidebarWidth = 280.0;
   static const double desktopHeaderHeight = 54.0;
@@ -24,6 +25,9 @@ class ResponsiveLayout {
 
   static bool useDesktopWorkbench(BuildContext context) =>
       usePermanentSidebar(context);
+
+  static bool useSplitPane(BuildContext context) =>
+      screenWidth(context) >= splitPaneBreakpoint;
 
   static bool useSideWorkspacePanel(BuildContext context) =>
       screenWidth(context) >= sidePanelBreakpoint;

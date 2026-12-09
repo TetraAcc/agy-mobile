@@ -1,0 +1,332 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/config/responsive_layout.dart';
+import '../../core/theme/app_colors.dart';
+import '../../models/models.dart';
+import 'home_screen.dart';
+import 'hub_controller.dart';
+
+/// Lightweight shared coordinator for native dual-pane HomeScreen split mode.
+/// Holds only layout/coordination state; each pane runs its own full native
+/// [HubController] and [HomeScreen] via nested [ProviderScope].
+class SplitWorkspaceState {
+  final bool isOpen;
+  final bool isSwapped;
+  final double splitRatio;
+  final bool canSplitByViewport;
+  final String primaryNodeId;
+  final String primarySessionId;
+  final String secondaryNodeId;
+  final String secondarySessionId;
+  final String? pendingTargetNodeId;
+  final String? pendingTargetSessionId;
+  final String? pendingTargetSessionTitle;
+  final String? pendingTargetRootId;
+  final int targetRequestSeq;
+
+  const SplitWorkspaceState({
+    this.isOpen = false,
+    this.isSwapped = false,
+    this.splitRatio = 0.5,
+    this.canSplitByViewport = false,
+    this.primaryNodeId = '',
+    this.primarySessionId = '',
+    this.secondaryNodeId = '',
+    this.secondarySessionId = '',
+    this.pendingTargetNodeId,
+    this.pendingTargetSessionId,
+    this.pendingTargetSessionTitle,
+    this.pendingTargetRootId,
+    this.targetRequestSeq = 0,
+  });
+
+  SplitWorkspaceState copyWith({
+    bool? isOpen,
+    bool? isSwapped,
+    double? splitRatio,
+    bool? canSplitByViewport,
+    String? primaryNodeId,
+    String? primarySessionId,
+    String? secondaryNodeId,
+    String? secondarySessionId,
+    String? pendingTargetNodeId,
+    String? pendingTargetSessionId,
+    String? pendingTargetSessionTitle,
+    String? pendingTargetRootId,
+    bool clearPendingTarget = false,
+    int? targetRequestSeq,
+  }) {
+    return SplitWorkspaceState(
+      isOpen: isOpen ?? this.isOpen,
+      isSwapped: isSwapped ?? this.isSwapped,
+      splitRatio: splitRatio ?? this.splitRatio,
+      canSplitByViewport: canSplitByViewport ?? this.canSplitByViewport,
+      primaryNodeId: primaryNodeId ?? this.primaryNodeId,
+      primarySessionId: primarySessionId ?? this.primarySessionId,
+      secondaryNodeId: secondaryNodeId ?? this.secondaryNodeId,
+      secondarySessionId: secondarySessionId ?? this.secondarySessionId,
+      pendingTargetNodeId: clearPendingTarget
+          ? null
+          : (pendingTargetNodeId ?? this.pendingTargetNodeId),
+      pendingTargetSessionId: clearPendingTarget
+          ? null
+          : (pendingTargetSessionId ?? this.pendingTargetSessionId),
+      pendingTargetSessionTitle: clearPendingTarget
+          ? null
+          : (pendingTargetSessionTitle ?? this.pendingTargetSessionTitle),
+      pendingTargetRootId: clearPendingTarget
+          ? null
+          : (pendingTargetRootId ?? this.pendingTargetRootId),
+      targetRequestSeq: targetRequestSeq ?? this.targetRequestSeq,
+    );
+  }
+}
+
+class SplitWorkspaceController extends Notifier<SplitWorkspaceState> {
+  @override
+  SplitWorkspaceState build() => const SplitWorkspaceState();
+
+  void updateViewportCapability(bool canSplit) {
+    if (state.canSplitByViewport == canSplit) return;
+    state = state.copyWith(canSplitByViewport: canSplit);
+  }
+
+  void syncPrimaryContext({required String nodeId, required String sessionId}) {
+    if (state.primaryNodeId == nodeId && state.primarySessionId == sessionId) {
+      return;
+    }
+    state = state.copyWith(primaryNodeId: nodeId, primarySessionId: sessionId);
+  }
+
+  void syncSecondaryContext({
+    required String nodeId,
+    required String sessionId,
+  }) {
+    if (state.secondaryNodeId == nodeId &&
+        state.secondarySessionId == sessionId) {
+      return;
+    }
+    state = state.copyWith(
+      secondaryNodeId: nodeId,
+      secondarySessionId: sessionId,
+    );
+  }
+
+  void openSplit({
+    String? targetNodeId,
+    String? targetSessionId,
+    String? targetSessionTitle,
+    String? targetRootId,
+  }) {
+    final hasExplicitTarget =
+        (targetNodeId != null && targetNodeId.isNotEmpty) ||
+            (targetSessionId != null && targetSessionId.isNotEmpty);
+    state = state.copyWith(
+      isOpen: true,
+      pendingTargetNodeId: hasExplicitTarget ? targetNodeId : null,
+      pendingTargetSessionId: hasExplicitTarget ? targetSessionId : null,
+      pendingTargetSessionTitle: hasExplicitTarget ? targetSessionTitle : null,
+      pendingTargetRootId: hasExplicitTarget ? targetRootId : null,
+      clearPendingTarget: !hasExplicitTarget,
+      targetRequestSeq:
+          hasExplicitTarget ? state.targetRequestSeq + 1 : state.targetRequestSeq,
+    );
+  }
+
+  void closeSplit() {
+    if (!state.isOpen) return;
+    state = state.copyWith(
+      isOpen: false,
+      isSwapped: false,
+      secondaryNodeId: '',
+      secondarySessionId: '',
+      clearPendingTarget: true,
+    );
+  }
+
+  void toggleSplit() {
+    if (state.isOpen) {
+      closeSplit();
+    } else {
+      openSplit();
+    }
+  }
+
+  void toggleSwapSides() {
+    if (!state.isOpen) return;
+    state = state.copyWith(
+      isSwapped: !state.isSwapped,
+      splitRatio: (1.0 - state.splitRatio).clamp(0.30, 0.70).toDouble(),
+    );
+  }
+
+  void setSplitRatio(double ratio) {
+    final clamped = ratio.clamp(0.30, 0.70).toDouble();
+    if ((clamped - state.splitRatio).abs() < 0.002) return;
+    state = state.copyWith(splitRatio: clamped);
+  }
+}
+
+final splitWorkspaceProvider =
+    NotifierProvider<SplitWorkspaceController, SplitWorkspaceState>(
+  SplitWorkspaceController.new,
+);
+
+/// Hosts either a single full-width [HomeScreen] or two fully equivalent native
+/// [HomeScreen] instances side-by-side (each with its own independent
+/// [HubController], native [Drawer], search, terminal, diff review, and WebSocket).
+class SplitWorkspaceHost extends ConsumerWidget {
+  final UserProfile user;
+
+  const SplitWorkspaceHost({super.key, required this.user});
+
+  Widget _wrapPaneViewport({
+    required BuildContext context,
+    required double paneWidth,
+    required bool isOnLeft,
+    required bool isSplit,
+    required Widget child,
+  }) {
+    final mq = MediaQuery.of(context);
+    final effectiveMq = isSplit
+        ? mq.copyWith(
+            size: Size(paneWidth, mq.size.height),
+            padding: mq.padding.copyWith(
+              left: isOnLeft ? mq.padding.left : 0,
+              right: isOnLeft ? 0 : mq.padding.right,
+            ),
+            viewPadding: mq.viewPadding.copyWith(
+              left: isOnLeft ? mq.viewPadding.left : 0,
+              right: isOnLeft ? 0 : mq.viewPadding.right,
+            ),
+          )
+        : mq;
+    return ClipRect(
+      child: MediaQuery(
+        data: effectiveMq,
+        child: child,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final split = ref.watch(splitWorkspaceProvider);
+    final splitNotifier = ref.read(splitWorkspaceProvider.notifier);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    const dividerWidth = 6.0;
+
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        final totalWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(ctx).width;
+        final canSplit = totalWidth >= ResponsiveLayout.splitPaneBreakpoint;
+        if (split.canSplitByViewport != canSplit) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            splitNotifier.updateViewportCapability(canSplit);
+          });
+        }
+
+        final showSplit = canSplit && split.isOpen;
+        final usableWidth = math.max(200.0, totalWidth - (showSplit ? dividerWidth : 0.0));
+        final leftRatio = split.splitRatio.clamp(0.30, 0.70);
+        final leftWidth = showSplit ? usableWidth * leftRatio : totalWidth;
+        final rightWidth = showSplit ? usableWidth - leftWidth : 0.0;
+
+        final primaryOnLeft = !split.isSwapped;
+        final primaryWidth = showSplit
+            ? (primaryOnLeft ? leftWidth : rightWidth)
+            : totalWidth;
+        final secondaryWidth = primaryOnLeft ? rightWidth : leftWidth;
+
+        final primaryFlex = showSplit
+            ? ((primaryOnLeft ? leftRatio : (1.0 - leftRatio)) * 1000)
+                .round()
+                .clamp(300, 700)
+            : 1;
+        final secondaryFlex =
+            ((primaryOnLeft ? (1.0 - leftRatio) : leftRatio) * 1000)
+                .round()
+                .clamp(300, 700);
+
+        final primaryPane = Expanded(
+          key: const ValueKey('split_host_primary_slot'),
+          flex: primaryFlex,
+          child: _wrapPaneViewport(
+            context: ctx,
+            paneWidth: primaryWidth,
+            isOnLeft: primaryOnLeft,
+            isSplit: showSplit,
+            child: HomeScreen(
+              key: ValueKey('primary_home_${user.username}'),
+              user: user,
+              isSecondaryPane: false,
+            ),
+          ),
+        );
+
+        if (!showSplit) {
+          return Row(children: [primaryPane]);
+        }
+
+        final divider = MouseRegion(
+          key: const ValueKey('split_host_drag_divider'),
+          cursor: SystemMouseCursors.resizeColumn,
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onDoubleTap: () => splitNotifier.setSplitRatio(0.5),
+            onHorizontalDragUpdate: (details) {
+              final next = split.splitRatio + (details.delta.dx / usableWidth);
+              splitNotifier.setSplitRatio(next);
+            },
+            child: Container(
+              width: dividerWidth,
+              color: isDark ? AppColors.darkBg : AppColors.lightBg,
+              child: Center(
+                child: Container(
+                  width: 1.5,
+                  height: double.infinity,
+                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final secondaryPane = Expanded(
+          key: const ValueKey('split_host_secondary_slot'),
+          flex: secondaryFlex,
+          child: _wrapPaneViewport(
+            context: ctx,
+            paneWidth: secondaryWidth,
+            isOnLeft: !primaryOnLeft,
+            isSplit: true,
+            child: ProviderScope(
+              key: ValueKey('secondary_scope_${user.username}'),
+              overrides: [
+                hubControllerProvider.overrideWith(
+                  () => HubController(isSecondaryPane: true),
+                ),
+              ],
+              child: HomeScreen(
+                key: ValueKey('secondary_home_${user.username}'),
+                user: user,
+                isSecondaryPane: true,
+              ),
+            ),
+          ),
+        );
+
+        return Row(
+          children: split.isSwapped
+              ? [secondaryPane, divider, primaryPane]
+              : [primaryPane, divider, secondaryPane],
+        );
+      },
+    );
+  }
+}

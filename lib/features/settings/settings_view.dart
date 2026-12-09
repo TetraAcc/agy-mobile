@@ -190,6 +190,13 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
   bool _loadingAdminNodes = false;
   List<HostNode> _adminNodes = const [];
+  bool _loadingAdminUsers = false;
+  List<UserProfile> _adminUsers = const [];
+  String _adminUsersError = '';
+  final Set<String> _expandedUsernames = <String>{};
+  final Map<String, Map<String, UserPermissionGrant>> _userDraftPerms = {};
+  final Map<String, String> _userDraftDefaultNodes = {};
+  final Set<String> _savingUsernames = <String>{};
   final Map<String, NodeUpdateStatus> _nodeUpdateStatuses = {};
   final Map<String, String> _nodeUpdateErrors = {};
   final Set<String> _checkingNodeIds = {};
@@ -224,6 +231,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       unawaited(_preloadWidgetFonts());
     }
     _loadAdminNodes();
+    if (_isAdmin) {
+      _loadAdminUsers();
+    }
   }
 
   Future<void> _preloadWidgetFonts() async {
@@ -399,6 +409,192 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         _adminNodes = ref.read(hubControllerProvider).nodes;
         _loadingAdminNodes = false;
       });
+    }
+  }
+
+  Future<void> _loadAdminUsers() async {
+    if (!_isAdmin) return;
+    setState(() {
+      _loadingAdminUsers = true;
+      _adminUsersError = '';
+    });
+    try {
+      final users = await ref.read(apiClientProvider).getAdminUsers();
+      if (!mounted) return;
+      setState(() {
+        _adminUsers = users;
+        for (final u in users) {
+          _userDraftPerms[u.username] = Map<String, UserPermissionGrant>.from(u.nodePermissions);
+          _userDraftDefaultNodes[u.username] = u.defaultNode;
+        }
+        _loadingAdminUsers = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _adminUsersError = e.toString();
+        _loadingAdminUsers = false;
+      });
+    }
+  }
+
+  void _toggleUserDraftGrant(String username, String nodeId, String kind) {
+    final map = _userDraftPerms.putIfAbsent(username, () => <String, UserPermissionGrant>{});
+    final existing = map[nodeId];
+    setState(() {
+      if (kind == 'read') {
+        if (existing != null) {
+          map.remove(nodeId);
+        } else {
+          map[nodeId] = UserPermissionGrant(nodeId: nodeId, canWrite: false, canDelete: false);
+        }
+      } else if (kind == 'write') {
+        final nextWrite = !(existing?.canWrite ?? false);
+        if (nextWrite) {
+          map[nodeId] = UserPermissionGrant(
+            nodeId: nodeId,
+            canWrite: true,
+            canDelete: existing?.canDelete ?? false,
+          );
+        } else if (existing != null) {
+          map[nodeId] = UserPermissionGrant(nodeId: nodeId, canWrite: false, canDelete: false);
+        }
+      } else if (kind == 'delete') {
+        final nextDel = !(existing?.canDelete ?? false);
+        if (nextDel) {
+          map[nodeId] = UserPermissionGrant(nodeId: nodeId, canWrite: true, canDelete: true);
+        } else if (existing != null) {
+          map[nodeId] = UserPermissionGrant(nodeId: nodeId, canWrite: existing.canWrite, canDelete: false);
+        }
+      }
+    });
+  }
+
+  Future<void> _saveUserPermissions(String username) async {
+    if (_savingUsernames.contains(username)) return;
+    setState(() => _savingUsernames.add(username));
+    try {
+      final draftMap = _userDraftPerms[username] ?? const <String, UserPermissionGrant>{};
+      final defaultNode = _userDraftDefaultNodes[username] ?? '';
+      final updated = await ref.read(apiClientProvider).updateAdminUserPermissions(
+            username: username,
+            nodes: draftMap.values.toList(),
+            defaultNode: defaultNode,
+          );
+      if (!mounted) return;
+      setState(() {
+        _adminUsers = _adminUsers.map((u) => u.username == username ? updated : u).toList();
+        _userDraftPerms[username] = Map<String, UserPermissionGrant>.from(updated.nodePermissions);
+        _userDraftDefaultNodes[username] = updated.defaultNode;
+      });
+      await ref.read(hubControllerProvider.notifier).refreshNodes();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已保存 $username 的节点权限'), behavior: SnackBarBehavior.floating),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('保存失败: $e'), behavior: SnackBarBehavior.floating),
+      );
+    } finally {
+      if (mounted) setState(() => _savingUsernames.remove(username));
+    }
+  }
+
+  Future<void> _revokeUserSessions(String username) async {
+    try {
+      final count = await ref.read(apiClientProvider).revokeAdminUserSessions(username);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已踢下线 $username（撤销 $count 个会话）'), behavior: SnackBarBehavior.floating),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('操作失败: $e'), behavior: SnackBarBehavior.floating),
+      );
+    }
+  }
+
+  Future<void> _showCreateUserDialog() async {
+    final userCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    final pwdCtrl = TextEditingController();
+    var role = 'member';
+    final created = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('新建网关用户'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: userCtrl,
+                decoration: const InputDecoration(labelText: '用户名（如 guest）'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(labelText: '显示名称（可选）'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: pwdCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: '初始密码（至少 8 位）'),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: role,
+                decoration: const InputDecoration(labelText: '角色'),
+                items: const [
+                  DropdownMenuItem(value: 'member', child: Text('member（普通用户）')),
+                  DropdownMenuItem(value: 'admin', child: Text('admin（管理员）')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setDialogState(() => role = v);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+            FilledButton(
+              onPressed: () async {
+                final u = userCtrl.text.trim();
+                final p = pwdCtrl.text;
+                if (u.isEmpty || p.length < 8) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(content: Text('请填写用户名且密码至少 8 位')),
+                  );
+                  return;
+                }
+                try {
+                  await ref.read(apiClientProvider).createAdminUser(
+                        username: u,
+                        password: p,
+                        displayName: nameCtrl.text.trim(),
+                        role: role,
+                      );
+                  if (ctx.mounted) Navigator.of(ctx).pop(true);
+                } catch (e) {
+                  if (ctx.mounted) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(
+                      SnackBar(content: Text('创建失败: $e')),
+                    );
+                  }
+                }
+              },
+              child: const Text('创建'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (created == true) {
+      await _loadAdminUsers();
     }
   }
 
@@ -1935,6 +2131,244 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                             ? AppColors.statusAmber(isDark)
                             : (isDark ? Colors.white60 : Colors.black54),
                       ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          }),
+        if (_isAdmin) ...[
+          const SizedBox(height: 18),
+          _buildAdminUsersSection(isDark, primary),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildAdminUsersSection(bool isDark, Color primary) {
+    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final cardBg = isDark ? AppColors.darkCard : AppColors.lightCard;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '用户与权限管理',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: textPrimary,
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: '刷新用户列表',
+              visualDensity: VisualDensity.compact,
+              onPressed: _loadingAdminUsers ? null : _loadAdminUsers,
+              icon: _loadingAdminUsers
+                  ? SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 1.8, color: primary),
+                    )
+                  : Icon(Icons.refresh_rounded, size: 17, color: textSecondary),
+            ),
+            const SizedBox(width: 4),
+            FilledButton.tonalIcon(
+              onPressed: _showCreateUserDialog,
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: const Icon(Icons.person_add_alt_1_rounded, size: 14),
+              label: const Text('新建用户', style: TextStyle(fontSize: 11.5)),
+            ),
+          ],
+        ),
+        if (_adminUsersError.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            _adminUsersError,
+            style: TextStyle(fontSize: 11.5, color: AppColors.statusRed(isDark)),
+          ),
+        ],
+        const SizedBox(height: 8),
+        if (_adminUsers.isEmpty && !_loadingAdminUsers)
+          Text(
+            '暂无可管理用户',
+            style: TextStyle(fontSize: 12, color: textSecondary),
+          )
+        else
+          ..._adminUsers.map((user) {
+            final expanded = _expandedUsernames.contains(user.username);
+            final draftMap = _userDraftPerms[user.username] ?? user.nodePermissions;
+            final draftDefault = _userDraftDefaultNodes[user.username] ?? user.defaultNode;
+            final saving = _savingUsernames.contains(user.username);
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: cardBg,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              user.username,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: textPrimary,
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: user.isAdmin
+                                    ? primary.withValues(alpha: 0.14)
+                                    : (isDark ? Colors.white.withValues(alpha: 0.06) : Colors.black.withValues(alpha: 0.05)),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                user.role,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: user.isAdmin ? primary : textSecondary,
+                                ),
+                              ),
+                            ),
+                            if (user.defaultNode.isNotEmpty)
+                              Text(
+                                '默认: ${user.defaultNode}',
+                                style: TextStyle(fontSize: 11, color: textSecondary),
+                              ),
+                          ],
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          setState(() {
+                            if (expanded) {
+                              _expandedUsernames.remove(user.username);
+                            } else {
+                              _expandedUsernames.add(user.username);
+                            }
+                          });
+                        },
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: Text(expanded ? '收起' : '编辑权限', style: const TextStyle(fontSize: 11.5)),
+                      ),
+                    ],
+                  ),
+                  if (expanded) ...[
+                    Divider(color: border, height: 14),
+                    ..._adminNodes.map((node) {
+                      final grant = draftMap[node.id];
+                      final hasRead = grant != null;
+                      final hasWrite = grant?.canWrite ?? false;
+                      final hasDelete = grant?.canDelete ?? false;
+                      final isDefault = draftDefault == node.id;
+
+                      Widget permChip(String label, bool active, VoidCallback onTap) {
+                        return InkWell(
+                          onTap: onTap,
+                          borderRadius: BorderRadius.circular(5),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                            decoration: BoxDecoration(
+                              color: active ? primary.withValues(alpha: 0.16) : Colors.transparent,
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(
+                                color: active ? primary.withValues(alpha: 0.55) : border,
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+                                color: active ? primary : textSecondary,
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                node.name,
+                                style: TextStyle(fontSize: 12, color: textPrimary),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            permChip('读', hasRead, () => _toggleUserDraftGrant(user.username, node.id, 'read')),
+                            const SizedBox(width: 4),
+                            permChip('写', hasWrite, () => _toggleUserDraftGrant(user.username, node.id, 'write')),
+                            const SizedBox(width: 4),
+                            permChip('删', hasDelete, () => _toggleUserDraftGrant(user.username, node.id, 'delete')),
+                            const SizedBox(width: 4),
+                            permChip(
+                              '默认',
+                              isDefault,
+                              () => setState(() => _userDraftDefaultNodes[user.username] = isDefault ? '' : node.id),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        OutlinedButton(
+                          onPressed: () => _revokeUserSessions(user.username),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.statusRed(isDark),
+                            side: BorderSide(color: AppColors.statusRed(isDark).withValues(alpha: 0.5)),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text('强制踢下线', style: TextStyle(fontSize: 11.5)),
+                        ),
+                        FilledButton(
+                          onPressed: saving ? null : () => _saveUserPermissions(user.username),
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: Text(saving ? '保存中...' : '保存权限', style: const TextStyle(fontSize: 11.5)),
+                        ),
+                      ],
                     ),
                   ],
                 ],

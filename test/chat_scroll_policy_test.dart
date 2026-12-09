@@ -49,7 +49,15 @@ class _FakeHubController extends HubController {
   HubState build() => _initial;
 
   @override
-  Future<void> initializeForUser(UserProfile user) async {}
+  Future<void> initializeForUser(
+    UserProfile user, {
+    String? preferredNodeId,
+    String? preferredSessionId,
+    String? preferredSessionTitle,
+    String? preferredRootId,
+    String? avoidNodeId,
+    String? avoidSessionId,
+  }) async {}
 
   @override
   Future<List<HostNode>> refreshNodes() async => state.nodes;

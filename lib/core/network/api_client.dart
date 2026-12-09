@@ -454,6 +454,73 @@ class ApiClient {
     );
   }
 
+  Future<List<UserProfile>> getAdminUsers() async {
+    return _exec(
+      () => _dio.get<dynamic>('/api/v2/admin/users'),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        final rawUsers = map['users'] as List<dynamic>? ?? const [];
+        return rawUsers
+            .whereType<Map>()
+            .map((e) => UserProfile.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      },
+    );
+  }
+
+  Future<UserProfile> createAdminUser({
+    required String username,
+    required String password,
+    String displayName = '',
+    String role = 'member',
+    String defaultNode = '',
+    List<UserPermissionGrant> nodes = const [],
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/admin/users',
+        data: {
+          'username': username,
+          'password': password,
+          'display_name': displayName,
+          'role': role,
+          'default_node': defaultNode,
+          'nodes': nodes.map((e) => e.toJson()).toList(),
+        },
+      ),
+      (data) => UserProfile.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<UserProfile> updateAdminUserPermissions({
+    required String username,
+    required List<UserPermissionGrant> nodes,
+    String defaultNode = '',
+  }) async {
+    return _exec(
+      () => _dio.put<dynamic>(
+        '/api/v2/admin/users/${Uri.encodeComponent(username)}/permissions',
+        data: {
+          'nodes': nodes.map((e) => e.toJson()).toList(),
+          'default_node': defaultNode,
+        },
+      ),
+      (data) => UserProfile.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<int> revokeAdminUserSessions(String username) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/admin/users/${Uri.encodeComponent(username)}/revoke-sessions',
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (map['revoked_count'] as num?)?.toInt() ?? 0;
+      },
+    );
+  }
+
   Future<NodeUpdateStatus> getNodeUpdateStatus(
     String nodeId, {
     bool fetch = true,
@@ -696,6 +763,75 @@ class ApiClient {
           'code_or_url': codeOrUrl,
           if (state.isNotEmpty) 'state': state,
         },
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (map['ok'] == true, map['message']?.toString() ?? '');
+      },
+    );
+  }
+
+  Future<RemoteOAuthStartData> startAccountOAuthSwitch(String nodeId) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/account/oauth/start',
+        options: Options(
+          connectTimeout: const Duration(seconds: 40),
+          receiveTimeout: const Duration(seconds: 40),
+        ),
+      ),
+      (data) => RemoteOAuthStartData.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<(bool ok, String message)> completeAccountOAuthSwitch(
+    String nodeId, {
+    required String codeOrUrl,
+    bool autoRestartEngine = true,
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/account/oauth/complete',
+        data: {
+          'code_or_url': codeOrUrl,
+          'auto_restart_engine': autoRestartEngine,
+        },
+        options: Options(
+          connectTimeout: const Duration(seconds: 45),
+          receiveTimeout: const Duration(seconds: 45),
+        ),
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (map['ok'] == true, map['message']?.toString() ?? '');
+      },
+    );
+  }
+
+  Future<(bool ok, String message)> relayAccountOAuthCallback(
+    String nodeId, {
+    required String callbackUrl,
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/account/oauth/relay',
+        data: {'callback_url': callbackUrl},
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (map['ok'] == true, map['message']?.toString() ?? '');
+      },
+    );
+  }
+
+  Future<(bool ok, String message)> restartNodeEngine(String nodeId) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/engine/restart',
+        options: Options(
+          connectTimeout: const Duration(seconds: 40),
+          receiveTimeout: const Duration(seconds: 40),
+        ),
       ),
       (data) {
         final map = Map<String, dynamic>.from(data as Map);

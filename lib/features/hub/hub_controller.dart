@@ -274,6 +274,10 @@ class HubState {
 }
 
 class HubController extends Notifier<HubState> {
+  final bool isSecondaryPane;
+
+  HubController({this.isSecondaryPane = false});
+
   static const _selectedNodePrefKey = 'v2_selected_node';
   static const _editToolNames = {'edit_file', 'write_file', 'replace_file_content', 'multi_replace_file_content'};
 
@@ -303,13 +307,24 @@ class HubController extends Notifier<HubState> {
 
   @override
   HubState build() {
+    ref.listen<AuthState>(authControllerProvider, (prev, next) {
+      final prevAuthed = prev?.status == AuthStatus.authenticated;
+      final prevUser = prev?.user?.username ?? '';
+      final nextUser = next.user?.username ?? '';
+      final loggedOut = prevAuthed && next.status != AuthStatus.authenticated;
+      final switchedUser =
+          prevUser.isNotEmpty && nextUser.isNotEmpty && prevUser != nextUser;
+      if (loggedOut || switchedUser) {
+        ref.invalidateSelf();
+      }
+    });
     ref.onDispose(() {
       _disposed = true;
       _quotaTimer?.cancel();
       _powerPollTimer?.cancel();
       _cachePersistTimer?.cancel();
       _disposeSocketSync();
-      if (AndroidNativeBridge.isAndroidNative) {
+      if (!isSecondaryPane && AndroidNativeBridge.isAndroidNative) {
         unawaited(AndroidNativeBridge.stopRunningNotification());
       }
     });
@@ -551,7 +566,15 @@ class HubController extends Notifier<HubState> {
     );
   }
 
-  Future<void> initializeForUser(UserProfile user) async {
+  Future<void> initializeForUser(
+    UserProfile user, {
+    String? preferredNodeId,
+    String? preferredSessionId,
+    String? preferredSessionTitle,
+    String? preferredRootId,
+    String? avoidNodeId,
+    String? avoidSessionId,
+  }) async {
     _disposed = false;
     state = state.copyWith(isInitializing: true);
     try {
@@ -569,19 +592,23 @@ class HubController extends Notifier<HubState> {
       }
 
       String? savedNode;
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        savedNode = prefs.getString(_selectedNodePrefKey);
-      } catch (_) {}
+      if (!isSecondaryPane) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          savedNode = prefs.getString(_selectedNodePrefKey);
+        } catch (_) {}
+      }
 
       var warmedNodeId = '';
-      if (savedNode != null && _cacheSnapshot.hasCacheForNode(savedNode)) {
-        warmedNodeId = savedNode;
-      } else if (_cacheSnapshot.lastNodeId.isNotEmpty &&
-          _cacheSnapshot.hasCacheForNode(_cacheSnapshot.lastNodeId)) {
-        warmedNodeId = _cacheSnapshot.lastNodeId;
-      } else if (_cacheSnapshot.nodes.isNotEmpty) {
-        warmedNodeId = _cacheSnapshot.nodes.first.id;
+      if (!isSecondaryPane) {
+        if (savedNode != null && _cacheSnapshot.hasCacheForNode(savedNode)) {
+          warmedNodeId = savedNode;
+        } else if (_cacheSnapshot.lastNodeId.isNotEmpty &&
+            _cacheSnapshot.hasCacheForNode(_cacheSnapshot.lastNodeId)) {
+          warmedNodeId = _cacheSnapshot.lastNodeId;
+        } else if (_cacheSnapshot.nodes.isNotEmpty) {
+          warmedNodeId = _cacheSnapshot.nodes.first.id;
+        }
       }
 
       if (warmedNodeId.isNotEmpty) {
@@ -609,7 +636,23 @@ class HubController extends Notifier<HubState> {
       if (_disposed) return;
 
       var targetNodeId = '';
-      if (savedNode != null && nodes.any((n) => n.id == savedNode)) {
+      final cleanPrefNode = (preferredNodeId ?? '').trim();
+      if (cleanPrefNode.isNotEmpty && nodes.any((n) => n.id == cleanPrefNode)) {
+        targetNodeId = cleanPrefNode;
+      } else if (isSecondaryPane) {
+        final cleanAvoid = (avoidNodeId ?? '').trim();
+        final otherOnline = nodes.where((n) => n.id != cleanAvoid && n.isOnline);
+        if (otherOnline.isNotEmpty) {
+          targetNodeId = otherOnline.first.id;
+        } else {
+          final otherAny = nodes.where((n) => n.id != cleanAvoid);
+          if (otherAny.isNotEmpty) {
+            targetNodeId = otherAny.first.id;
+          } else if (nodes.isNotEmpty) {
+            targetNodeId = nodes.first.id;
+          }
+        }
+      } else if (savedNode != null && nodes.any((n) => n.id == savedNode)) {
         targetNodeId = savedNode;
       } else if (defaultNode.isNotEmpty && nodes.any((n) => n.id == defaultNode)) {
         targetNodeId = defaultNode;
@@ -617,7 +660,7 @@ class HubController extends Notifier<HubState> {
         targetNodeId = nodes.first.id;
       }
 
-      if (targetNodeId.isNotEmpty) {
+      if (targetNodeId.isNotEmpty && !isSecondaryPane) {
         _cacheSnapshot = CachedHubSnapshot(
           nodes: nodes,
           lastNodeId: targetNodeId,
@@ -628,7 +671,10 @@ class HubController extends Notifier<HubState> {
         unawaited(SessionCacheStore.saveNodes(nodes, selectedNodeId: targetNodeId));
       }
 
-      if (targetNodeId.isNotEmpty && targetNodeId != warmedNodeId && _cacheSnapshot.hasCacheForNode(targetNodeId)) {
+      if (targetNodeId.isNotEmpty &&
+          !isSecondaryPane &&
+          targetNodeId != warmedNodeId &&
+          _cacheSnapshot.hasCacheForNode(targetNodeId)) {
         _applyNodeCacheToState(targetNodeId, nodesOverride: nodes);
       } else {
         state = state.copyWith(nodes: nodes, selectedNodeId: targetNodeId);
@@ -640,6 +686,40 @@ class HubController extends Notifier<HubState> {
             _socket != null &&
             _socketNodeId == targetNodeId;
         await _connectAndLoadNode(targetNodeId, reuseExistingSocket: canReuse);
+        if (_disposed) return;
+
+        final cleanPrefSid = (preferredSessionId ?? '').trim();
+        if (cleanPrefSid.isNotEmpty && state.activeSessionId != cleanPrefSid) {
+          await selectSession(
+            SessionItem(
+              id: cleanPrefSid,
+              title: (preferredSessionTitle != null &&
+                      preferredSessionTitle.trim().isNotEmpty)
+                  ? preferredSessionTitle.trim()
+                  : '会话',
+              rootId: (preferredRootId != null &&
+                      preferredRootId.trim().isNotEmpty)
+                  ? preferredRootId.trim()
+                  : 'scratch',
+            ),
+          );
+        } else if (isSecondaryPane &&
+            avoidNodeId == targetNodeId &&
+            avoidSessionId != null &&
+            avoidSessionId.isNotEmpty &&
+            state.activeSessionId == avoidSessionId) {
+          // Avoid opening the exact same session on the same node by default.
+          final all = <SessionItem>[
+            for (final list in state.projects.values) ...list,
+            ...state.generalSessions,
+          ];
+          for (final s in all) {
+            if (s.id != avoidSessionId) {
+              await selectSession(s);
+              break;
+            }
+          }
+        }
       } else if (warmedNodeId.isNotEmpty) {
         _disposeSocketSync();
       }
@@ -735,19 +815,23 @@ class HubController extends Notifier<HubState> {
         _disposeSocketSync();
         _quotaTimer?.cancel();
         _applyNodeCacheToState(nodeId, nodesOverride: state.nodes);
-        try {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setString(_selectedNodePrefKey, nodeId);
-        } catch (_) {}
+        if (!isSecondaryPane) {
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString(_selectedNodePrefKey, nodeId);
+          } catch (_) {}
+        }
         return null;
       }
       return '【${target.name}】当前处于离线状态';
     }
 
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_selectedNodePrefKey, nodeId);
-    } catch (_) {}
+    if (!isSecondaryPane) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_selectedNodePrefKey, nodeId);
+      } catch (_) {}
+    }
 
     if (_cacheSnapshot.hasCacheForNode(nodeId)) {
       _applyNodeCacheToState(nodeId, nodesOverride: state.nodes);
@@ -861,7 +945,7 @@ class HubController extends Notifier<HubState> {
   }
 
   void _syncRunningNotification() {
-    if (!AndroidNativeBridge.isAndroidNative || _disposed) return;
+    if (isSecondaryPane || !AndroidNativeBridge.isAndroidNative || _disposed) return;
     if (state.isActiveSessionRunning) {
       if (_isAppInBackground && _lastNotifiedRunningTitle.isEmpty) {
         return;
@@ -885,7 +969,7 @@ class HubController extends Notifier<HubState> {
   }
 
   void _maybeNotifyAskQuestion(AgentMessage step) {
-    if (!AndroidNativeBridge.isAndroidNative || !_isAppInBackground) return;
+    if (isSecondaryPane || !AndroidNativeBridge.isAndroidNative || !_isAppInBackground) return;
     if (step.stepIndex <= _lastAskQuestionStep) return;
     for (final tool in step.toolCalls) {
       if (tool.name == 'ask_question') {
@@ -1395,7 +1479,8 @@ class HubController extends Notifier<HubState> {
         state = state.copyWith(runningSessionIds: nextRunning);
         _syncRunningNotification();
         if (wasRunning && !event.isRunning) {
-          if (AndroidNativeBridge.isAndroidNative &&
+          if (!isSecondaryPane &&
+              AndroidNativeBridge.isAndroidNative &&
               _isAppInBackground &&
               event.sessionId == state.activeSessionId) {
             unawaited(
@@ -1425,7 +1510,8 @@ class HubController extends Notifier<HubState> {
             resolvingApprovalIds: _pruneResolvingIds(event.approvals),
             supportsToolApproval: true,
           );
-          if (hadNone &&
+          if (!isSecondaryPane &&
+              hadNone &&
               event.approvals.isNotEmpty &&
               AndroidNativeBridge.isAndroidNative &&
               _isAppInBackground) {
