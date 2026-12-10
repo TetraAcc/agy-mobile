@@ -37,10 +37,10 @@ class _SessionStepsBarState extends State<SessionStepsBar> {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: widget.isDark ? const Color(0xFF18181B) : const Color(0xFFF8F8F9),
+        color: widget.isDark ? AppColors.darkSurface : AppColors.lightSurface,
         border: Border(
           bottom: BorderSide(
-            color: widget.isDark ? const Color(0xFF222226) : const Color(0xFFE4E4E7),
+            color: widget.isDark ? AppColors.darkBorder : AppColors.lightBorder,
           ),
         ),
       ),

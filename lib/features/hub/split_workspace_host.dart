@@ -1,10 +1,12 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/responsive_layout.dart';
-import '../../core/theme/app_colors.dart';
+import '../../core/widgets/app_top_toast.dart';
+import '../../core/widgets/resizable_pill_handle.dart';
 import '../../models/models.dart';
 import 'home_screen.dart';
 import 'hub_controller.dart';
@@ -217,7 +219,7 @@ class SplitWorkspaceHost extends ConsumerWidget {
     final split = ref.watch(splitWorkspaceProvider);
     final splitNotifier = ref.read(splitWorkspaceProvider.notifier);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    const dividerWidth = 6.0;
+    const dividerWidth = 8.0;
 
     return LayoutBuilder(
       builder: (ctx, constraints) {
@@ -273,28 +275,34 @@ class SplitWorkspaceHost extends ConsumerWidget {
           return Row(children: [primaryPane]);
         }
 
-        final divider = MouseRegion(
+        final divider = ResizablePillHandle(
           key: const ValueKey('split_host_drag_divider'),
-          cursor: SystemMouseCursors.resizeColumn,
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onDoubleTap: () => splitNotifier.setSplitRatio(0.5),
-            onHorizontalDragUpdate: (details) {
-              final next = split.splitRatio + (details.delta.dx / usableWidth);
-              splitNotifier.setSplitRatio(next);
-            },
-            child: Container(
-              width: dividerWidth,
-              color: isDark ? AppColors.darkBg : AppColors.lightBg,
-              child: Center(
-                child: Container(
-                  width: 1.5,
-                  height: double.infinity,
-                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-                ),
-              ),
-            ),
-          ),
+          axis: Axis.vertical,
+          isDark: isDark,
+          hitThickness: dividerWidth,
+          tooltip: '拖动调节分屏比例，双击恢复 50:50 等分',
+          onDoubleTap: () {
+            splitNotifier.setSplitRatio(0.5);
+            AppTopToast.show(
+              ctx,
+              '分屏比例已复位 50:50',
+              duration: const Duration(milliseconds: 1400),
+            );
+          },
+          onDragUpdate: (details) {
+            final prev = split.splitRatio;
+            var next = (prev + (details.delta.dx / usableWidth))
+                .clamp(0.30, 0.70)
+                .toDouble();
+            // Gentle center magnetic snap at 50:50
+            if ((next - 0.50).abs() < 0.016) {
+              if ((prev - 0.50).abs() >= 0.016) {
+                HapticFeedback.selectionClick();
+              }
+              next = 0.50;
+            }
+            splitNotifier.setSplitRatio(next);
+          },
         );
 
         final secondaryPane = Expanded(

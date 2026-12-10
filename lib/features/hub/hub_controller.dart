@@ -523,15 +523,9 @@ class HubController extends Notifier<HubState> {
         (_cacheSnapshot.nodes.isNotEmpty
             ? _cacheSnapshot.nodes
                 .map(
-                  (n) => HostNode(
-                    id: n.id,
-                    name: n.name,
+                  (n) => n.copyWith(
                     isOnline: false,
                     engineAlive: false,
-                    isLocal: n.isLocal,
-                    lastSeen: n.lastSeen,
-                    canWrite: n.canWrite,
-                    canDelete: n.canDelete,
                   ),
                 )
                 .toList()
@@ -952,7 +946,7 @@ class HubController extends Notifier<HubState> {
       }
       final title = state.activeSessionTitle.trim().isNotEmpty
           ? state.activeSessionTitle.trim()
-          : 'AGY Remote 任务运行中';
+          : 'TetraSync 任务运行中';
       final focus = state.activeFocusText.trim();
       final body = focus.isNotEmpty ? focus : 'Agent 正在执行指令...';
       if (title == _lastNotifiedRunningTitle && body == _lastNotifiedRunningBody) {
@@ -1092,16 +1086,9 @@ class HubController extends Notifier<HubState> {
 
       final updatedNodes = state.nodes
           .map((n) => n.id == nodeId
-              ? HostNode(
-                  id: n.id,
-                  name: n.name,
+              ? n.copyWith(
                   isOnline: true,
                   engineAlive: tree.engineAlive,
-                  isLocal: n.isLocal,
-                  lastSeen: n.lastSeen,
-                  version: n.version,
-                  canWrite: n.canWrite,
-                  canDelete: n.canDelete,
                 )
               : n)
           .toList();
@@ -2953,8 +2940,63 @@ class HubController extends Notifier<HubState> {
     return _api.getFileTree(state.selectedNodeId, rootId, path: subPath);
   }
 
+  Future<WorkspaceBrowseData> browseWorkspaces({
+    String path = '',
+    bool showHidden = false,
+  }) async {
+    return _api.browseWorkspaces(
+      state.selectedNodeId,
+      path: path,
+      showHidden: showHidden,
+    );
+  }
+
+  Future<OpenWorkspaceResult> openOrCreateWorkspace({
+    required String path,
+    String createName = '',
+  }) async {
+    final res = await _api.openOrCreateWorkspace(
+      state.selectedNodeId,
+      path: path,
+      createName: createName,
+    );
+    await refreshFileRoots();
+    return res;
+  }
+
+  Future<List<FileRootItem>> fetchFileRootsForNode(String nodeId) async {
+    return _api.getFileRoots(nodeId);
+  }
+
+  Future<NodeFileTransferResult> transferFileToNode({
+    required String sourceRootId,
+    required String sourcePath,
+    required String targetNodeId,
+    required String targetRootId,
+    String targetDir = '',
+    bool overwrite = false,
+  }) async {
+    return _api.transferFileBetweenNodes(
+      sourceNodeId: state.selectedNodeId,
+      sourceRootId: sourceRootId,
+      sourcePath: sourcePath,
+      targetNodeId: targetNodeId,
+      targetRootId: targetRootId,
+      targetDir: targetDir,
+      overwrite: overwrite,
+    );
+  }
+
   Future<FileContentData> readFileContent(String rootId, String relPath) async {
     return _api.getFileContent(state.selectedNodeId, rootId, relPath);
+  }
+
+  Future<FileContentData> readSessionFileContent(String pathOrUri) async {
+    return _api.getSessionFileContent(
+      state.selectedNodeId,
+      state.activeSessionId,
+      pathOrUri,
+    );
   }
 
   Future<FileContentData> previewOfficeFile(String rootId, String relPath) async {

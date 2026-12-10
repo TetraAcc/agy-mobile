@@ -5,19 +5,64 @@
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="description" content="AGY Remote Hub">
-  <meta name="theme-color" content="#0D1014" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#F2F4F7" media="(prefers-color-scheme: light)">
+  <meta name="description" content="TetraSync">
+  <meta name="theme-color" content="#13171D" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="AGY Remote">
+  <meta name="apple-mobile-web-app-title" content="TetraSync">
   <meta name="format-detection" content="telephone=no">
-  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
-  <link rel="icon" type="image/png" href="favicon.png?v=2">
-  <title>AGY Remote Hub</title>
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=3">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3">
+  <link rel="icon" type="image/png" href="icons/favicon-dark.png?v=3" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/png" href="icons/favicon-light.png?v=3" media="(prefers-color-scheme: light)">
+  <link rel="icon" type="image/png" href="favicon.png?v=3">
+  <title>TetraSync</title>
   <link rel="manifest" href="manifest.json">
+  <script>
+    (function () {
+      function parseStr(v) {
+        if (!v) return '';
+        return v.replace(/^"|"$/g, '').trim();
+      }
+      var modePref = '';
+      var darkPref = null;
+      var animPref = null;
+      var accentPref = '';
+      try {
+        modePref = parseStr(localStorage.getItem('flutter.app_theme_mode'));
+        darkPref = localStorage.getItem('flutter.is_dark_mode');
+        animPref = localStorage.getItem('flutter.splash_animation_enabled');
+        accentPref = parseStr(localStorage.getItem('flutter.accent_theme'));
+      } catch (_) {}
+      var sysDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)').matches : true;
+      var isDark = modePref === 'dark'
+        ? true
+        : (modePref === 'light'
+          ? false
+          : (darkPref !== null ? (darkPref === 'true') : sysDark));
+      var root = document.documentElement;
+      root.classList.add(isDark ? 'ts-dark' : 'ts-light');
+      if (animPref === 'false') {
+        root.classList.add('ts-no-anim');
+      }
+      var accentMap = {
+        emerald:    { dark: [82, 209, 160],  light: [20, 122, 86] },
+        amber:      { dark: [250, 179, 135], light: [194, 78, 16] },
+        nord_amber: { dark: [235, 203, 139], light: [154, 103, 0] },
+        teal:       { dark: [136, 192, 208], light: [27, 110, 132] },
+        violet:     { dark: [203, 166, 247], light: [109, 62, 199] },
+        blue:       { dark: [137, 180, 250], light: [29, 92, 214] }
+      };
+      var pair = accentMap[accentPref] || accentMap.emerald;
+      var rgb = isDark ? pair.dark : pair.light;
+      root.style.setProperty('--ts-accent-rgb', rgb[0] + ', ' + rgb[1] + ', ' + rgb[2]);
+      root.style.setProperty('--ts-accent-hex', 'rgb(' + rgb[0] + ', ' + rgb[1] + ', ' + rgb[2] + ')');
+      window.__tsSplashDark = isDark;
+      window.__tsSplashNoAnim = (animPref === 'false');
+    })();
+  </script>
   <style>
     html, body {
       margin: 0;
@@ -28,15 +73,13 @@
       overscroll-behavior: none;
       -webkit-tap-highlight-color: transparent;
       -webkit-touch-callout: none;
-      background-color: #0D1014;
+      background-color: #13171D;
       color: #F1F5F9;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
     }
-    @media (prefers-color-scheme: light) {
-      html, body {
-        background-color: #F2F4F7;
-        color: #111827;
-      }
+    html.ts-light, html.ts-light body {
+      background-color: #FFFFFF;
+      color: #111827;
     }
     #agy-splash {
       position: fixed;
@@ -47,27 +90,76 @@
       justify-content: center;
       z-index: 9999;
       background-color: inherit;
-      transition: opacity 0.22s ease-out;
+      transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1), transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    html.ts-no-anim #agy-splash {
+      transition: none;
     }
     #agy-splash.fade-out {
       opacity: 0;
+      transform: scale(1.03);
       pointer-events: none;
     }
-    #agy-splash img {
-      width: 72px;
-      height: 72px;
-      border-radius: 18px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+    html.ts-no-anim #agy-splash.fade-out {
+      transform: none;
+    }
+    #agy-splash .icon-wrap {
+      width: 92px;
+      height: 92px;
+      border-radius: 24px;
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      box-shadow: 0 8px 18px rgba(0, 0, 0, 0.36);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    html.ts-light #agy-splash .icon-wrap {
+      border: 1px solid rgba(0, 0, 0, 0.08);
+      box-shadow: 0 8px 18px rgba(0, 0, 0, 0.10);
+    }
+    #agy-splash .icon-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    #agy-splash .brand-row {
+      margin-top: 22px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    #agy-splash .breath-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background-color: var(--ts-accent-hex, #52D1A0);
+      box-shadow: 0 0 8px rgba(var(--ts-accent-rgb, 82, 209, 160), 0.55);
+      animation: tsBreathDot 2.0s ease-in-out infinite alternate;
+      flex-shrink: 0;
+    }
+    html.ts-light #agy-splash .breath-dot {
+      box-shadow: 0 0 8px rgba(var(--ts-accent-rgb, 20, 122, 86), 0.45);
     }
     #agy-splash .title {
-      margin-top: 14px;
-      font-size: 14px;
+      font-size: 19px;
       font-weight: 600;
       letter-spacing: 0.3px;
-      opacity: 0.78;
+      line-height: 1.2;
+    }
+    html.ts-no-anim #agy-splash .breath-dot {
+      animation: none;
+      opacity: 0.85;
+      box-shadow: 0 0 4px rgba(var(--ts-accent-rgb, 82, 209, 160), 0.35);
+    }
+    html.ts-light.ts-no-anim #agy-splash .breath-dot {
+      box-shadow: 0 0 4px rgba(var(--ts-accent-rgb, 20, 122, 86), 0.30);
+    }
+    @keyframes tsBreathDot {
+      0% { opacity: 0.30; box-shadow: 0 0 4px rgba(var(--ts-accent-rgb, 82, 209, 160), 0.20); }
+      100% { opacity: 1.0; box-shadow: 0 0 12px 0.5px rgba(var(--ts-accent-rgb, 82, 209, 160), 0.65); }
     }
     #agy-splash .status {
-      margin-top: 10px;
+      margin-top: 14px;
       font-size: 12px;
       opacity: 0;
       transition: opacity 0.2s ease-out;
@@ -79,7 +171,7 @@
     }
     #agy-splash .retry-btn {
       display: none;
-      margin-top: 14px;
+      margin-top: 12px;
       padding: 7px 16px;
       border-radius: 8px;
       border: 1px solid rgba(128, 128, 128, 0.32);
@@ -96,23 +188,37 @@
 </head>
 <body>
   <div id="agy-splash">
-    <img src="apple-touch-icon.png?v=2" alt="AGY Remote">
-    <div class="title">AGY Remote</div>
+    <div class="icon-wrap">
+      <img id="ts-splash-img" src="icons/splash-dark.png?v=4" alt="TetraSync">
+    </div>
+    <div class="brand-row">
+      <span class="breath-dot" aria-hidden="true"></span>
+      <span class="title">TetraSync</span>
+    </div>
     <div id="agy-splash-status" class="status">正在加载工作台组件，请稍候...</div>
     <button id="agy-splash-retry" class="retry-btn" type="button">刷新重试</button>
   </div>
   <script>
     (function () {
+      var imgEl = document.getElementById('ts-splash-img');
+      if (imgEl && window.__tsSplashDark === false) {
+        imgEl.src = 'icons/splash-light.png?v=4';
+      }
+
       var dismissed = false;
       function dismissSplash() {
         if (dismissed) return;
         dismissed = true;
         var el = document.getElementById('agy-splash');
         if (el) {
+          if (window.__tsSplashNoAnim) {
+            if (el.parentNode) el.parentNode.removeChild(el);
+            return;
+          }
           el.classList.add('fade-out');
           setTimeout(function () {
             if (el.parentNode) el.parentNode.removeChild(el);
-          }, 240);
+          }, 260);
         }
       }
 

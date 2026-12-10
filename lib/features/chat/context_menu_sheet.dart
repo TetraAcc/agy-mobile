@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/config/responsive_layout.dart';
+import '../../core/theme/app_colors.dart';
 
 class ContextMenuSheet extends StatelessWidget {
   final bool isDark;
@@ -9,7 +10,7 @@ class ContextMenuSheet extends StatelessWidget {
   final VoidCallback onPickImage;
   final VoidCallback? onTakePhoto;
   final VoidCallback onRequestGitDiff;
-  final VoidCallback onOpenWorkspaceFiles;
+  final VoidCallback? onOpenWorkspaceFiles;
   final VoidCallback? onOpenSessionArtifacts;
   final VoidCallback? onOpenQuickCommands;
 
@@ -21,7 +22,7 @@ class ContextMenuSheet extends StatelessWidget {
     required this.onPickImage,
     this.onTakePhoto,
     required this.onRequestGitDiff,
-    required this.onOpenWorkspaceFiles,
+    this.onOpenWorkspaceFiles,
     this.onOpenSessionArtifacts,
     this.onOpenQuickCommands,
   });
@@ -34,7 +35,7 @@ class ContextMenuSheet extends StatelessWidget {
     required VoidCallback onPickImage,
     VoidCallback? onTakePhoto,
     required VoidCallback onRequestGitDiff,
-    required VoidCallback onOpenWorkspaceFiles,
+    VoidCallback? onOpenWorkspaceFiles,
     VoidCallback? onOpenSessionArtifacts,
     VoidCallback? onOpenQuickCommands,
   }) {
@@ -42,7 +43,7 @@ class ContextMenuSheet extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       constraints: ResponsiveLayout.compactSheetConstraints(context),
-      backgroundColor: isDark ? const Color(0xFF18181B) : Colors.white,
+      backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -127,21 +128,22 @@ class ContextMenuSheet extends StatelessWidget {
                     },
                   ),
               ],
-              _buildMenuItem(
-                context,
-                icon: Icons.folder_open_rounded,
-                title: '工作区文件',
-                subtitle: '浏览受控工程文件、在线预览 PDF/图片与下载',
-                onTap: () {
-                  Navigator.pop(context);
-                  onOpenWorkspaceFiles();
-                },
-              ),
+              if (onOpenWorkspaceFiles != null)
+                _buildMenuItem(
+                  context,
+                  icon: Icons.folder_open_rounded,
+                  title: '工作区文件',
+                  subtitle: '浏览受控工程文件、在线预览 PDF/图片与下载',
+                  onTap: () {
+                    Navigator.pop(context);
+                    onOpenWorkspaceFiles!();
+                  },
+                ),
               _buildMenuItem(
                 context,
                 icon: Icons.difference_rounded,
                 title: '变更评审 (Diff)',
-                subtitle: '查看本会话文件修改与工程 Git 变更，支持逐处批注',
+                subtitle: '查看本会话文件修改与工程 Git 变更，划选文字可引用或标注',
                 onTap: () {
                   Navigator.pop(context);
                   onRequestGitDiff();

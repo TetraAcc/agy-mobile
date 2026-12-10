@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/app_top_toast.dart';
 import '../chat/markdown_message_body.dart';
 
 class BtwMessageItem {
@@ -237,14 +238,11 @@ class _BtwPanelState extends State<BtwPanel> {
                               InkWell(
                                 onTap: () {
                                   Clipboard.setData(ClipboardData(text: item.content));
-                                  ScaffoldMessenger.of(context)
-                                    ..hideCurrentSnackBar()
-                                    ..showSnackBar(
-                                      const SnackBar(
-                                        content: Text('已复制旁路回答'),
-                                        duration: Duration(seconds: 1),
-                                      ),
-                                    );
+                                  AppTopToast.show(
+                                    context,
+                                    '已复制旁路回答',
+                                    duration: const Duration(milliseconds: 1500),
+                                  );
                                 },
                                 borderRadius: BorderRadius.circular(4),
                                 child: Padding(

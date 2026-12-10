@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/config/responsive_layout.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/widgets/app_top_toast.dart';
+import '../../core/widgets/selection_quote_area.dart';
 import '../../models/models.dart';
 
 class ToolDetailSheet extends StatefulWidget {
@@ -9,6 +12,7 @@ class ToolDetailSheet extends StatefulWidget {
   final ToolCallItem initialTool;
   final bool isDark;
   final Future<ToolCallOutputData> Function(int stepIndex) onLoadOutput;
+  final QuoteDraftCallback? onAddQuote;
 
   const ToolDetailSheet({
     super.key,
@@ -16,6 +20,7 @@ class ToolDetailSheet extends StatefulWidget {
     required this.initialTool,
     required this.isDark,
     required this.onLoadOutput,
+    this.onAddQuote,
   });
 
   static Future<void> show(
@@ -24,12 +29,13 @@ class ToolDetailSheet extends StatefulWidget {
     required ToolCallItem initialTool,
     required bool isDark,
     required Future<ToolCallOutputData> Function(int stepIndex) onLoadOutput,
+    QuoteDraftCallback? onAddQuote,
   }) {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       constraints: ResponsiveLayout.workspaceSheetConstraints(context),
-      backgroundColor: isDark ? const Color(0xFF111113) : Colors.white,
+      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -38,6 +44,7 @@ class ToolDetailSheet extends StatefulWidget {
         initialTool: initialTool,
         isDark: isDark,
         onLoadOutput: onLoadOutput,
+        onAddQuote: onAddQuote,
       ),
     );
   }
@@ -90,9 +97,7 @@ class _ToolDetailSheetState extends State<ToolDetailSheet> {
 
   void _copy(String text, String tip) {
     Clipboard.setData(ClipboardData(text: text));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(tip), duration: const Duration(seconds: 1)),
-    );
+    AppTopToast.show(context, tip, duration: const Duration(milliseconds: 1600));
   }
 
   @override
@@ -165,12 +170,17 @@ class _ToolDetailSheetState extends State<ToolDetailSheet> {
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFCBD5E1)),
                   ),
-                  child: SelectableText(
-                    cmdText,
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12,
-                      color: isDark ? const Color(0xFF38BDF8) : const Color(0xFF0369A1),
+                  child: SelectionQuoteArea(
+                    sourceLabel: '工具 · ${tool.name}',
+                    isDark: isDark,
+                    onAddQuote: widget.onAddQuote,
+                    child: Text(
+                      cmdText,
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        color: isDark ? const Color(0xFF38BDF8) : const Color(0xFF0369A1),
+                      ),
                     ),
                   ),
                 ),
@@ -187,21 +197,26 @@ class _ToolDetailSheetState extends State<ToolDetailSheet> {
                     border: Border.all(color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFCBD5E1)),
                   ),
                   child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: tool.args.entries.map((e) {
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: SelectableText(
-                            '${e.key}: ${e.value}',
-                            style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 11.5,
-                              color: isDark ? Colors.white70 : Colors.black87,
+                    child: SelectionQuoteArea(
+                      sourceLabel: '工具 · ${tool.name}',
+                      isDark: isDark,
+                      onAddQuote: widget.onAddQuote,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: tool.args.entries.map((e) {
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Text(
+                              '${e.key}: ${e.value}',
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 11.5,
+                                color: isDark ? Colors.white70 : Colors.black87,
+                              ),
                             ),
-                          ),
-                        );
-                      }).toList(),
+                          );
+                        }).toList(),
+                      ),
                     ),
                   ),
                 ),
@@ -239,13 +254,18 @@ class _ToolDetailSheetState extends State<ToolDetailSheet> {
                                   ),
                                 )
                               : SingleChildScrollView(
-                                  child: SelectableText(
-                                    outputText,
-                                    style: TextStyle(
-                                      fontFamily: 'monospace',
-                                      fontSize: 11.5,
-                                      height: 1.45,
-                                      color: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF222226),
+                                  child: SelectionQuoteArea(
+                                    sourceLabel: '工具 · ${tool.name}',
+                                    isDark: isDark,
+                                    onAddQuote: widget.onAddQuote,
+                                    child: Text(
+                                      outputText,
+                                      style: TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 11.5,
+                                        height: 1.45,
+                                        color: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF222226),
+                                      ),
                                     ),
                                   ),
                                 ),

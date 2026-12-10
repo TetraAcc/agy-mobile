@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import re
 import time
@@ -26,6 +27,8 @@ from agy_hub.common.schemas import (
     DownloadTicketResponse,
     LoginRequest,
     LoginResponse,
+    NodeFileTransferRequest,
+    NodeFileTransferResponse,
     NodePowerStatusResponse,
     NodesResponse,
     RefreshRequest,
@@ -36,7 +39,7 @@ from agy_hub.common.schemas import (
     WidgetSummaryRequest,
     WidgetSummaryResponse,
 )
-from agy_hub.common.security import issue_file_ticket, verify_file_ticket
+from agy_hub.common.security import issue_file_ticket, sign_internal_request, verify_file_ticket
 from agy_hub.gateway.auth import REFRESH_COOKIE_NAME, AuthService
 from agy_hub.gateway.widget import build_widget_summary
 from agy_hub.gateway.config import (
@@ -190,7 +193,7 @@ def create_gateway_app(
 
     _release_cache: dict[str, Any] = {"ts": 0.0, "data": None, "apk_asset_id": 0}
     _release_cache_ttl = 600.0
-    _apk_sig_ttl_seconds = 900
+    _apk_sig_ttl_seconds = 43200
 
     def _sign_apk_download(asset_id: int, exp: int) -> str:
         msg = f"apk:{asset_id}:{exp}".encode("utf-8")
@@ -240,7 +243,7 @@ def create_gateway_app(
         if not force and isinstance(cached_data, AppReleaseResponse) and (now - float(_release_cache.get("ts", 0.0))) < _release_cache_ttl:
             return _decorate_release_for_request(request, cached_data, cached_asset_id, gh_token)
 
-        repo = (config.github_repo or "TetraAcc/agy-mobile").strip().strip("/")
+        repo = (config.github_repo or "TetraAcc/TetraSync").strip().strip("/")
         api_url = f"https://api.github.com/repos/{repo}/releases/latest"
         headers = {
             "Accept": "application/vnd.github+json",
@@ -332,7 +335,7 @@ def create_gateway_app(
         if not gh_token:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="GitHub token not configured")
 
-        repo = (config.github_repo or "TetraAcc/agy-mobile").strip().strip("/")
+        repo = (config.github_repo or "TetraAcc/TetraSync").strip().strip("/")
         asset_api_url = f"https://api.github.com/repos/{repo}/releases/assets/{asset_id}"
         headers = {
             "Accept": "application/octet-stream",
@@ -739,6 +742,111 @@ def create_gateway_app(
         )
         filename = Path(payload.path).name or "download"
         return DownloadTicketResponse(ticket=ticket, expires_in=600, filename=filename)
+
+    @app.post("/api/v2/files/transfer", response_model=NodeFileTransferResponse)
+    async def transfer_file_between_nodes(
+        payload: NodeFileTransferRequest,
+        user: UserProfile = Depends(get_current_user),
+    ) -> NodeFileTransferResponse:
+        src_perms = auth_service.check_node_access(
+            user,
+            payload.source_node_id,
+            require_write=False,
+            require_delete=False,
+        )
+        dst_perms = auth_service.check_node_access(
+            user,
+            payload.target_node_id,
+            require_write=True,
+            require_delete=False,
+        )
+        src_cfg = config.nodes[payload.source_node_id]
+        dst_cfg = config.nodes[payload.target_node_id]
+        src_filename = Path(payload.source_path.replace("\\", "/")).name or "transfer.bin"
+
+        src_perm_json = json.dumps(
+            {"can_write": src_perms.can_write, "can_delete": src_perms.can_delete},
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        dst_perm_json = json.dumps(
+            {"can_write": dst_perms.can_write, "can_delete": dst_perms.can_delete},
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        src_headers = sign_internal_request(
+            secret=config.internal_secret,
+            method="GET",
+            path="/agent/files/download",
+            user=user.username,
+            permissions=src_perm_json,
+        )
+        dst_headers = sign_internal_request(
+            secret=config.internal_secret,
+            method="POST",
+            path="/agent/files/receive-transfer",
+            user=user.username,
+            permissions=dst_perm_json,
+        )
+        src_query = urllib.parse.urlencode(
+            {"root_id": payload.source_root_id, "path": payload.source_path}
+        )
+        dst_query = urllib.parse.urlencode(
+            {
+                "root_id": payload.target_root_id,
+                "sub_path": payload.target_dir,
+                "filename": src_filename,
+                "overwrite": "true" if payload.overwrite else "false",
+            }
+        )
+        src_url = f"{src_cfg.base_url}/agent/files/download?{src_query}"
+        dst_url = f"{dst_cfg.base_url}/agent/files/receive-transfer?{dst_query}"
+
+        t0 = time.monotonic()
+        try:
+            async with client.stream(
+                "GET",
+                src_url,
+                headers=src_headers,
+                timeout=httpx.Timeout(300.0, connect=10.0),
+            ) as src_resp:
+                if src_resp.status_code != 200:
+                    err_body = (await src_resp.aread()).decode("utf-8", errors="replace")
+                    raise HTTPException(
+                        status_code=src_resp.status_code,
+                        detail=err_body or f"Source node error ({src_resp.status_code})",
+                    )
+                dst_resp = await client.post(
+                    dst_url,
+                    headers=dst_headers,
+                    content=src_resp.aiter_bytes(chunk_size=65536),
+                    timeout=httpx.Timeout(300.0, connect=10.0),
+                )
+        except HTTPException:
+            raise
+        except httpx.RequestError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Node transfer connection failed: {exc}",
+            ) from exc
+
+        if dst_resp.status_code != 200:
+            raise HTTPException(
+                status_code=dst_resp.status_code,
+                detail=dst_resp.text or f"Target node error ({dst_resp.status_code})",
+            )
+        dst_data = dst_resp.json()
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        return NodeFileTransferResponse(
+            ok=True,
+            source_node_id=payload.source_node_id,
+            target_node_id=payload.target_node_id,
+            target_root_id=dst_data.get("root_id", payload.target_root_id),
+            target_path=dst_data.get("path", ""),
+            filename=dst_data.get("name", src_filename),
+            size=int(dst_data.get("size", 0)),
+            elapsed_ms=elapsed_ms,
+        )
 
     @app.api_route(
         "/api/v2/nodes/{node_id}/{subpath:path}",

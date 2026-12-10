@@ -11,6 +11,7 @@ import 'core/theme/theme_provider.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/login_screen.dart';
 import 'features/hub/split_workspace_host.dart';
+import 'features/splash/tetra_splash_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -30,12 +31,19 @@ class AgyRemoteApp extends ConsumerStatefulWidget {
 class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
   VoidCallback? _disposeWebZoom;
   Timer? _zoomToastTimer;
+  Timer? _splashHoldTimer;
+  bool _minSplashDone = false;
   bool _showZoomBadge = false;
   int _zoomBadgePercent = 100;
 
   @override
   void initState() {
     super.initState();
+    _splashHoldTimer = Timer(const Duration(milliseconds: 650), () {
+      if (mounted) {
+        setState(() => _minSplashDone = true);
+      }
+    });
     if (kIsWeb) {
       _disposeWebZoom = PlatformBridge.registerWebZoomShortcuts(
         onStepZoom: (delta) {
@@ -55,6 +63,7 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
   @override
   void dispose() {
     _zoomToastTimer?.cancel();
+    _splashHoldTimer?.cancel();
     _disposeWebZoom?.call();
     super.dispose();
   }
@@ -104,7 +113,7 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
     );
 
     return MaterialApp(
-      title: 'AGY Remote',
+      title: 'TetraSync',
       debugShowCheckedModeBanner: false,
       themeMode: themeState.themeMode,
       builder: (ctx, child) {
@@ -142,7 +151,7 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                           decoration: BoxDecoration(
-                            color: (isDark ? const Color(0xFF202026) : const Color(0xFF18181B))
+                            color: (isDark ? AppColors.darkCard : AppColors.lightTextPrimary)
                                 .withValues(alpha: 0.92),
                             borderRadius: BorderRadius.circular(20),
                             border: Border.all(
@@ -209,59 +218,58 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
         scaffoldBackgroundColor: AppColors.darkBg,
         colorScheme: ColorScheme.dark(
           primary: themeState.accent.primary,
-          onPrimary: const Color(0xFF111113),
+          onPrimary: themeState.accent.darkOnPrimary,
           secondary: themeState.accent.secondary,
-          onSecondary: const Color(0xFF111113),
+          onSecondary: themeState.accent.darkOnPrimary,
           surface: AppColors.darkBg,
         ),
       ),
       home: Builder(
         builder: (context) {
           final animEnabled = themeState.splashAnimationEnabled;
-          final Widget screen = switch (authState.status) {
-            AuthStatus.checking => const _AuthCheckingView(key: ValueKey('auth_checking')),
-            AuthStatus.unauthenticated => const LoginScreen(key: ValueKey('login_screen')),
-            AuthStatus.authenticated => SplitWorkspaceHost(
-                key: ValueKey('home_${authState.user!.username}'),
-                user: authState.user!,
-              ),
-          };
+          final showSplash = authState.status == AuthStatus.checking ||
+              (animEnabled && !_minSplashDone);
+          final Widget screen = showSplash
+              ? TetraSplashScreen(
+                  key: const ValueKey('tetra_splash'),
+                  animate: animEnabled,
+                )
+              : switch (authState.status) {
+                  AuthStatus.checking => TetraSplashScreen(
+                      key: const ValueKey('tetra_splash'),
+                      animate: animEnabled,
+                    ),
+                  AuthStatus.unauthenticated =>
+                    const LoginScreen(key: ValueKey('login_screen')),
+                  AuthStatus.authenticated => SplitWorkspaceHost(
+                      key: ValueKey('home_${authState.user!.username}'),
+                      user: authState.user!,
+                    ),
+                };
 
           return AnimatedSwitcher(
-            duration: animEnabled ? const Duration(milliseconds: 240) : Duration.zero,
+            duration: animEnabled
+                ? const Duration(milliseconds: 280)
+                : Duration.zero,
             switchOutCurve: Curves.easeOutCubic,
             switchInCurve: Curves.easeOutCubic,
+            transitionBuilder: (child, animation) {
+              if (!animEnabled) return child;
+              final isSplashChild = child.key == const ValueKey('tetra_splash');
+              if (isSplashChild) {
+                return FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: 1.03, end: 1.0).animate(animation),
+                    child: child,
+                  ),
+                );
+              }
+              return FadeTransition(opacity: animation, child: child);
+            },
             child: screen,
           );
         },
-      ),
-    );
-  }
-}
-
-class _AuthCheckingView extends StatelessWidget {
-  const _AuthCheckingView({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Scaffold(
-      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircularProgressIndicator(color: Theme.of(context).colorScheme.primary),
-            const SizedBox(height: 16),
-            Text(
-              '正在验证会话凭证...',
-              style: TextStyle(
-                fontSize: 13,
-                color: isDark ? Colors.white54 : Colors.black54,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

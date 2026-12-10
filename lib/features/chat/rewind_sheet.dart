@@ -372,7 +372,10 @@ class _RewindSheetBodyState extends State<_RewindSheetBody> {
                   onPressed: _submitting ? null : _handleSubmit,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: _conversationOnly ? primary : warnColor,
-                    foregroundColor: AppColors.accentForeground(isDark),
+                    foregroundColor: AppColors.accentForeground(
+                      isDark,
+                      _conversationOnly ? primary : warnColor,
+                    ),
                     elevation: 0,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     padding: const EdgeInsets.symmetric(vertical: 10),

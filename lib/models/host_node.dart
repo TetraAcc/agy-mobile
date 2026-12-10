@@ -41,6 +41,35 @@ class HostNode {
     );
   }
 
+  HostNode copyWith({
+    String? id,
+    String? name,
+    bool? isOnline,
+    bool? engineAlive,
+    bool? isLocal,
+    double? lastSeen,
+    String? version,
+    String? engine,
+    bool? canWrite,
+    bool? canDelete,
+    bool? terminalElevatedAvailable,
+  }) {
+    return HostNode(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      isOnline: isOnline ?? this.isOnline,
+      engineAlive: engineAlive ?? this.engineAlive,
+      isLocal: isLocal ?? this.isLocal,
+      lastSeen: lastSeen ?? this.lastSeen,
+      version: version ?? this.version,
+      engine: engine ?? this.engine,
+      canWrite: canWrite ?? this.canWrite,
+      canDelete: canDelete ?? this.canDelete,
+      terminalElevatedAvailable:
+          terminalElevatedAvailable ?? this.terminalElevatedAvailable,
+    );
+  }
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
@@ -49,6 +78,7 @@ class HostNode {
         'is_local': isLocal,
         'last_seen': lastSeen,
         'version': version,
+        'engine': engine,
         'can_write': canWrite,
         'can_delete': canDelete,
         'terminal_elevated_available': terminalElevatedAvailable,

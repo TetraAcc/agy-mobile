@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,7 +32,7 @@ enum WidgetClockFont {
   }
 }
 
-/// Locally pinned session shown on the AGY Remote desktop dashboard widget.
+/// Locally pinned session shown on the TetraSync desktop dashboard widget.
 class PinnedWidgetSession {
   final String nodeId;
   final String nodeName;
@@ -127,8 +126,8 @@ class WidgetPrefsState {
 }
 
 class WidgetPrefsController extends StateNotifier<WidgetPrefsState> {
-  static const String clockFontPrefKey = 'agy_widget_clock_font';
-  static const String pinnedSessionsPrefKey = 'agy_widget_pinned_sessions';
+  static const String clockFontPrefKey = 'tetrasync_widget_clock_font';
+  static const String pinnedSessionsPrefKey = 'tetrasync_widget_pinned_sessions';
 
   WidgetPrefsController() : super(const WidgetPrefsState()) {
     _load();

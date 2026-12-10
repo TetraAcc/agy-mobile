@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
 
 class ArchivedSessionsDialog extends StatefulWidget {
@@ -74,18 +75,14 @@ class _ArchivedSessionsDialogState extends State<ArchivedSessionsDialog> {
     setState(() => _restoringIds.remove(item.id));
 
     if (err != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(err), backgroundColor: Colors.redAccent.shade700),
-      );
+      AppTopToast.show(context, err, isError: true);
       return;
     }
 
     setState(() {
       _items = _items.where((e) => e.id != item.id).toList();
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已召回「${item.title}」')),
-    );
+    AppTopToast.show(context, '已召回「${item.title}」');
   }
 
   @override

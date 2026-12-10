@@ -21,18 +21,25 @@ import '../../core/theme/theme_provider.dart';
 import '../../core/utils/duration_utils.dart';
 import '../../core/utils/file_utils.dart';
 import '../../core/utils/search_highlight_utils.dart';
+import '../../core/widgets/app_top_toast.dart';
+import '../../core/widgets/resizable_pill_handle.dart';
+import '../../core/widgets/selection_quote_area.dart';
+import '../../core/widgets/tactile_scale.dart';
 import '../../models/models.dart';
 import '../auth/auth_controller.dart';
 import '../automations/automations_panel.dart';
 import '../chat/at_mention_bar.dart';
 import '../chat/bottom_input_bar.dart';
+import '../chat/chat_loading_skeleton.dart';
 import '../chat/chat_scroll_policy.dart';
 import '../chat/context_menu_sheet.dart';
+import '../chat/live_thinking_indicator.dart';
 import '../chat/message_card.dart';
 import '../chat/model_picker_sheet.dart';
 import '../chat/offline_outbox_bar.dart';
 import '../chat/prompt_jump_rail.dart';
 import '../chat/quick_commands_sheet.dart';
+import '../chat/quote_draft_bar.dart';
 import '../chat/rewind_sheet.dart';
 import '../chat/session_queue_bar.dart';
 import '../chat/session_steps_bar.dart';
@@ -45,12 +52,15 @@ import '../workspace/btw_panel.dart';
 import '../workspace/change_review_sheet.dart';
 import '../workspace/file_viewer_sheet.dart';
 import '../workspace/node_extensions_sheet.dart';
+import '../workspace/node_transfer_dialog.dart';
+import '../workspace/open_workspace_dialog.dart';
 import '../workspace/remote_oauth_dialog.dart';
 import '../workspace/session_artifacts_sheet.dart';
 import '../workspace/session_changes_bar.dart';
 import '../workspace/terminal_panel.dart';
 import '../workspace/tool_detail_sheet.dart';
-import '../workspace/workspace_file_picker_dialog.dart';
+import '../workspace/workspace_browser_sheet.dart';
+import '../workspace/workspace_explorer_pane.dart';
 import 'download_progress_dialog.dart';
 import 'hub_controller.dart';
 import 'node_power_banner.dart';
@@ -101,6 +111,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   VoidCallback? _disposeWebOnline;
   String _commentSessionId = '';
   List<ReviewCommentItem> _draftComments = const [];
+  String _quoteSessionId = '';
+  List<QuoteDraftItem> _draftQuotes = const [];
   DateTime? _lastBackPressAt;
   StreamSubscription<SharedIncomingPayload>? _shareSub;
   StreamSubscription<WidgetActionEvent>? _widgetActionSub;
@@ -113,9 +125,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   bool _rightPanelOpen = false;
   int _rightPanelTab = 0; // 0: 文件与预览, 1: 评审, 2: 远程终端
   double _rightPanelWidth = 480.0;
+  bool _draggingRightPanel = false;
   bool _terminalMounted = false;
   bool _terminalLive = false;
   bool _mobileTerminalOpen = false;
+  double _mobileTerminalHeightFactor = 0.72;
+  bool _draggingMobileTerminal = false;
   bool _sideReviewMounted = false;
   int _sideReviewReqId = 0;
   ({
@@ -165,6 +180,88 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   final Map<String, List<SlashCommandOption>> _nodeSlashSkillsCache = {};
   final Set<String> _loadingSlashSkillsNodes = {};
 
+  static const List<String> _kNewChatGreetings = [
+    '开始新项目',
+    '开始新学习',
+    '开始新探索',
+    '开始新构思',
+    '开始新实验',
+    '开始新构建',
+    '开始新调优',
+    '开始新对话',
+  ];
+  final math.Random _greetingRng = math.Random();
+  late String _newChatGreeting;
+
+  void _rotateNewChatGreeting() {
+    if (_kNewChatGreetings.length <= 1) return;
+    final candidates = _kNewChatGreetings.where((g) => g != _newChatGreeting).toList();
+    final next = candidates[_greetingRng.nextInt(candidates.length)];
+    if (mounted) {
+      setState(() => _newChatGreeting = next);
+    } else {
+      _newChatGreeting = next;
+    }
+  }
+
+  List<AgentMessage>? _memoMessagesRef;
+  List<PlanStepItem> _memoPlanSteps = const [];
+  String _memoActiveFocus = '';
+  Map<int, Duration> _memoTurnDurations = const {};
+  DateTime? _memoActiveTurnStartedAt;
+  List<PromptRailAnchor> _memoPromptAnchors = const [];
+
+  List<AgentMessage>? _memoProcessMessagesRef;
+  bool _memoProcessRunning = false;
+  TurnProcessInfo? _memoTurnProcessInfo;
+
+  List<AgentMessage>? _memoChangesMessagesRef;
+  List<SessionTurnChange>? _memoTurnsRef;
+  Map<int, SessionTurnChange> _memoTurnChangesByMsgIdx = const {};
+
+  void _ensureMessagesDerivedMemo(List<AgentMessage> messages) {
+    if (identical(_memoMessagesRef, messages)) return;
+    _memoMessagesRef = messages;
+    _memoPlanSteps = PlanStepItem.extractLatestSteps(messages);
+    _memoActiveFocus = PlanStepItem.extractLatestFocus(messages);
+    _memoTurnDurations = computeTurnDurationsByMsgIdx(messages);
+    _memoActiveTurnStartedAt = findActiveTurnStartTime(messages);
+    _memoPromptAnchors = extractPromptRailAnchors(messages);
+  }
+
+  TurnProcessInfo _getMemoizedTurnProcessInfo(
+    List<AgentMessage> messages, {
+    bool isActiveSessionRunning = false,
+  }) {
+    if (_memoTurnProcessInfo != null &&
+        identical(_memoProcessMessagesRef, messages) &&
+        _memoProcessRunning == isActiveSessionRunning) {
+      return _memoTurnProcessInfo!;
+    }
+    final computed = computeTurnProcessInfo(
+      messages,
+      isActiveSessionRunning: isActiveSessionRunning,
+    );
+    _memoProcessMessagesRef = messages;
+    _memoProcessRunning = isActiveSessionRunning;
+    _memoTurnProcessInfo = computed;
+    return computed;
+  }
+
+  Map<int, SessionTurnChange> _getMemoizedTurnChanges(
+    List<AgentMessage> messages,
+    List<SessionTurnChange> turns,
+  ) {
+    if (identical(_memoChangesMessagesRef, messages) && identical(_memoTurnsRef, turns)) {
+      return _memoTurnChangesByMsgIdx;
+    }
+    final computed = _buildTurnChangesByMessageIndex(messages, turns);
+    _memoChangesMessagesRef = messages;
+    _memoTurnsRef = turns;
+    _memoTurnChangesByMsgIdx = computed;
+    return computed;
+  }
+
   Future<void> _ensureNodeSlashSkillsLoaded(String nodeId) async {
     if (nodeId.isEmpty ||
         _nodeSlashSkillsCache.containsKey(nodeId) ||
@@ -201,6 +298,56 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   List<ReviewCommentItem> _commentsForSession(String sessionId) {
     if (sessionId.isEmpty || sessionId != _commentSessionId) return const [];
     return _draftComments;
+  }
+
+  List<QuoteDraftItem> _quotesForSession(String sessionId) {
+    if (sessionId != _quoteSessionId) return const [];
+    return _draftQuotes;
+  }
+
+  void _addDraftQuote(QuoteDraftItem item) {
+    if (!mounted) return;
+    final sid = ref.read(hubControllerProvider).activeSessionId;
+    setState(() {
+      if (_quoteSessionId != sid) {
+        _quoteSessionId = sid;
+        _draftQuotes = [item];
+      } else {
+        _draftQuotes = [..._draftQuotes, item];
+      }
+    });
+    _showSnack(item.hasNote ? '已加入待发标注' : '已引用到输入框上方');
+  }
+
+  Future<void> _editDraftQuote(QuoteDraftItem item) async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final updated = await showQuoteAnnotationDialog(
+      context,
+      source: item.source,
+      excerpt: item.excerpt,
+      isDark: isDark,
+      initialNote: item.note,
+    );
+    if (!mounted || updated == null) return;
+    setState(() {
+      _draftQuotes = _draftQuotes
+          .map((q) => q.id == item.id ? q.copyWith(note: updated) : q)
+          .toList();
+    });
+  }
+
+  void _removeDraftQuote(String id) {
+    if (!mounted) return;
+    setState(() {
+      _draftQuotes = _draftQuotes.where((q) => q.id != id).toList();
+    });
+  }
+
+  void _clearDraftQuotes() {
+    if (!mounted) return;
+    setState(() {
+      _draftQuotes = const [];
+    });
   }
 
   GlobalKey _messageKeyFor(String messageKey) {
@@ -289,14 +436,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     required bool hasLoadMore,
     int attempt = 0,
     int? seq,
+    double? searchLowOffset,
+    double? searchHighOffset,
     double alignment = 0.35,
     bool highlightJump = false,
   }) {
     if (msgIdx < 0 || msgIdx >= allMessages.length) return;
-    final processInfo = computeTurnProcessInfo(allMessages);
+    final hubSnapshot = ref.read(hubControllerProvider);
+    final isRunning = hubSnapshot.isActiveSessionRunning;
+    final sid = hubSnapshot.activeSessionId;
+    final processInfo = _getMemoizedTurnProcessInfo(
+      allMessages,
+      isActiveSessionRunning: isRunning,
+    );
     final hitGroup = processInfo.groupsByMsgIdx[msgIdx];
     if (hitGroup != null) {
-      final sid = ref.read(hubControllerProvider).activeSessionId;
       final groupId = '$sid:${chatMessageIdentity(allMessages[hitGroup.leadIdx])}';
       if (_processGroupExpandOverrides[groupId] != true) {
         setState(() {
@@ -314,20 +468,107 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       if (ctx != null) {
         Scrollable.ensureVisible(
           ctx,
-          duration: const Duration(milliseconds: 220),
+          duration: Duration(milliseconds: attempt == 0 ? 220 : 150),
           alignment: alignment,
           curve: Curves.easeOutCubic,
         );
         if (highlightJump) _flashJumpHighlight(msgKey);
         return;
       }
-      if (!_scrollController.hasClients || attempt >= 4) return;
-      final totalItems = allMessages.length + (hasThinking ? 1 : 0) + (hasLoadMore ? 1 : 0);
-      if (totalItems <= 1) return;
-      final listIdx = (hasLoadMore ? 1 : 0) + msgIdx;
-      final maxExtent = _scrollController.position.maxScrollExtent;
-      final ratio = (listIdx / (totalItems - 1)).clamp(0.0, 1.0);
-      final targetOffset = (maxExtent * ratio).clamp(0.0, maxExtent);
+      if (!_scrollController.hasClients || attempt >= 16) return;
+
+      final pos = _scrollController.position;
+      final maxExtent = pos.maxScrollExtent;
+      if (maxExtent <= 0) return;
+      final vpExtent = pos.viewportDimension.clamp(120.0, 4000.0);
+
+      // Locate currently mounted message index range in the live viewport/cache
+      int? minMountedIdx;
+      int? maxMountedIdx;
+      for (var i = 0; i < allMessages.length; i++) {
+        final key = _messageItemKeys[chatMessageIdentity(allMessages[i])];
+        final ro = key?.currentContext?.findRenderObject() as RenderBox?;
+        if (ro != null && ro.attached && ro.hasSize) {
+          minMountedIdx ??= i;
+          maxMountedIdx = i;
+        }
+      }
+
+      var low = (searchLowOffset ?? 0.0).clamp(0.0, maxExtent);
+      var high = (searchHighOffset ?? maxExtent).clamp(0.0, maxExtent);
+      if (high < low) {
+        low = 0.0;
+        high = maxExtent;
+      }
+
+      double targetOffset;
+      if (attempt == 0) {
+        // Count only top-level visible rows (skipping collapsed 0-px process steps)
+        // so the initial jump lands much closer to the true target.
+        var visibleBeforeTarget = hasLoadMore ? 1 : 0;
+        var totalVisibleRows = (hasLoadMore ? 1 : 0) + (hasThinking ? 1 : 0);
+        for (var i = 0; i < allMessages.length; i++) {
+          final leadGroup = processInfo.groupsByLeadIdx[i];
+          final isHiddenProcessStep =
+              leadGroup == null && processInfo.isProcessStep(i);
+          if (isHiddenProcessStep) continue;
+          if (i < msgIdx) visibleBeforeTarget++;
+          totalVisibleRows++;
+        }
+        final denom = math.max(1, totalVisibleRows - 1);
+        final visRatio = (visibleBeforeTarget / denom).clamp(0.0, 1.0);
+
+        if (minMountedIdx != null && msgIdx < minMountedIdx) {
+          high = pos.pixels.clamp(0.0, maxExtent);
+          targetOffset = (msgIdx == 0 && !hasLoadMore)
+              ? 0.0
+              : (high * visRatio).clamp(0.0, high);
+        } else if (maxMountedIdx != null && msgIdx > maxMountedIdx) {
+          low = pos.pixels.clamp(0.0, maxExtent);
+          targetOffset =
+              (low + (maxExtent - low) * visRatio).clamp(low, maxExtent);
+        } else {
+          targetOffset = (maxExtent * visRatio).clamp(0.0, maxExtent);
+        }
+      } else {
+        if (minMountedIdx != null && msgIdx < minMountedIdx) {
+          high = math.min(high, pos.pixels).clamp(0.0, maxExtent);
+          if (low >= high) low = 0.0;
+          final span = high - low;
+          targetOffset = span <= vpExtent * 1.1
+              ? (pos.pixels - vpExtent * 0.82).clamp(0.0, maxExtent)
+              : (low + high) * 0.5;
+        } else if (maxMountedIdx != null && msgIdx > maxMountedIdx) {
+          low = math.max(low, pos.pixels).clamp(0.0, maxExtent);
+          // Re-expand upper bound if ListView grew maxScrollExtent after laying out tall items
+          if (high <= low || (maxExtent > high && high >= pos.pixels - 1)) {
+            high = maxExtent;
+          }
+          final span = high - low;
+          targetOffset = span <= vpExtent * 1.1
+              ? (pos.pixels + vpExtent * 0.82).clamp(0.0, maxExtent)
+              : (low + high) * 0.5;
+        } else {
+          // Fallback step if no message render boxes were attached in this frame
+          targetOffset = msgIdx * 2 < allMessages.length
+              ? (pos.pixels - vpExtent * 0.8).clamp(0.0, maxExtent)
+              : (pos.pixels + vpExtent * 0.8).clamp(0.0, maxExtent);
+        }
+      }
+
+      if ((targetOffset - pos.pixels).abs() < 1.0) {
+        // Nudge by viewport fraction so we never stall at an identical offset
+        if (minMountedIdx != null && msgIdx < minMountedIdx && pos.pixels > 0) {
+          targetOffset = (pos.pixels - vpExtent * 0.75).clamp(0.0, maxExtent);
+        } else if (maxMountedIdx != null &&
+            msgIdx > maxMountedIdx &&
+            pos.pixels < maxExtent) {
+          targetOffset = (pos.pixels + vpExtent * 0.75).clamp(0.0, maxExtent);
+        } else {
+          return;
+        }
+      }
+
       _scrollController.jumpTo(targetOffset);
       _scrollToMatchedMessage(
         allMessages: allMessages,
@@ -336,6 +577,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         hasLoadMore: hasLoadMore,
         attempt: attempt + 1,
         seq: jumpSeq,
+        searchLowOffset: low,
+        searchHighOffset: high,
         alignment: alignment,
         highlightJump: highlightJump,
       );
@@ -365,9 +608,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ? olderHits.first
           : res.hits.where((h) => h.stepIndex != null).firstOrNull;
       if (targetHit == null || targetHit.stepIndex == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('更早历史中未找到包含「$trimmed」的消息')),
-        );
+        _showSnack('更早历史中未找到包含「$trimmed」的消息');
         return;
       }
       final ok = await hubNotifier.ensureStepLoaded(targetHit.stepIndex!);
@@ -390,9 +631,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('检索更早历史失败: $e')),
-      );
+      _showSnack('检索更早历史失败: $e', isError: true);
     } finally {
       if (mounted) setState(() => _isSearchingEarlierInChat = false);
     }
@@ -450,6 +689,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   @override
   void initState() {
     super.initState();
+    _newChatGreeting = _kNewChatGreetings[_greetingRng.nextInt(_kNewChatGreetings.length)];
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScrollChanged);
     _sessionKeepAliveTimer = Timer.periodic(const Duration(minutes: 10), (_) {
@@ -565,7 +805,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final vpBox = _chatListViewportKey.currentContext?.findRenderObject() as RenderBox?;
     if (vpBox == null) return;
     final messages = ref.read(hubControllerProvider).messages;
-    final anchors = extractPromptRailAnchors(messages);
+    _ensureMessagesDerivedMemo(messages);
+    final anchors = _memoPromptAnchors;
     if (anchors.length < 3) return;
     final vpTopY = vpBox.localToGlobal(Offset.zero).dy + 48.0;
     var bestIdx = _activePromptAnchorIdx.clamp(0, anchors.length - 1);
@@ -907,15 +1148,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     }
   }
 
-  void _showSnack(String message, {bool isError = false}) {
+  void _showSnack(
+    String message, {
+    bool isError = false,
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: isError ? Colors.redAccent.shade700 : null,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-      ),
+    AppTopToast.show(
+      context,
+      message,
+      isError: isError,
+      actionLabel: actionLabel,
+      onAction: onAction,
     );
   }
 
@@ -1045,8 +1290,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final text = _inputController.text;
     final hubState = ref.read(hubControllerProvider);
     final trimmed = text.trim();
+    final activeQuotes = List<QuoteDraftItem>.from(
+      _quotesForSession(hubState.activeSessionId),
+    );
     final btwMatch = RegExp(r'^/btw(?:\s+([\s\S]*))?$', caseSensitive: false).firstMatch(trimmed);
-    if (btwMatch != null && hubState.pendingAttachments.isEmpty) {
+    if (btwMatch != null && hubState.pendingAttachments.isEmpty && activeQuotes.isEmpty) {
       final q = (btwMatch.group(1) ?? '').trim();
       _inputController.clear();
       final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -1056,22 +1304,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       }
       return;
     }
-    if (trimmed.isEmpty && hubState.pendingAttachments.isEmpty) {
+    if (trimmed.isEmpty && hubState.pendingAttachments.isEmpty && activeQuotes.isEmpty) {
       return;
     }
+    final payloadText = activeQuotes.isEmpty
+        ? text
+        : QuoteDraftItem.formatForPrompt(activeQuotes, userMessage: text);
     final prefs = ref.read(composerPrefsProvider);
     final expectQueue = prefs.isQueueEnabled &&
         (hubState.isActiveSessionRunning || hubState.sessionQueue.items.isNotEmpty);
 
     _inputController.clear();
+    if (activeQuotes.isNotEmpty) {
+      setState(() => _draftQuotes = const []);
+    }
     if (_scrollController.hasClients) {
       _scrollToBottom(nextFrame: true);
     }
     final err = await ref.read(hubControllerProvider.notifier).sendMessage(
-          text,
+          payloadText,
           deliveryMode: prefs.queueMode,
         );
     if (err != null) {
+      if (activeQuotes.isNotEmpty && mounted) {
+        setState(() {
+          _quoteSessionId = hubState.activeSessionId;
+          _draftQuotes = activeQuotes;
+        });
+      }
       _showSnack(err, isError: true);
     } else {
       HapticFeedback.lightImpact();
@@ -1160,8 +1420,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     if (err != null) {
       _showSnack(err, isError: true);
     } else {
-      _showSnack('已归档会话');
+      _showSnack(
+        '已归档会话',
+        actionLabel: '撤销',
+        onAction: () async {
+          final restoreErr =
+              await ref.read(hubControllerProvider.notifier).restoreSession(sessionId);
+          if (!mounted) return;
+          if (restoreErr != null) {
+            _showSnack(restoreErr, isError: true);
+          } else {
+            _showSnack('已撤销归档');
+          }
+        },
+      );
     }
+  }
+
+  Future<void> _handleQuickArchiveSession(SessionItem session) async {
+    final err = await ref.read(hubControllerProvider.notifier).deleteSession(session.id);
+    if (!mounted) return;
+    if (err != null) {
+      _showSnack(err, isError: true);
+      return;
+    }
+    _showSnack(
+      '已归档「${session.title}」',
+      actionLabel: '撤销',
+      onAction: () async {
+        final restoreErr =
+            await ref.read(hubControllerProvider.notifier).restoreSession(session.id);
+        if (!mounted) return;
+        if (restoreErr != null) {
+          _showSnack(restoreErr, isError: true);
+        } else {
+          _showSnack('已恢复「${session.title}」');
+        }
+      },
+    );
   }
 
   Future<void> _handlePermanentDeleteSession(String sessionId) async {
@@ -1435,6 +1731,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           key: const ValueKey('draft_project_picker'),
           tooltip: '选择目标项目/工作区',
           onSelected: (value) {
+            if (value == '__open_new_workspace__') {
+              unawaited(_openNewProjectDialog());
+              return;
+            }
             if (value == '__scratch__') {
               hubNotifier.setDraftProject();
               return;
@@ -1449,6 +1749,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             }
           },
           itemBuilder: (_) => [
+            if (hubState.canWrite && hubState.selectedNodeId.isNotEmpty) ...[
+              PopupMenuItem<String>(
+                value: '__open_new_workspace__',
+                child: Row(
+                  children: [
+                    Icon(Icons.create_new_folder_outlined, size: 16, color: primary),
+                    const SizedBox(width: 8),
+                    Text(
+                      '打开 / 新建项目工作区...',
+                      style: TextStyle(color: primary, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+              const PopupMenuDivider(),
+            ],
             const PopupMenuItem<String>(
               value: '__scratch__',
               child: Text('默认目录 (scratch)'),
@@ -1774,12 +2090,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     String relPath, {
     int? startLine,
     int? endLine,
+    Future<FileContentData> Function()? customLoader,
   }) async {
     final hub = ref.read(hubControllerProvider.notifier);
     final hubState = ref.read(hubControllerProvider);
     final useSidePanel = mounted && ResponsiveLayout.useSideWorkspacePanel(context);
     VoidCallback? externalCbFor(String rId, String pathVal) =>
-        FileUtils.isHtmlFile(pathVal) ? () => _openMediaExternal(pathVal, rootId: rId) : null;
+        (rId != '__session__' && FileUtils.isHtmlFile(pathVal))
+            ? () => _openMediaExternal(pathVal, rootId: rId)
+            : null;
+    Future<FileContentData> loadContent() =>
+        customLoader != null ? customLoader() : hub.readFileContent(rootId, relPath);
 
     if (useSidePanel) {
       final reqId = ++_sidePreviewReqId;
@@ -1791,7 +2112,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         _collapseSidebarIfTightForRightPanel();
       });
       try {
-        final data = await hub.readFileContent(rootId, relPath);
+        final data = await loadContent();
         if (!mounted || reqId != _sidePreviewReqId) return null;
         if (data.content.contains('\x00') || FileUtils.isBinaryFile(data.name)) {
           setState(() {
@@ -1803,6 +2124,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           _showSnack('📦 文件 [${data.name}] 为二进制文件，已自动转为下载通道');
           return await _downloadFileResult(relPath, rootId: rootId, filename: data.name);
         }
+        final isReadOnlyVirtualRoot = data.rootId == '__session__';
         final isProtectedBrain = rootId == 'brain' &&
             (relPath.contains('.system_generated') || relPath.contains('.user_uploaded'));
         setState(() {
@@ -1810,7 +2132,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           _sidePreviewError = null;
           _sidePreviewFile = (
             data: data,
-            canWrite: hubState.canWrite && !isProtectedBrain,
+            canWrite: hubState.canWrite && !isProtectedBrain && !isReadOnlyVirtualRoot,
             isOfficePreview: false,
             pdfEmbedUrl: null,
             onOpenExternal: externalCbFor(data.rootId, data.path),
@@ -1851,8 +2173,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     }
 
     try {
-      final data = await hub.readFileContent(rootId, relPath);
+      final data = await loadContent();
       if (!mounted) return null;
+      final isReadOnlyVirtualRoot = data.rootId == '__session__';
       final isProtectedBrain = rootId == 'brain' &&
           (relPath.contains('.system_generated') || relPath.contains('.user_uploaded'));
       FileViewerSheet.show(
@@ -1865,7 +2188,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         truncated: data.truncated,
         size: data.size,
         mtime: data.mtime,
-        canWrite: hubState.canWrite && !isProtectedBrain,
+        canWrite: hubState.canWrite && !isProtectedBrain && !isReadOnlyVirtualRoot,
         highlightStartLine: startLine,
         highlightEndLine: endLine,
         onOpenExternal: externalCbFor(data.rootId, data.path),
@@ -1876,6 +2199,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           expectedMtime: expectedMtime,
         ),
         onInsertReference: _insertText,
+        onAddQuote: _addDraftQuote,
         onDownloadFallback: (p) => _downloadFile(p, rootId: rootId, filename: data.name),
       );
       return null;
@@ -1959,6 +2283,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         canWrite: false,
         isOfficePreview: true,
         onInsertReference: _insertText,
+        onAddQuote: _addDraftQuote,
         onDownloadFallback: (p) => _downloadFile(
           p,
           rootId: data.rootId,
@@ -2041,6 +2366,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       canWrite: false,
       pdfEmbedUrl: embedUrl,
       onOpenExternal: openExternal,
+      onAddQuote: _addDraftQuote,
       onDownloadFallback: (p) => _downloadFile(
         p,
         rootId: resolved.rootId,
@@ -2247,6 +2573,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     }
 
     final hub = ref.read(hubControllerProvider.notifier);
+    final hubState = ref.read(hubControllerProvider);
     final resolved = await hub.resolveFileTargetWithRefresh(cleanPath, rootId: rootId);
     if (!mounted) return;
     if (resolved != null && resolved.relPath.isNotEmpty) {
@@ -2255,6 +2582,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         resolved.relPath,
         startLine: target.startLine,
         endLine: target.endLine,
+      );
+      if (err != null && mounted && !ResponsiveLayout.useSideWorkspacePanel(context)) {
+        _showSnack(err, isError: true);
+      }
+      return;
+    }
+    if (hubState.activeSessionId.isNotEmpty) {
+      final err = await _readAndOpenTextFile(
+        '__session__',
+        cleanPath,
+        startLine: target.startLine,
+        endLine: target.endLine,
+        customLoader: () => hub.readSessionFileContent(cleanPath),
       );
       if (err != null && mounted && !ResponsiveLayout.useSideWorkspacePanel(context)) {
         _showSnack(err, isError: true);
@@ -2281,11 +2621,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       context: context,
       isScrollControlled: true,
       constraints: ResponsiveLayout.workspaceSheetConstraints(context),
-      backgroundColor: isDark ? const Color(0xFF18181B) : Colors.white,
+      backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (ctx) => _WorkspaceBrowserSheet(
+      builder: (ctx) => WorkspaceBrowserSheet(
         roots: roots,
         initialRootId: initialRoot,
         isDark: isDark,
@@ -2316,6 +2656,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       initialTool: tool,
       isDark: isDark,
       onLoadOutput: (idx) => hub.fetchStepToolOutput(idx),
+      onAddQuote: _addDraftQuote,
     );
   }
 
@@ -2480,6 +2821,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       onLoadGitRepos: () => hubNotifier.fetchGitRepos(),
       onLoadGitDiff: (rid, sub, scope) => hubNotifier.fetchGitDiff(rootId: rid, subPath: sub, scope: scope),
       onFillPrompt: _insertText,
+      onAddQuote: _addDraftQuote,
       onSendPrompt: (prompt) async {
         final err = await hubNotifier.sendMessage(prompt);
         if (err == null && mounted) {
@@ -2658,7 +3000,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     await showModalBottomSheet<void>(
       context: context,
       constraints: ResponsiveLayout.compactSheetConstraints(context),
-      backgroundColor: isDark ? const Color(0xFF18181B) : Colors.white,
+      backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -2918,7 +3260,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       tooltip: '切换目标电脑',
       offset: const Offset(0, 45),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      color: isDark ? const Color(0xFF222226) : Colors.white,
+      color: isDark ? AppColors.darkCard : AppColors.lightBg,
       onOpened: () => ref.read(hubControllerProvider.notifier).refreshNodes(),
       onSelected: _handleSwitchNode,
       itemBuilder: (context) {
@@ -3103,9 +3445,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         unawaited(hubNotifier.fetchModels());
         final err = await hubNotifier.fetchQuota(force: true);
         if (err != null && err.isNotEmpty && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('刷新配额失败: $err')),
-          );
+          _showSnack('刷新配额失败: $err', isError: true);
         }
       },
       canWrite: hubState.canWrite,
@@ -3115,18 +3455,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         if (_showAutomationsView) {
           setState(() => _showAutomationsView = false);
         }
+        _rotateNewChatGreeting();
         ref.read(hubControllerProvider.notifier).startNewSessionDraft();
       },
       onNewSessionInProject: (projName, wsPath, rootId) {
         if (_showAutomationsView) {
           setState(() => _showAutomationsView = false);
         }
+        _rotateNewChatGreeting();
         ref.read(hubControllerProvider.notifier).startNewSessionDraft(
               projectName: projName,
               workspacePath: wsPath,
               rootId: rootId,
             );
       },
+      onOpenNewProject:
+          hubState.selectedNodeId.isEmpty ? null : _openNewProjectDialog,
       projects: hubState.projects,
       generalSessions: hubState.generalSessions,
       activeSessionId: hubState.activeSessionId,
@@ -3152,6 +3496,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       onToggleWidgetPinSession: _handleToggleWidgetPinSession,
       onRenameSession: _handleRenameSession,
       onDeleteSession: _handleDeleteSession,
+      onQuickArchiveSession: _handleQuickArchiveSession,
       onPermanentDeleteSession: _handlePermanentDeleteSession,
       isDark: isDark,
       onToggleTheme: (val) {
@@ -3407,12 +3752,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             _sideReviewMounted ||
             hubState.selectedNodeId.isNotEmpty);
     final terminalBgActive = _terminalMounted && !(_rightPanelOpen && _rightPanelTab == 2);
+    final topInset = MediaQuery.paddingOf(context).top;
 
     return AnimatedContainer(
       key: const ValueKey('desktop_session_header'),
       duration: const Duration(milliseconds: 160),
-      height: ResponsiveLayout.desktopHeaderHeight,
-      padding: const EdgeInsets.symmetric(horizontal: 18),
+      height: ResponsiveLayout.desktopHeaderHeight + topInset,
+      padding: EdgeInsets.fromLTRB(18, topInset, 18, 0),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkBg : AppColors.lightBg,
         border: Border(
@@ -3736,6 +4082,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           }
         }
       }
+      if (prev != null && prev.activeSessionId.isNotEmpty && next.activeSessionId.isEmpty) {
+        _rotateNewChatGreeting();
+      }
       if (next.selectedNodeId.isNotEmpty && _queuedShares.isNotEmpty) {
         unawaited(_drainQueuedShares());
       }
@@ -3828,9 +4177,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         if (!mounted) return;
         final curSide = ResponsiveLayout.useSideWorkspacePanel(context);
         final curHub = ref.read(hubControllerProvider);
-        final curCanTerm = widget.user.role == 'admin' &&
-            curHub.canWrite &&
-            curHub.selectedNodeId.isNotEmpty;
+        final curCanTerm = curHub.canWrite && curHub.selectedNodeId.isNotEmpty;
         setState(() {
           if (!curCanTerm) {
             _terminalMounted = false;
@@ -3875,23 +4222,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             : matchedIndices.length - 1;
     final focusedSearchMsgIdx = effectiveMatchPos >= 0 ? matchedIndices[effectiveMatchPos] : -1;
     final messages = allMessages;
-    final planSteps = hubState.activePlanSteps;
-    final activeFocus = hubState.activeFocusText;
-    final turnChangesByMsgIdx = _buildTurnChangesByMessageIndex(
+    _ensureMessagesDerivedMemo(messages);
+    final planSteps = _memoPlanSteps;
+    final activeFocus = _memoActiveFocus;
+    final turnChangesByMsgIdx = _getMemoizedTurnChanges(
       messages,
       hubState.sessionChanges.turns,
     );
-    final turnDurationsByMsgIdx = computeTurnDurationsByMsgIdx(messages);
-    final turnProcessInfo = computeTurnProcessInfo(
+    final turnDurationsByMsgIdx = _memoTurnDurations;
+    final turnProcessInfo = _getMemoizedTurnProcessInfo(
       messages,
       isActiveSessionRunning: hubState.isActiveSessionRunning,
     );
     final matchedSet = matchedIndices.toSet();
-    final activeTurnStartedAt = findActiveTurnStartTime(allMessages);
+    final activeTurnStartedAt = _memoActiveTurnStartedAt;
     final hasThinking = hubState.isActiveSessionRunning;
     final hasLoadMore = hubState.hasMoreMessages;
     final totalItems = messages.length + (hasThinking ? 1 : 0) + (hasLoadMore ? 1 : 0);
-    final promptAnchors = extractPromptRailAnchors(messages);
+    final promptAnchors = _memoPromptAnchors;
 
     return PopScope(
       canPop: kIsWeb || widget.isSecondaryPane,
@@ -3954,48 +4302,177 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
                 ),
               ),
-              title: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    _showAutomationsView ? '自动化任务' : hubState.activeSessionTitle,
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (!hubState.isConnected)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 1),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: hubState.isConnecting
-                                  ? AppColors.statusAmber(isDark)
-                                  : AppColors.statusRed(isDark),
+              title: Builder(
+                builder: (context) {
+                  final currentNode = hubState.currentNode;
+                  final canSwitchNodes = hubState.nodes.length > 1;
+                  final isConnected = hubState.isConnected;
+                  final isConnecting = hubState.isConnecting;
+                  final dotColor = !isConnected
+                      ? (isConnecting
+                          ? AppColors.statusAmber(isDark)
+                          : AppColors.statusRed(isDark))
+                      : ((currentNode?.engineAlive ?? true)
+                          ? AppColors.statusGreen(isDark)
+                          : AppColors.statusAmber(isDark));
+                  final nodeTitle = currentNode?.name ?? hubState.selectedNodeId;
+                  final engineLabel = currentNode == null
+                      ? ''
+                      : (currentNode.engine == 'cli' ? 'CLI' : 'IDE');
+                  final subLabel = !isConnected
+                      ? (nodeTitle.isNotEmpty
+                          ? '$nodeTitle · ${isConnecting ? '事件流连接中...' : '未连接'}'
+                          : (isConnecting ? '事件流连接中...' : '未连接'))
+                      : (nodeTitle.isNotEmpty
+                          ? (engineLabel.isNotEmpty ? '$nodeTitle · $engineLabel' : nodeTitle)
+                          : '');
+
+                  Widget? subtitleRow;
+                  if (subLabel.isNotEmpty) {
+                    final innerRow = Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: dotColor,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            subLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isDark
+                                  ? AppColors.darkTextSecondary
+                                  : AppColors.lightTextSecondary,
                             ),
                           ),
-                          const SizedBox(width: 5),
-                          Text(
-                            hubState.isConnecting ? '事件流连接中...' : '未连接',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                            ),
+                        ),
+                        if (canSwitchNodes && isConnected) ...[
+                          const SizedBox(width: 2),
+                          Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 13,
+                            color: isDark
+                                ? AppColors.darkTextTertiary
+                                : AppColors.lightTextTertiary,
                           ),
                         ],
+                      ],
+                    );
+
+                    subtitleRow = canSwitchNodes
+                        ? PopupMenuButton<String>(
+                            key: const ValueKey('mobile_appbar_node_switch'),
+                            tooltip: '快速切换控制节点',
+                            padding: EdgeInsets.zero,
+                            offset: const Offset(0, 24),
+                            color: isDark ? AppColors.darkCard : AppColors.lightBg,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              side: BorderSide(
+                                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                              ),
+                            ),
+                            onOpened: () => hubNotifier.refreshNodes(),
+                            onSelected: _handleSwitchNode,
+                            itemBuilder: (_) {
+                              return hubState.nodes.map((node) {
+                                final isSelected = node.id == hubState.selectedNodeId;
+                                final isDeck = node.id == 'deck';
+                                final nodeDot = !node.isOnline
+                                    ? AppColors.statusRed(isDark)
+                                    : (node.engineAlive
+                                        ? AppColors.statusGreen(isDark)
+                                        : AppColors.statusAmber(isDark));
+                                return PopupMenuItem<String>(
+                                  value: node.id,
+                                  height: 40,
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 7,
+                                        height: 7,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: nodeDot,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Icon(
+                                        isDeck
+                                            ? Icons.videogame_asset_rounded
+                                            : Icons.desktop_windows_rounded,
+                                        size: 16,
+                                        color: isSelected
+                                            ? Theme.of(context).colorScheme.primary
+                                            : (isDark
+                                                ? AppColors.darkTextSecondary
+                                                : AppColors.lightTextSecondary),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          node.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: isSelected
+                                                ? FontWeight.w600
+                                                : FontWeight.normal,
+                                            color: isDark
+                                                ? AppColors.darkTextPrimary
+                                                : AppColors.lightTextPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                      if (isSelected)
+                                        Icon(
+                                          Icons.check_rounded,
+                                          size: 16,
+                                          color: Theme.of(context).colorScheme.primary,
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              }).toList();
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 1, bottom: 1, right: 4),
+                              child: innerRow,
+                            ),
+                          )
+                        : Padding(
+                            padding: const EdgeInsets.only(top: 1),
+                            child: innerRow,
+                          );
+                  }
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _showAutomationsView ? '自动化任务' : hubState.activeSessionTitle,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                    ),
-                ],
+                      if (subtitleRow != null) subtitleRow,
+                    ],
+                  );
+                },
               ),
               actions: [
                 if (!_showAutomationsView && hubState.activeSessionId.isNotEmpty) ...[
@@ -4088,7 +4565,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           Row(
             children: [
               if (showPermanentSidebar)
-                _buildSidebar(hubState, hubNotifier, themeState, isDark, isPermanent: true),
+                RepaintBoundary(
+                  child: _buildSidebar(
+                    hubState,
+                    hubNotifier,
+                    themeState,
+                    isDark,
+                    isPermanent: true,
+                  ),
+                ),
           Expanded(
             child: Column(
               children: [
@@ -4117,7 +4602,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               onCancel: () async {
                 final err = await hubNotifier.cancelNodePower();
                 if (err != null && context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                  AppTopToast.show(context, err, isError: true);
                 }
               },
             ),
@@ -4126,9 +4611,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF18181B) : const Color(0xFFF8F8F9),
+                color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
                 border: Border(
-                  bottom: BorderSide(color: isDark ? const Color(0xFF222226) : const Color(0xFFE4E4E7)),
+                  bottom: BorderSide(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
                 ),
               ),
               child: Center(
@@ -4258,25 +4743,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               behavior: HitTestBehavior.translucent,
               onTap: () => FocusScope.of(context).unfocus(),
               child: (hubState.isLoadingMessages || (hubState.isInitializing && messages.isEmpty))
-                  ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const CircularProgressIndicator(),
-                          if (hubState.isInitializing) ...[
-                            const SizedBox(height: 12),
-                            Text(
-                              '正在连接节点并恢复最近对话...',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: isDark
-                                    ? AppColors.darkTextSecondary
-                                    : AppColors.lightTextSecondary,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
+                  ? ChatLoadingSkeleton(
+                      isDark: isDark,
+                      maxContentWidth: contentMaxWidth,
+                      statusText: hubState.isInitializing ? '正在连接节点并恢复最近对话...' : null,
                     )
                   : messages.isEmpty
                       ? Center(
@@ -4285,42 +4755,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
-                                  Icons.change_history_rounded,
-                                  size: 32,
-                                  color: isDark ? Colors.white24 : Colors.black26,
-                                ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  (_isChatSearching && query.isNotEmpty)
-                                      ? '未找到包含「$_chatSearchQuery」的消息'
-                                      : hubState.selectedNodeId.isEmpty
-                                          ? '尚未配置可用控制节点'
-                                          : (hubState.activeSessionId.isEmpty
-                                              ? '开始新对话'
-                                              : '输入指令，开始远程协作'),
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w600,
-                                    height: 1.4,
-                                  ),
-                                ),
-                                if (!(_isChatSearching && query.isNotEmpty) &&
-                                    hubState.selectedNodeId.isNotEmpty &&
-                                    hubState.activeSessionId.isEmpty) ...[
-                                  const SizedBox(height: 6),
+                                if ((_isChatSearching && query.isNotEmpty) ||
+                                    hubState.selectedNodeId.isEmpty ||
+                                    hubState.activeSessionId.isNotEmpty) ...[
                                   Text(
-                                    '在下方直接输入消息，支持插入图片、粘贴截图或选择工作区文件',
+                                    (_isChatSearching && query.isNotEmpty)
+                                        ? '未找到包含「$_chatSearchQuery」的消息'
+                                        : hubState.selectedNodeId.isEmpty
+                                            ? '尚未配置可用控制节点'
+                                            : '输入指令，开始远程协作',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
-                                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                                      fontSize: 12.5,
-                                      height: 1.5,
+                                      color: isDark
+                                          ? AppColors.darkTextPrimary
+                                          : AppColors.lightTextPrimary,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                      height: 1.4,
                                     ),
                                   ),
-                                  const SizedBox(height: 14),
+                                ] else ...[
+                                  AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 220),
+                                    child: Text(
+                                      _newChatGreeting,
+                                      key: ValueKey(_newChatGreeting),
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: isDark
+                                            ? AppColors.darkTextPrimary
+                                            : AppColors.lightTextPrimary,
+                                        fontSize: 21,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: -0.3,
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 18),
                                   _buildDraftOptionsRow(context, hubState, hubNotifier, isDark),
                                 ],
                               ],
@@ -4383,10 +4855,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                           final targetMsg = messages[targetIdx];
                                           final targetMsgId = chatMessageIdentity(targetMsg);
                                           final targetTurnChanges = turnChangesByMsgIdx[targetIdx];
-                                          return KeyedSubtree(
-                                            key: _messageKeyFor(targetMsgId),
-                                            child: MessageCard(
-                                              key: ValueKey(targetMsgId),
+                                          final card = MessageCard(
+                                            key: ValueKey(targetMsgId),
                                               msg: targetMsg,
                                               isDark: isDark,
                                               nodeName: hubState.currentNode?.name ?? '',
@@ -4411,6 +4881,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                                 initialScope: 'step',
                                               ),
                                               onOpenToolDetail: _openToolDetail,
+                                              onAddQuote: _addDraftQuote,
                                               onSubmitQuickReply:
                                                   hubState.canWrite ? _submitAskQuestionReply : null,
                                               onRemotePluginSignIn: (hubState.canWrite &&
@@ -4507,7 +4978,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                                         },
                                                       )
                                                   : null,
-                                            ),
+                                            );
+                                          return KeyedSubtree(
+                                            key: _messageKeyFor(targetMsgId),
+                                            child: RepaintBoundary(child: card),
                                           );
                                         }
 
@@ -4519,29 +4993,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                               leadGroup.stepIndices.any(matchedSet.contains);
                                           final isExpanded = _processGroupExpandOverrides[groupId] ??
                                               (leadGroup.forceExpanded || hasSearchHit);
-                                          rowChild = TurnProcessFoldCard(
-                                            key: ValueKey('proc_$groupId'),
-                                            stepCount: leadGroup.stepCount,
-                                            toolCount: leadGroup.totalToolCalls,
-                                            previewText: leadGroup.previewText,
-                                            isExpanded: isExpanded,
-                                            isDark: isDark,
-                                            highlightMatch: hasSearchHit && !isExpanded,
-                                            onToggle: () {
-                                              setState(() {
-                                                _processGroupExpandOverrides[groupId] = !isExpanded;
-                                              });
-                                            },
-                                            children: isExpanded
-                                                ? [
-                                                    for (final stepIdx in leadGroup.stepIndices)
-                                                      buildCardForIndex(
-                                                        stepIdx,
-                                                        showFooterMeta: false,
-                                                        isProcessStep: true,
-                                                      ),
-                                                  ]
-                                                : const <Widget>[],
+                                          rowChild = RepaintBoundary(
+                                            child: TurnProcessFoldCard(
+                                              key: ValueKey('proc_$groupId'),
+                                              stepCount: leadGroup.stepCount,
+                                              toolCount: leadGroup.totalToolCalls,
+                                              previewText: leadGroup.previewText,
+                                              isExpanded: isExpanded,
+                                              isDark: isDark,
+                                              highlightMatch: hasSearchHit && !isExpanded,
+                                              onToggle: () {
+                                                setState(() {
+                                                  _processGroupExpandOverrides[groupId] = !isExpanded;
+                                                });
+                                              },
+                                              children: isExpanded
+                                                  ? [
+                                                      for (final stepIdx in leadGroup.stepIndices)
+                                                        buildCardForIndex(
+                                                          stepIdx,
+                                                          showFooterMeta: false,
+                                                          isProcessStep: true,
+                                                        ),
+                                                    ]
+                                                  : const <Widget>[],
+                                            ),
                                           );
                                         } else if (turnProcessInfo.isProcessStep(msgIdx)) {
                                           rowChild = const SizedBox.shrink();
@@ -4557,7 +5033,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                       } else {
                                         rowChild = Align(
                                           alignment: Alignment.centerLeft,
-                                          child: _LiveThinkingIndicator(
+                                          child: LiveThinkingIndicator(
                                             isDark: isDark,
                                             focusText: hubState.isCreatingSession
                                                 ? '正在创建新对话并发送指令...'
@@ -4574,6 +5050,49 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                       ),
                                     );
                                   },
+                                ),
+                              ),
+                            ),
+                            // Soft scroll-under top & bottom feather gradients
+                            Positioned(
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              height: 12,
+                              child: IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        isDark ? AppColors.darkBg : AppColors.lightBg,
+                                        (isDark ? AppColors.darkBg : AppColors.lightBg)
+                                            .withValues(alpha: 0.0),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              bottom: 0,
+                              left: 0,
+                              right: 0,
+                              height: 16,
+                              child: IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.bottomCenter,
+                                      end: Alignment.topCenter,
+                                      colors: [
+                                        isDark ? AppColors.darkBg : AppColors.lightBg,
+                                        (isDark ? AppColors.darkBg : AppColors.lightBg)
+                                            .withValues(alpha: 0.0),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -4602,71 +5121,114 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                   );
                                 },
                               ),
-                            if (_showScrollToBottom || _hasUnreadNewMessages)
-                              Positioned(
-                                bottom: 20,
-                                right: promptAnchors.length >= 3 ? 42 : 22,
-                                child: InkWell(
-                                  key: const ValueKey('chat_scroll_floating_btn'),
-                                  onTap: _handleFloatingScrollButtonTap,
-                                  borderRadius: BorderRadius.circular(999),
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 200),
-                                    height: 34,
-                                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                                    decoration: BoxDecoration(
-                                      color: isDark ? AppColors.darkCard : AppColors.lightBg,
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(
-                                        color: _hasUnreadNewMessages
-                                            ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.45)
-                                            : (isDark ? AppColors.darkBorderStrong : AppColors.lightBorderStrong),
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.12),
-                                          blurRadius: 18,
-                                          offset: const Offset(0, 6),
-                                        ),
-                                      ],
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (_hasUnreadNewMessages) ...[
-                                          Container(
-                                            width: 6,
-                                            height: 6,
-                                            decoration: BoxDecoration(
-                                              color: Theme.of(context).colorScheme.primary,
-                                              shape: BoxShape.circle,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                        ],
-                                        Icon(
-                                          Icons.arrow_downward_rounded,
-                                          size: 14,
-                                          color: isDark
-                                              ? AppColors.darkTextPrimary
-                                              : AppColors.lightTextPrimary,
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Text(
-                                          _hasUnreadNewMessages ? '有新消息' : '回到底部',
-                                          style: TextStyle(
-                                            color: isDark
-                                                ? AppColors.darkTextPrimary
-                                                : AppColors.lightTextPrimary,
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ],
+                            Positioned(
+                              bottom: 20,
+                              right: promptAnchors.length >= 3 ? 42 : 22,
+                              child: AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 190),
+                                switchInCurve: Curves.easeOutBack,
+                                switchOutCurve: Curves.easeInCubic,
+                                transitionBuilder: (child, anim) => FadeTransition(
+                                  opacity: anim,
+                                  child: SlideTransition(
+                                    position: Tween<Offset>(
+                                      begin: const Offset(0, 0.35),
+                                      end: Offset.zero,
+                                    ).animate(anim),
+                                    child: ScaleTransition(
+                                      scale: Tween<double>(begin: 0.88, end: 1.0).animate(anim),
+                                      child: child,
                                     ),
                                   ),
                                 ),
+                                child: (_showScrollToBottom || _hasUnreadNewMessages)
+                                    ? TactileScale(
+                                        key: const ValueKey('chat_scroll_floating_visible'),
+                                        child: InkWell(
+                                          key: const ValueKey('chat_scroll_floating_btn'),
+                                          onTap: () {
+                                            HapticFeedback.selectionClick();
+                                            _handleFloatingScrollButtonTap();
+                                          },
+                                          borderRadius: BorderRadius.circular(999),
+                                          child: AnimatedContainer(
+                                            duration: const Duration(milliseconds: 200),
+                                            height: 34,
+                                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                                            decoration: BoxDecoration(
+                                              color: isDark ? AppColors.darkCard : AppColors.lightBg,
+                                              borderRadius: BorderRadius.circular(999),
+                                              border: Border.all(
+                                                color: _hasUnreadNewMessages
+                                                    ? Theme.of(context)
+                                                        .colorScheme
+                                                        .primary
+                                                        .withValues(alpha: 0.45)
+                                                    : (isDark
+                                                        ? AppColors.darkBorderStrong
+                                                        : AppColors.lightBorderStrong),
+                                              ),
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color: Colors.black.withValues(
+                                                    alpha: isDark ? 0.42 : 0.12,
+                                                  ),
+                                                  blurRadius: 18,
+                                                  offset: const Offset(0, 6),
+                                                ),
+                                              ],
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                if (_hasUnreadNewMessages) ...[
+                                                  Container(
+                                                    width: 6.5,
+                                                    height: 6.5,
+                                                    decoration: BoxDecoration(
+                                                      color: Theme.of(context).colorScheme.primary,
+                                                      shape: BoxShape.circle,
+                                                      boxShadow: [
+                                                        BoxShadow(
+                                                          color: Theme.of(context)
+                                                              .colorScheme
+                                                              .primary
+                                                              .withValues(alpha: 0.55),
+                                                          blurRadius: 6,
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                ],
+                                                Icon(
+                                                  Icons.arrow_downward_rounded,
+                                                  size: 14,
+                                                  color: isDark
+                                                      ? AppColors.darkTextPrimary
+                                                      : AppColors.lightTextPrimary,
+                                                ),
+                                                const SizedBox(width: 5),
+                                                Text(
+                                                  _hasUnreadNewMessages ? '有新消息' : '回到底部',
+                                                  style: TextStyle(
+                                                    color: isDark
+                                                        ? AppColors.darkTextPrimary
+                                                        : AppColors.lightTextPrimary,
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                    : const SizedBox.shrink(
+                                        key: ValueKey('chat_scroll_floating_hidden'),
+                                      ),
                               ),
+                            ),
                           ],
                         ),
             ),
@@ -4772,6 +5334,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 isDark: isDark,
               ),
             ),
+            quoteBar: _quotesForSession(hubState.activeSessionId).isNotEmpty
+                ? QuoteDraftBar(
+                    items: _quotesForSession(hubState.activeSessionId),
+                    isDark: isDark,
+                    onEditItem: _editDraftQuote,
+                    onRemoveItem: _removeDraftQuote,
+                    onClearAll: _clearDraftQuotes,
+                  )
+                : null,
+            hasPendingQuotes: _quotesForSession(hubState.activeSessionId).isNotEmpty,
             pendingAttachments: hubState.pendingAttachments,
             onRemoveAttachment: (idx) => hubNotifier.removePendingAttachment(idx),
             onShowAddContext: () {
@@ -4785,7 +5357,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     ? _captureAndUploadPhoto
                     : null,
                 onRequestGitDiff: () => _openChangeReview(),
-                onOpenWorkspaceFiles: _openWorkspaceFilePicker,
+                onOpenWorkspaceFiles: ResponsiveLayout.useSideWorkspacePanel(context)
+                    ? null
+                    : _openWorkspaceFilePicker,
                 onOpenSessionArtifacts: hubState.activeSessionId.isEmpty ? null : _openSessionArtifacts,
                 onOpenQuickCommands: _openQuickCommandsSheet,
               );
@@ -4842,50 +5416,60 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             ),
           ),
           if (useSideWorkspacePanel && _rightPanelOpen)
-            MouseRegion(
-              cursor: SystemMouseCursors.resizeColumn,
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onHorizontalDragUpdate: (details) {
-                  final screenW = MediaQuery.sizeOf(context).width;
-                  final maxW = _computeMaxRightPanelWidth(
-                    screenW,
-                    sidebarVisible: showPermanentSidebar,
-                  );
-                  setState(() {
-                    _rightPanelWidth = (_rightPanelWidth - details.delta.dx).clamp(280.0, maxW);
-                  });
-                },
-                child: Container(
-                  width: 6,
-                  color: Colors.transparent,
-                  child: Center(
-                    child: Container(
-                      width: 1,
-                      color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-                    ),
-                  ),
-                ),
-              ),
+            ResizablePillHandle(
+              key: const ValueKey('right_workspace_resize_handle'),
+              axis: Axis.vertical,
+              isDark: isDark,
+              hitThickness: 8.0,
+              tooltip: '拖动调节右侧面板宽度，双击复位默认宽度',
+              onDragStateChanged: (v) {
+                if (mounted && _draggingRightPanel != v) {
+                  setState(() => _draggingRightPanel = v);
+                }
+              },
+              onDoubleTap: () {
+                setState(() => _rightPanelWidth = 480.0);
+                _showSnack('右侧面板已复位默认宽度');
+              },
+              onDragUpdate: (details) {
+                final screenW = MediaQuery.sizeOf(context).width;
+                final maxW = _computeMaxRightPanelWidth(
+                  screenW,
+                  sidebarVisible: showPermanentSidebar,
+                );
+                setState(() {
+                  _rightPanelWidth = (_rightPanelWidth - details.delta.dx).clamp(280.0, maxW);
+                });
+              },
             ),
           if (useSideWorkspacePanel && (_rightPanelOpen || _terminalMounted))
-            Offstage(
-              offstage: !_rightPanelOpen,
-              child: TickerMode(
-                enabled: _rightPanelOpen,
-                child: SizedBox(
-                  width: _rightPanelWidth.clamp(
-                    280.0,
-                    _computeMaxRightPanelWidth(
-                      MediaQuery.sizeOf(context).width,
-                      sidebarVisible: showPermanentSidebar,
+            ClipRect(
+              child: AnimatedAlign(
+                alignment: Alignment.centerLeft,
+                widthFactor: _rightPanelOpen ? 1.0 : 0.0,
+                duration: _draggingRightPanel
+                    ? Duration.zero
+                    : const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                child: IgnorePointer(
+                  ignoring: !_rightPanelOpen,
+                  child: TickerMode(
+                    enabled: _rightPanelOpen,
+                    child: SizedBox(
+                      width: _rightPanelWidth.clamp(
+                        280.0,
+                        _computeMaxRightPanelWidth(
+                          MediaQuery.sizeOf(context).width,
+                          sidebarVisible: showPermanentSidebar,
+                        ),
+                      ),
+                      child: _buildRightWorkspacePanel(
+                        hubState: hubState,
+                        hubNotifier: hubNotifier,
+                        isDark: isDark,
+                        canUseTerminal: canUseTerminal,
+                      ),
                     ),
-                  ),
-                  child: _buildRightWorkspacePanel(
-                    hubState: hubState,
-                    hubNotifier: hubNotifier,
-                    isDark: isDark,
-                    canUseTerminal: canUseTerminal,
                   ),
                 ),
               ),
@@ -5070,6 +5654,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final primary = Theme.of(context).colorScheme.primary;
     final commentCount = _commentsForSession(hubState.activeSessionId).length;
     final hasPendingDiffs = hubState.sessionChanges.totalFiles > 0 || commentCount > 0;
+    final topInset = MediaQuery.paddingOf(context).top;
 
     Widget buildTabChip({
       required int tabIndex,
@@ -5162,8 +5747,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       child: Column(
         children: [
           Container(
-            height: ResponsiveLayout.desktopHeaderHeight,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            key: const ValueKey('right_workspace_header'),
+            height: ResponsiveLayout.desktopHeaderHeight + topInset,
+            padding: EdgeInsets.fromLTRB(12, topInset, 12, 0),
             decoration: BoxDecoration(
               color: headerBg,
               border: Border(bottom: BorderSide(color: borderColor, width: 0.8)),
@@ -5267,7 +5853,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             child: IndexedStack(
               index: stackIndex,
               children: [
-                _buildSideFilePreviewPane(hubNotifier, isDark),
+                _buildSideFilePreviewPane(hubState, hubNotifier, isDark),
                 _buildSideReviewPane(hubState, hubNotifier),
                 if (canUseTerminal)
                   _buildSideTerminalPane(hubState, hubNotifier),
@@ -5317,6 +5903,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       onLoadGitDiff: (rid, sub, scope) =>
           hubNotifier.fetchGitDiff(rootId: rid, subPath: sub, scope: scope),
       onFillPrompt: _insertText,
+      onAddQuote: _addDraftQuote,
       onSendPrompt: (prompt) async {
         final err = await hubNotifier.sendMessage(prompt);
         if (err == null && mounted) {
@@ -5327,9 +5914,60 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     );
   }
 
-  Widget _buildSideFilePreviewPane(HubController hubNotifier, bool isDark) {
+  Future<void> _openNewProjectDialog() async {
+    final hubState = ref.read(hubControllerProvider);
+    final hubNotifier = ref.read(hubControllerProvider.notifier);
+    if (hubState.selectedNodeId.isEmpty) {
+      _showSnack('请先连接节点', isError: true);
+      return;
+    }
+    if (!hubState.canWrite) {
+      _showSnack('当前节点为只读权限，无法打开或新建项目工作区', isError: true);
+      return;
+    }
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final result = await OpenWorkspaceDialog.show(
+      context,
+      isDark: isDark,
+      nodeName: hubState.currentNode?.name ?? hubState.selectedNodeId,
+      onBrowse: (path, {bool showHidden = false}) =>
+          hubNotifier.browseWorkspaces(path: path, showHidden: showHidden),
+      onOpenWorkspace: (path, {String createName = ''}) =>
+          hubNotifier.openOrCreateWorkspace(path: path, createName: createName),
+    );
+    if (!mounted || result == null) return;
+    if (_showAutomationsView) {
+      setState(() => _showAutomationsView = false);
+    }
+    _rotateNewChatGreeting();
+    hubNotifier.startNewSessionDraft(
+      projectName: result.name,
+      workspacePath: result.path,
+      rootId: result.rootId,
+    );
+    if (ResponsiveLayout.useSideWorkspacePanel(context)) {
+      setState(() {
+        _rightPanelOpen = true;
+        _rightPanelTab = 0;
+        _sidePreviewFile = null;
+        _sidePreviewError = null;
+        _loadingSidePreview = false;
+        _collapseSidebarIfTightForRightPanel();
+      });
+    }
+    _showSnack(
+      result.created ? '已创建并打开项目：${result.name}' : '已打开项目工作区：${result.name}',
+    );
+  }
+
+  Widget _buildSideFilePreviewPane(
+    HubState hubState,
+    HubController hubNotifier,
+    bool isDark,
+  ) {
+    Widget? previewWidget;
     if (_loadingSidePreview) {
-      return const Center(
+      previewWidget = const Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -5343,9 +5981,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ],
         ),
       );
-    }
-    if (_sidePreviewError != null) {
-      return Center(
+    } else if (_sidePreviewError != null) {
+      previewWidget = Center(
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
@@ -5365,92 +6002,152 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ),
         ),
       );
-    }
-    final preview = _sidePreviewFile;
-    if (preview == null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.article_outlined,
-                size: 36,
-                color: isDark ? Colors.white24 : Colors.black26,
-              ),
-              const SizedBox(height: 10),
-              Text(
-                '点击对话中的文件链接或工作区文件\n即可在此侧边预览、编辑或高亮跳转行号',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  height: 1.5,
-                  color: isDark ? Colors.white54 : Colors.black54,
-                ),
-              ),
-            ],
-          ),
+    } else if (_sidePreviewFile != null) {
+      final preview = _sidePreviewFile!;
+      final data = preview.data;
+      previewWidget = FileViewerSheet(
+        key: ValueKey(
+          'side-file-${data.rootId}:${data.path}:${preview.isOfficePreview}:${preview.pdfEmbedUrl}:${preview.startLine}:${preview.endLine}',
         ),
+        rootId: data.rootId,
+        name: data.name,
+        path: data.path,
+        content: data.content,
+        totalLines: data.totalLines,
+        truncated: data.truncated,
+        size: data.size,
+        mtime: data.mtime,
+        canWrite: preview.canWrite,
+        isEmbedded: true,
+        isOfficePreview: preview.isOfficePreview,
+        pdfEmbedUrl: preview.pdfEmbedUrl,
+        highlightStartLine: preview.startLine,
+        highlightEndLine: preview.endLine,
+        onOpenExternal: preview.onOpenExternal,
+        onDownload: () => _downloadFile(data.path, rootId: data.rootId, filename: data.name),
+        onSave: (preview.isOfficePreview ||
+                (preview.pdfEmbedUrl != null && preview.pdfEmbedUrl!.isNotEmpty))
+            ? null
+            : (newContent, expectedMtime) async {
+                final result = await hubNotifier.saveFileContent(
+                  data.rootId,
+                  data.path,
+                  newContent,
+                  expectedMtime: expectedMtime,
+                );
+                if (mounted) {
+                  setState(() {
+                    _sidePreviewFile = (
+                      data: FileContentData(
+                        rootId: data.rootId,
+                        path: data.path,
+                        name: data.name,
+                        content: newContent,
+                        totalLines: result.totalLines,
+                        truncated: false,
+                        size: result.size,
+                        mtime: result.mtime,
+                      ),
+                      canWrite: preview.canWrite,
+                      isOfficePreview: preview.isOfficePreview,
+                      pdfEmbedUrl: preview.pdfEmbedUrl,
+                      onOpenExternal: preview.onOpenExternal,
+                      startLine: preview.startLine,
+                      endLine: preview.endLine,
+                    );
+                  });
+                }
+                return result;
+              },
+        onInsertReference: _insertText,
+        onAddQuote: _addDraftQuote,
       );
     }
 
-    final data = preview.data;
-    return FileViewerSheet(
-      key: ValueKey(
-        'side-file-${data.rootId}:${data.path}:${preview.isOfficePreview}:${preview.pdfEmbedUrl}:${preview.startLine}:${preview.endLine}',
-      ),
-      rootId: data.rootId,
-      name: data.name,
-      path: data.path,
-      content: data.content,
-      totalLines: data.totalLines,
-      truncated: data.truncated,
-      size: data.size,
-      mtime: data.mtime,
-      canWrite: preview.canWrite,
-      isEmbedded: true,
-      isOfficePreview: preview.isOfficePreview,
-      pdfEmbedUrl: preview.pdfEmbedUrl,
-      highlightStartLine: preview.startLine,
-      highlightEndLine: preview.endLine,
-      onOpenExternal: preview.onOpenExternal,
-      onDownload: () => _downloadFile(data.path, rootId: data.rootId, filename: data.name),
-      onSave: (preview.isOfficePreview || (preview.pdfEmbedUrl != null && preview.pdfEmbedUrl!.isNotEmpty))
-          ? null
-          : (newContent, expectedMtime) async {
-              final result = await hubNotifier.saveFileContent(
-                data.rootId,
-                data.path,
-                newContent,
-                expectedMtime: expectedMtime,
-              );
-              if (mounted) {
-                setState(() {
-                  _sidePreviewFile = (
-                    data: FileContentData(
-                      rootId: data.rootId,
-                      path: data.path,
-                      name: data.name,
-                      content: newContent,
-                      totalLines: result.totalLines,
-                      truncated: false,
-                      size: result.size,
-                      mtime: result.mtime,
-                    ),
-                    canWrite: preview.canWrite,
-                    isOfficePreview: preview.isOfficePreview,
-                    pdfEmbedUrl: preview.pdfEmbedUrl,
-                    onOpenExternal: preview.onOpenExternal,
-                    startLine: preview.startLine,
-                    endLine: preview.endLine,
-                  );
-                });
-              }
-              return result;
-            },
+    final modifiedPaths = hubState.sessionChanges.files.map((f) => f.filePath).toSet();
+    final preferredRoot = hubState.activeRootId.isNotEmpty
+        ? hubState.activeRootId
+        : (hubState.cachedRoots.isNotEmpty ? hubState.cachedRoots.first.id : '');
+
+    return WorkspaceExplorerPane(
+      nodeId: hubState.selectedNodeId,
+      roots: hubState.cachedRoots,
+      preferredRootId: preferredRoot,
+      isDark: isDark,
+      canWrite: hubState.canWrite,
+      modifiedFilePaths: modifiedPaths,
+      activePreviewRootId: _sidePreviewFile?.data.rootId,
+      activePreviewPath: _sidePreviewFile?.data.path,
+      previewWidget: previewWidget,
+      onClosePreview: () {
+        setState(() {
+          _sidePreviewFile = null;
+          _sidePreviewError = null;
+          _loadingSidePreview = false;
+        });
+      },
+      onRefreshRoots: () => hubNotifier.refreshFileRoots(),
+      onBrowse: (rootId, subPath) => hubNotifier.browseFiles(rootId, subPath: subPath),
+      onOpenFile: (rootId, item) async {
+        final path = item.path;
+        if (FileUtils.isPdfFile(path)) {
+          await _openPdfInlineOrExternal(path, rootId: rootId, filename: item.name);
+        } else if (FileUtils.isImageFile(path) || FileUtils.isMediaStreamFile(path)) {
+          await _openMediaExternal(path, rootId: rootId);
+        } else if (FileUtils.isOfficePreviewableFile(path)) {
+          final err = await _openOfficePreview(rootId, path, filename: item.name);
+          if (err != null && mounted) _showSnack(err, isError: true);
+        } else if (FileUtils.isBinaryFile(path)) {
+          await _downloadFile(path, rootId: rootId, filename: item.name);
+        } else {
+          final err = await _readAndOpenTextFile(rootId, path);
+          if (err != null && mounted) _showSnack(err, isError: true);
+        }
+      },
+      onDownloadFile: (rootId, item) async {
+        await _downloadFile(item.path, rootId: rootId, filename: item.name);
+      },
+      onTransferFile: (rootId, item) => _openNodeTransferDialog(rootId, item.path),
       onInsertReference: _insertText,
+      onOpenNewProject: hubState.canWrite ? _openNewProjectDialog : null,
     );
+  }
+
+  Future<void> _openNodeTransferDialog(String sourceRootId, String sourcePath) async {
+    final hubState = ref.read(hubControllerProvider);
+    final hubNotifier = ref.read(hubControllerProvider.notifier);
+    final targets = hubState.nodes
+        .where((n) => n.id != hubState.selectedNodeId && n.isOnline && n.canWrite)
+        .toList();
+    if (targets.isEmpty) {
+      _showSnack('当前没有其他在线且有写权限的目标节点', isError: true);
+      return;
+    }
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final res = await NodeTransferDialog.show(
+      context,
+      isDark: isDark,
+      sourceNodeName: hubState.currentNode?.name ?? hubState.selectedNodeId,
+      sourcePath: sourcePath,
+      targetNodes: targets,
+      onLoadTargetRoots: (nodeId) => hubNotifier.fetchFileRootsForNode(nodeId),
+      onTransfer: ({
+        required String targetNodeId,
+        required String targetRootId,
+        required String targetDir,
+        required bool overwrite,
+      }) =>
+          hubNotifier.transferFileToNode(
+        sourceRootId: sourceRootId,
+        sourcePath: sourcePath,
+        targetNodeId: targetNodeId,
+        targetRootId: targetRootId,
+        targetDir: targetDir,
+        overwrite: overwrite,
+      ),
+    );
+    if (!mounted || res == null) return;
+    _showSnack('已发送 ${res.filename} → ${res.targetNodeId} (${res.targetPath})');
   }
 
   Widget _buildSideTerminalPane(HubState hubState, HubController hubNotifier) {
@@ -5510,474 +6207,134 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     HubController hubNotifier,
     bool isDark,
   ) {
-    final bgColor = isDark ? const Color(0xFF0E1016) : Colors.white;
-    final handleColor = isDark ? Colors.white24 : Colors.black26;
+    final bgColor = isDark ? AppColors.darkBg : AppColors.lightSurface;
     return Positioned.fill(
-      child: Offstage(
-        offstage: !_mobileTerminalOpen,
-        child: TickerMode(
-          enabled: _mobileTerminalOpen,
-          child: Stack(
-            children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _mobileTerminalOpen = false),
-                child: Container(color: Colors.black54),
+      child: TweenAnimationBuilder<double>(
+        key: const ValueKey('mobile_terminal_overlay_anim'),
+        tween: Tween<double>(begin: 0.0, end: _mobileTerminalOpen ? 1.0 : 0.0),
+        duration: const Duration(milliseconds: 210),
+        curve: Curves.easeOutCubic,
+        builder: (context, progress, sheetChild) {
+          final fullyHidden = !_mobileTerminalOpen && progress <= 0.001;
+          return Offstage(
+            key: const ValueKey('mobile_terminal_offstage'),
+            offstage: fullyHidden,
+            child: IgnorePointer(
+              ignoring: !_mobileTerminalOpen,
+              child: Stack(
+                children: [
+                  Opacity(
+                    opacity: progress.clamp(0.0, 1.0),
+                    child: GestureDetector(
+                      key: const ValueKey('mobile_terminal_scrim'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => _mobileTerminalOpen = false),
+                      child: Container(color: Colors.black54),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.bottomCenter,
+                    child: FractionalTranslation(
+                      translation: Offset(0, (1.0 - progress) * 1.06),
+                      child: sheetChild,
+                    ),
+                  ),
+                ],
               ),
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1080.0),
-                  child: LayoutBuilder(
-                    builder: (ctx, box) {
-                      final maxH = box.maxHeight.isFinite ? box.maxHeight : 600.0;
-                      final targetH = (maxH * 0.90).clamp(160.0, maxH);
-                      return Material(
-                        color: bgColor,
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-                        clipBehavior: Clip.antiAlias,
-                        elevation: 16,
-                        child: SizedBox(
-                          height: targetH,
-                          child: Column(
-                            children: [
-                              GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onVerticalDragEnd: (details) {
-                                  if ((details.primaryVelocity ?? 0) > 260) {
-                                    setState(() => _mobileTerminalOpen = false);
-                                  }
-                                },
-                                child: SizedBox(
-                                  width: double.infinity,
-                                  height: 22,
-                                  child: Center(
-                                    child: Container(
-                                      width: 36,
-                                      height: 4,
-                                      decoration: BoxDecoration(
-                                        color: handleColor,
-                                        borderRadius: BorderRadius.circular(2),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: _buildPersistentTerminal(
-                                  hubState,
-                                  hubNotifier,
-                                  isActive: _mobileTerminalOpen,
-                                  withMobileControls: true,
-                                ),
-                              ),
-                            ],
+            ),
+          );
+        },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1080.0),
+          child: LayoutBuilder(
+            builder: (ctx, box) {
+              final maxH = box.maxHeight.isFinite ? box.maxHeight : 600.0;
+              final targetH =
+                  (maxH * _mobileTerminalHeightFactor).clamp(180.0, maxH * 0.94);
+              return Material(
+                color: bgColor,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+                clipBehavior: Clip.antiAlias,
+                elevation: 16,
+                child: AnimatedContainer(
+                  duration: _draggingMobileTerminal
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  height: targetH,
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(
+                        color: isDark
+                            ? AppColors.darkBorderStrong
+                            : AppColors.lightBorderStrong,
+                      ),
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      ResizablePillHandle(
+                        key: const ValueKey('mobile_terminal_resize_handle'),
+                        axis: Axis.horizontal,
+                        isDark: isDark,
+                        hitThickness: 24.0,
+                        showHairline: false,
+                        tooltip: '上下拖动调节终端高度，双击切换半屏/全屏',
+                        onDragStateChanged: (v) {
+                          if (mounted && _draggingMobileTerminal != v) {
+                            setState(() => _draggingMobileTerminal = v);
+                          }
+                        },
+                        onDoubleTap: () {
+                          setState(() {
+                            _mobileTerminalHeightFactor =
+                                _mobileTerminalHeightFactor > 0.72 ? 0.52 : 0.88;
+                          });
+                        },
+                        onDragUpdate: (details) {
+                          if (maxH <= 0) return;
+                          setState(() {
+                            final next = _mobileTerminalHeightFactor -
+                                (details.delta.dy / maxH);
+                            _mobileTerminalHeightFactor = next.clamp(0.24, 0.94);
+                          });
+                        },
+                        onDragEnd: (details) {
+                          final vy = details.primaryVelocity ?? 0.0;
+                          if (vy > 380 || _mobileTerminalHeightFactor < 0.30) {
+                            HapticFeedback.selectionClick();
+                            setState(() {
+                              _mobileTerminalOpen = false;
+                              if (_mobileTerminalHeightFactor < 0.38) {
+                                _mobileTerminalHeightFactor = 0.72;
+                              }
+                            });
+                          } else {
+                            setState(() {
+                              _mobileTerminalHeightFactor =
+                                  _mobileTerminalHeightFactor.clamp(0.35, 0.93);
+                            });
+                          }
+                        },
+                      ),
+                      Expanded(
+                        child: TickerMode(
+                          enabled: _mobileTerminalOpen,
+                          child: _buildPersistentTerminal(
+                            hubState,
+                            hubNotifier,
+                            isActive: _mobileTerminalOpen,
+                            withMobileControls: true,
                           ),
                         ),
-                      );
-                    },
+                      ),
+                    ],
                   ),
                 ),
-              ),
-            ],
+              );
+            },
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _WorkspaceBrowserSheet extends StatefulWidget {
-  final List<FileRootItem> roots;
-  final String initialRootId;
-  final bool isDark;
-  final Future<FileTreeData> Function(String rootId, String subPath) onBrowse;
-  final Future<String?> Function(String rootId, String relPath) onReadFile;
-  final Future<String?> Function(String rootId, String relPath)? onReadOfficeFile;
-  final void Function(String rootId, String relPath)? onOpenPdfInline;
-  final Future<String?> Function(String rootId, String relPath) onDownload;
-  final Future<String?> Function(String rootId, String relPath) onOpenMediaExternal;
-  final String? Function(String rootId, String relPath) buildDirectMediaUrl;
-  final Map<String, String>? mediaHeaders;
-  final ValueChanged<String> onInsertRef;
-
-  const _WorkspaceBrowserSheet({
-    required this.roots,
-    required this.initialRootId,
-    required this.isDark,
-    required this.onBrowse,
-    required this.onReadFile,
-    this.onReadOfficeFile,
-    this.onOpenPdfInline,
-    required this.onDownload,
-    required this.onOpenMediaExternal,
-    required this.buildDirectMediaUrl,
-    this.mediaHeaders,
-    required this.onInsertRef,
-  });
-
-  @override
-  State<_WorkspaceBrowserSheet> createState() => _WorkspaceBrowserSheetState();
-}
-
-class _WorkspaceBrowserSheetState extends State<_WorkspaceBrowserSheet> {
-  late String _rootId;
-  String _rootName = '';
-  String _subPath = '';
-  List<FileItem> _files = const [];
-  bool _isLoading = true;
-  String? _error;
-  String? _statusMessage;
-  bool _statusIsError = false;
-  bool _statusIsBusy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _rootId = widget.initialRootId;
-    _loadDir(_rootId, '');
-  }
-
-  String _basename(String relPath) {
-    final parts = relPath.split(RegExp(r'[\\/]'));
-    return parts.isEmpty ? relPath : parts.last;
-  }
-
-  Future<void> _loadDir(String rootId, String subPath) async {
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
-    try {
-      final tree = await widget.onBrowse(rootId, subPath);
-      if (!mounted) return;
-      setState(() {
-        _rootId = tree.rootId;
-        _rootName = tree.rootName;
-        _subPath = tree.currentPath;
-        _files = tree.items;
-        _isLoading = false;
-      });
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _error = e.message;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _error = '加载目录失败: $e';
-      });
-    }
-  }
-
-  Future<void> _handleDownload(String relPath) async {
-    final name = _basename(relPath);
-    setState(() {
-      _statusMessage = '正在准备下载: $name...';
-      _statusIsError = false;
-      _statusIsBusy = true;
-    });
-    final err = await widget.onDownload(_rootId, relPath);
-    if (!mounted) return;
-    setState(() {
-      _statusIsBusy = false;
-      if (err != null) {
-        _statusMessage = '下载失败: $err';
-        _statusIsError = true;
-      } else {
-        _statusMessage = '已发起下载: $name';
-        _statusIsError = false;
-      }
-    });
-  }
-
-  Future<void> _handleReadFile(String relPath) async {
-    final err = FileUtils.isOfficePreviewableFile(relPath) && widget.onReadOfficeFile != null
-        ? await widget.onReadOfficeFile!(_rootId, relPath)
-        : await widget.onReadFile(_rootId, relPath);
-    if (!mounted || err == null) return;
-    setState(() {
-      _statusIsBusy = false;
-      _statusMessage = err;
-      _statusIsError = true;
-    });
-  }
-
-  Future<void> _handlePreviewPdf(String relPath) async {
-    final name = _basename(relPath);
-    if (kIsWeb && FileUtils.isPdfFile(relPath) && widget.onOpenPdfInline != null) {
-      widget.onOpenPdfInline!(_rootId, relPath);
-      return;
-    }
-    if (kIsWeb) {
-      final directUrl = widget.buildDirectMediaUrl(_rootId, relPath);
-      if (directUrl == null) {
-        setState(() {
-          _statusMessage = '无法生成 PDF 预览链接（未选中有效工作区）';
-          _statusIsError = true;
-          _statusIsBusy = false;
-        });
-        return;
-      }
-      // Synchronous call preserves browser user-gesture context so popup blocker stays happy.
-      PlatformBridge.openExternalUrl(directUrl);
-      setState(() {
-        _statusMessage = '已在新标签页打开 PDF 预览: $name（若被拦截请允许弹窗或点右侧下载）';
-        _statusIsError = false;
-        _statusIsBusy = false;
-      });
-      return;
-    }
-
-    setState(() {
-      _statusMessage = '正在打开 PDF 预览: $name...';
-      _statusIsError = false;
-      _statusIsBusy = true;
-    });
-    final err = await widget.onOpenMediaExternal(_rootId, relPath);
-    if (!mounted) return;
-    setState(() {
-      _statusIsBusy = false;
-      if (err != null) {
-        _statusMessage = err;
-        _statusIsError = true;
-      } else {
-        _statusMessage = '已调用外部应用打开 PDF: $name';
-        _statusIsError = false;
-      }
-    });
-  }
-
-  void _handlePreviewImage(String relPath) {
-    final name = _basename(relPath);
-    final imageUrl = widget.buildDirectMediaUrl(_rootId, relPath);
-    if (imageUrl == null) {
-      setState(() {
-        _statusMessage = '无法生成图片预览链接';
-        _statusIsError = true;
-        _statusIsBusy = false;
-      });
-      return;
-    }
-
-    showDialog(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.all(12),
-        child: Container(
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(ctx).size.width * 0.95,
-            maxHeight: MediaQuery.of(ctx).size.height * 0.85,
-          ),
-          decoration: BoxDecoration(
-            color: widget.isDark ? const Color(0xFF111113) : Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: widget.isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7)),
-            boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 24, spreadRadius: 4)],
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                color: widget.isDark ? const Color(0xFF222226) : const Color(0xFFF8F8F9),
-                child: Row(
-                  children: [
-                    Icon(Icons.image_outlined, size: 16, color: Theme.of(context).colorScheme.primary),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        name,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: widget.isDark ? Colors.white : Colors.black87,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: '下载到本地',
-                      icon: const Icon(Icons.download_rounded, size: 18),
-                      onPressed: () => _handleDownload(relPath),
-                    ),
-                    IconButton(
-                      tooltip: kIsWeb ? '在新标签页打开原图' : '用系统相册打开',
-                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                      onPressed: () {
-                        if (kIsWeb) {
-                          PlatformBridge.openExternalUrl(imageUrl);
-                        } else {
-                          Navigator.of(ctx).pop();
-                          widget.onOpenMediaExternal(_rootId, relPath);
-                        }
-                      },
-                    ),
-                    IconButton(
-                      tooltip: '关闭',
-                      icon: const Icon(Icons.close_rounded, size: 20),
-                      onPressed: () => Navigator.of(ctx).pop(),
-                    ),
-                  ],
-                ),
-              ),
-              Flexible(
-                child: InteractiveViewer(
-                  panEnabled: true,
-                  scaleEnabled: true,
-                  minScale: 0.8,
-                  maxScale: 4.0,
-                  child: Center(
-                    child: Image.network(
-                      imageUrl,
-                      headers: widget.mediaHeaders,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.broken_image_rounded, size: 42, color: Colors.grey),
-                            const SizedBox(height: 8),
-                            const Text('图片加载失败', style: TextStyle(fontSize: 13)),
-                            const SizedBox(height: 8),
-                            TextButton.icon(
-                              onPressed: () => _handleDownload(relPath),
-                              icon: const Icon(Icons.download_rounded, size: 16),
-                              label: const Text('直接下载文件'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return WorkspaceFilePickerDialog(
-      roots: widget.roots,
-      activeRootId: _rootId,
-      rootName: _rootName.isEmpty ? _rootId : _rootName,
-      currentSubPath: _subPath,
-      files: _files,
-      isLoading: _isLoading,
-      errorMessage: _error,
-      statusMessage: _statusMessage,
-      statusIsError: _statusIsError,
-      statusIsBusy: _statusIsBusy,
-      onDismissStatus: () => setState(() => _statusMessage = null),
-      isDark: widget.isDark,
-      onSelectRoot: (newRoot) => _loadDir(newRoot, ''),
-      onNavigate: (sub) => _loadDir(_rootId, sub),
-      onDownload: _handleDownload,
-      onReadFile: _handleReadFile,
-      onPreviewPdf: _handlePreviewPdf,
-      onPreviewImage: _handlePreviewImage,
-      onPreviewMedia: _handlePreviewPdf,
-      onInsertRef: widget.onInsertRef,
-    );
-  }
-}
-
-class _LiveThinkingIndicator extends StatefulWidget {
-  final bool isDark;
-  final String focusText;
-  final DateTime? startedAt;
-
-  const _LiveThinkingIndicator({
-    required this.isDark,
-    required this.focusText,
-    required this.startedAt,
-  });
-
-  @override
-  State<_LiveThinkingIndicator> createState() => _LiveThinkingIndicatorState();
-}
-
-class _LiveThinkingIndicatorState extends State<_LiveThinkingIndicator> {
-  Timer? _ticker;
-  late DateTime _anchorTime;
-
-  @override
-  void initState() {
-    super.initState();
-    _syncAnchor();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void didUpdateWidget(covariant _LiveThinkingIndicator oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.startedAt != widget.startedAt) {
-      _syncAnchor();
-    }
-  }
-
-  void _syncAnchor() {
-    final s = widget.startedAt;
-    if (s != null && !DateTime.now().difference(s).isNegative) {
-      _anchorTime = s;
-    } else {
-      _anchorTime = DateTime.now();
-    }
-  }
-
-  @override
-  void dispose() {
-    _ticker?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final baseLabel =
-        widget.focusText.trim().isNotEmpty ? widget.focusText.trim() : '正在思考并执行...';
-    final elapsed = DateTime.now().difference(_anchorTime);
-    final elapsedText = formatLiveElapsed(elapsed);
-    final mutedColor = widget.isDark ? const Color(0xFFA1A1AA) : const Color(0xFF71717A);
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16, top: 2),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            width: 13,
-            height: 13,
-            child: CircularProgressIndicator(
-              strokeWidth: 1.8,
-              valueColor: AlwaysStoppedAnimation<Color>(Theme.of(context).colorScheme.primary),
-            ),
-          ),
-          const SizedBox(width: 9),
-          Flexible(
-            child: Text(
-              '$baseLabel · $elapsedText',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w500,
-                color: mutedColor,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
       ),
     );
   }

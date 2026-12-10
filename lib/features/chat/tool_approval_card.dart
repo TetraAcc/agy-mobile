@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
 
 /// Sticky dock displayed above the composer whenever the active session is
@@ -160,12 +161,7 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
     );
     if (!mounted) return;
     if (err != null && err.trim().isNotEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(err),
-          backgroundColor: Colors.redAccent.shade700,
-        ),
-      );
+      AppTopToast.show(context, err, isError: true);
     }
   }
 
@@ -283,11 +279,10 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                       ),
                       onPressed: () {
                         Clipboard.setData(ClipboardData(text: item.target));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('已复制审批目标内容'),
-                            duration: Duration(seconds: 1),
-                          ),
+                        AppTopToast.show(
+                          context,
+                          '已复制审批目标内容',
+                          duration: const Duration(milliseconds: 1500),
                         );
                       },
                     ),

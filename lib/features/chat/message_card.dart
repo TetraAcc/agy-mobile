@@ -6,8 +6,12 @@ import '../../core/theme/app_fonts.dart';
 import '../../core/utils/duration_utils.dart';
 import '../../core/utils/file_utils.dart';
 import '../../core/utils/search_highlight_utils.dart';
+import '../../core/widgets/app_top_toast.dart';
+import '../../core/widgets/context_menu_region.dart';
+import '../../core/widgets/selection_quote_area.dart';
 import '../../models/models.dart';
 import '../workspace/session_changes_bar.dart';
+import 'image_lightbox_dialog.dart';
 import 'markdown_message_body.dart';
 import 'rich_presence_cards.dart';
 
@@ -38,6 +42,7 @@ class MessageCard extends StatelessWidget {
 
   final VoidCallback? onRewindHere;
   final Future<bool> Function(PluginCardInfo info)? onRemotePluginSignIn;
+  final QuoteDraftCallback? onAddQuote;
 
   const MessageCard({
     super.key,
@@ -66,6 +71,7 @@ class MessageCard extends StatelessWidget {
     this.isProcessStep = false,
     this.onRewindHere,
     this.onRemotePluginSignIn,
+    this.onAddQuote,
   });
 
   List<AskQuestionItem> get _askQuestions {
@@ -81,9 +87,90 @@ class MessageCard extends StatelessWidget {
   void _copyMessage(BuildContext context, String text) {
     if (text.trim().isEmpty) return;
     Clipboard.setData(ClipboardData(text: text));
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已复制原文到剪贴板'), duration: Duration(seconds: 1)),
+    HapticFeedback.lightImpact();
+    AppTopToast.show(
+      context,
+      '已复制原文到剪贴板',
+      duration: const Duration(milliseconds: 1600),
     );
+  }
+
+  Future<void> _showMessageContextMenu(
+    BuildContext context,
+    Offset globalPosition, {
+    required String copyText,
+    required bool isUserBubble,
+  }) async {
+    final primary = Theme.of(context).colorScheme.primary;
+    final hasCopy = copyText.trim().isNotEmpty;
+    final hasReview = !isUserBubble &&
+        turnChanges != null &&
+        turnChanges!.totalFiles > 0 &&
+        onOpenTurnReview != null;
+    final cleanModel = modelLabel.trim();
+
+    final items = <PopupMenuEntry<String>>[
+      if (hasCopy)
+        buildAppContextMenuItem<String>(
+          value: 'copy',
+          icon: Icons.copy_rounded,
+          label: isUserBubble ? '复制消息原文' : '复制 Markdown 原文',
+          isDark: isDark,
+        ),
+      if (hasReview)
+        buildAppContextMenuItem<String>(
+          value: 'review',
+          icon: Icons.difference_outlined,
+          label: '审查本轮代码变更',
+          isDark: isDark,
+          iconColor: primary,
+        ),
+      if (onRewindHere != null)
+        buildAppContextMenuItem<String>(
+          value: 'rewind',
+          icon: Icons.undo_rounded,
+          label: '回退到此步',
+          isDark: isDark,
+        ),
+      if (!isUserBubble && cleanModel.isNotEmpty) ...[
+        if (hasCopy || hasReview || onRewindHere != null)
+          const PopupMenuDivider(height: 8),
+        buildAppContextMenuItem<String>(
+          value: 'copy_model',
+          icon: Icons.auto_awesome_outlined,
+          label: '复制模型名 ($cleanModel)',
+          isDark: isDark,
+        ),
+      ],
+    ];
+    if (items.isEmpty) return;
+
+    final action = await showAppContextMenu<String>(
+      context: context,
+      globalPosition: globalPosition,
+      isDark: isDark,
+      items: items,
+    );
+    if (action == null || !context.mounted) return;
+    switch (action) {
+      case 'copy':
+        _copyMessage(context, copyText);
+        break;
+      case 'review':
+        onOpenTurnReview?.call();
+        break;
+      case 'rewind':
+        onRewindHere?.call();
+        break;
+      case 'copy_model':
+        Clipboard.setData(ClipboardData(text: cleanModel));
+        AppTopToast.show(
+          context,
+          '已复制模型名: $cleanModel',
+          duration: const Duration(milliseconds: 1600),
+        );
+        break;
+    }
   }
 
   @override
@@ -111,7 +198,18 @@ class MessageCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
             children: [
-              AnimatedContainer(
+              SelectionQuoteArea(
+                sourceLabel: '用户消息',
+                isDark: isDark,
+                onAddQuote: onAddQuote,
+                child: AppContextMenuRegion(
+                  onOpenMenu: (pos) => _showMessageContextMenu(
+                    context,
+                    pos,
+                    copyText: displayContent.isNotEmpty ? displayContent : msg.content,
+                    isUserBubble: true,
+                  ),
+                  child: AnimatedContainer(
                 duration: const Duration(milliseconds: 220),
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 decoration: BoxDecoration(
@@ -149,7 +247,7 @@ class MessageCard extends StatelessWidget {
                   children: [
                     if (displayContent.isNotEmpty)
                       searchQuery.trim().isNotEmpty
-                          ? SelectableText.rich(
+                          ? Text.rich(
                               buildHighlightedTextSpan(
                                 text: displayContent,
                                 query: searchQuery,
@@ -158,13 +256,15 @@ class MessageCard extends StatelessWidget {
                                 isFocused: isFocusedSearchMatch,
                               ),
                             )
-                          : SelectableText(
+                          : Text(
                               displayContent,
                               style: userTextStyle,
                             ),
                     for (final imgPath in imgPaths) _buildUserImagePreview(context, imgPath),
                   ],
                 ),
+              ),
+              ),
               ),
               if (timeLabel.isNotEmpty)
                 Padding(
@@ -331,13 +431,17 @@ class MessageCard extends StatelessWidget {
                       );
                     }
                     parts.add(
-                      Text(
-                        timeLabel,
-                        key: const ValueKey('assistant_msg_timestamp'),
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: mutedColor,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                      Flexible(
+                        child: Text(
+                          timeLabel,
+                          key: const ValueKey('assistant_msg_timestamp'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: mutedColor,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                     );
@@ -360,14 +464,11 @@ class MessageCard extends StatelessWidget {
                     child: InkWell(
                       borderRadius: BorderRadius.circular(4),
                       onTap: () {
-                        ScaffoldMessenger.of(context)
-                          ..hideCurrentSnackBar()
-                          ..showSnackBar(
-                            SnackBar(
-                              content: Text('使用模型: $cleanModel'),
-                              duration: const Duration(seconds: 2),
-                            ),
-                          );
+                        AppTopToast.show(
+                          context,
+                          '使用模型: $cleanModel',
+                          duration: const Duration(milliseconds: 1800),
+                        );
                       },
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
@@ -377,9 +478,10 @@ class MessageCard extends StatelessWidget {
                   );
                 }
 
-                return Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Row(
+                return SelectionContainer.disabled(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Row(
                     mainAxisAlignment: hasLeftMeta
                         ? MainAxisAlignment.spaceBetween
                         : MainAxisAlignment.end,
@@ -409,6 +511,7 @@ class MessageCard extends StatelessWidget {
                       ),
                     ],
                   ),
+                ),
                 );
               },
             ),
@@ -416,6 +519,21 @@ class MessageCard extends StatelessWidget {
     );
 
     final bottomSpacing = isProcessStep ? 10.0 : 22.0;
+
+    final wrappedBody = SelectionQuoteArea(
+      sourceLabel: 'AI 回复',
+      isDark: isDark,
+      onAddQuote: onAddQuote,
+      child: AppContextMenuRegion(
+        onOpenMenu: (pos) => _showMessageContextMenu(
+          context,
+          pos,
+          copyText: msg.content,
+          isUserBubble: false,
+        ),
+        child: assistantBody,
+      ),
+    );
 
     if (isFocusedSearchMatch) {
       return Container(
@@ -429,13 +547,13 @@ class MessageCard extends StatelessWidget {
             width: 1.2,
           ),
         ),
-        child: assistantBody,
+        child: wrappedBody,
       );
     }
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomSpacing),
-      child: assistantBody,
+      child: wrappedBody,
     );
   }
 
@@ -465,8 +583,9 @@ class MessageCard extends StatelessWidget {
   Widget _buildUserImagePreview(BuildContext context, String rawPath) {
     final url = resolveMediaUrl(rawPath);
     final filename = rawPath.split(RegExp(r'[\\/]')).last;
+    final heroTag = 'user_img_${msg.messageKey}_$rawPath';
     return InkWell(
-      onTap: () => _openUserImageDialog(context, url, rawPath, filename),
+      onTap: () => _openUserImageDialog(context, url, rawPath, filename, heroTag),
       borderRadius: BorderRadius.circular(8),
       child: Container(
         margin: const EdgeInsets.only(top: 8),
@@ -477,25 +596,28 @@ class MessageCard extends StatelessWidget {
           border: Border.all(color: isDark ? Colors.white24 : Colors.black12),
         ),
         clipBehavior: Clip.antiAlias,
-        child: Image.network(
-          url,
-          headers: mediaHeaders,
-          fit: BoxFit.contain,
-          errorBuilder: (ctx, err, stack) => Padding(
-            padding: const EdgeInsets.all(8.0),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.image_outlined, size: 16, color: Colors.white70),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    '图片已上传: $filename',
-                    style: const TextStyle(fontSize: 10, color: Colors.white70),
-                    overflow: TextOverflow.ellipsis,
+        child: Hero(
+          tag: heroTag,
+          child: Image.network(
+            url,
+            headers: mediaHeaders,
+            fit: BoxFit.contain,
+            errorBuilder: (ctx, err, stack) => Padding(
+              padding: const EdgeInsets.all(8.0),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.image_outlined, size: 16, color: Colors.white70),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      '图片已上传: $filename',
+                      style: const TextStyle(fontSize: 10, color: Colors.white70),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -503,80 +625,25 @@ class MessageCard extends StatelessWidget {
     );
   }
 
-  void _openUserImageDialog(BuildContext context, String imageUrl, String rawPath, String filename) {
-    showDialog(
-      context: context,
-      builder: (ctx) {
-        return Dialog(
-          backgroundColor: Colors.transparent,
-          insetPadding: const EdgeInsets.all(12),
-          child: Container(
-            constraints: BoxConstraints(
-              maxWidth: MediaQuery.of(ctx).size.width * 0.95,
-              maxHeight: MediaQuery.of(ctx).size.height * 0.85,
-            ),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF18181B) : Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7)),
-              boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 24, spreadRadius: 4)],
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  color: isDark ? const Color(0xFF222226) : const Color(0xFFF8F8F9),
-                  child: Row(
-                    children: [
-                      Icon(Icons.image_outlined, size: 16, color: Theme.of(context).colorScheme.primary),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          filename,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                            color: isDark ? Colors.white : Colors.black87,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '在新标签页打开原图',
-                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                        onPressed: () {
-                          if (onOpenMediaExternal != null) {
-                            onOpenMediaExternal!(rawPath);
-                          } else {
-                            onDownloadFile(rawPath, filename: filename);
-                          }
-                        },
-                      ),
-                      IconButton(
-                        tooltip: '关闭',
-                        icon: const Icon(Icons.close_rounded, size: 20),
-                        onPressed: () => Navigator.of(ctx).pop(),
-                      ),
-                    ],
-                  ),
-                ),
-                Flexible(
-                  child: InteractiveViewer(
-                    panEnabled: true,
-                    scaleEnabled: true,
-                    minScale: 0.8,
-                    maxScale: 4.0,
-                    child: Center(
-                      child: Image.network(imageUrl, headers: mediaHeaders, fit: BoxFit.contain),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
+  void _openUserImageDialog(
+    BuildContext context,
+    String imageUrl,
+    String rawPath,
+    String filename,
+    Object heroTag,
+  ) {
+    showImmersiveImageLightbox(
+      context,
+      imageUrl: imageUrl,
+      title: filename,
+      headers: mediaHeaders,
+      heroTag: heroTag,
+      onOpenExternal: () {
+        if (onOpenMediaExternal != null) {
+          onOpenMediaExternal!(rawPath);
+        } else {
+          onDownloadFile(rawPath, filename: filename);
+        }
       },
     );
   }
@@ -798,7 +865,7 @@ class MessageCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           searchQuery.trim().isNotEmpty
-              ? SelectableText.rich(
+              ? Text.rich(
                   buildHighlightedTextSpan(
                     text: errorText,
                     query: searchQuery,
@@ -811,7 +878,7 @@ class MessageCard extends StatelessWidget {
                     isFocused: isFocusedSearchMatch,
                   ),
                 )
-              : SelectableText(
+              : Text(
                   errorText,
                   style: TextStyle(
                     fontSize: 13,
@@ -853,24 +920,24 @@ class MessageCard extends StatelessWidget {
   Widget _buildThinkingFold(BuildContext context, String thinkingText) {
     final preview = thinkingText.trim().split('\n').first;
     final cleanPreview = preview.length > 36 ? '${preview.substring(0, 36)}...' : preview;
-    final muted = isDark ? const Color(0xFFA1A1AA) : const Color(0xFF71717A);
+    final muted = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final trimmedQuery = searchQuery.trim();
     final thinkingMatches = trimmedQuery.isNotEmpty &&
         thinkingText.toLowerCase().contains(trimmedQuery.toLowerCase());
     final thinkingStyle = TextStyle(
-      color: isDark ? const Color(0xFFD4D4D8) : const Color(0xFF3F3F46),
+      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
       fontSize: 12.5,
       height: 1.5,
     );
 
     return Material(
-      color: isDark ? const Color(0xFF18181B) : const Color(0xFFF8F8F9),
+      color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
         side: BorderSide(
           color: thinkingMatches
               ? SearchHighlightColors.cardBorder(isDark: isDark)
-              : (isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7)),
+              : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
         ),
       ),
       clipBehavior: Clip.antiAlias,
@@ -879,6 +946,10 @@ class MessageCard extends StatelessWidget {
         child: ExpansionTile(
           key: ValueKey('think_${msg.messageKey}_$thinkingMatches'),
           initiallyExpanded: thinkingMatches,
+          expansionAnimationStyle: const AnimationStyle(
+            duration: Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+          ),
           tilePadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
           childrenPadding: const EdgeInsets.only(left: 10, right: 10, bottom: 10),
           leading: Icon(Icons.auto_awesome_outlined, color: muted, size: 16),
@@ -893,7 +964,7 @@ class MessageCard extends StatelessWidget {
           ),
           children: [
             thinkingMatches
-                ? SelectableText.rich(
+                ? Text.rich(
                     buildHighlightedTextSpan(
                       text: thinkingText,
                       query: trimmedQuery,
@@ -902,7 +973,7 @@ class MessageCard extends StatelessWidget {
                       isFocused: isFocusedSearchMatch,
                     ),
                   )
-                : SelectableText(
+                : Text(
                     thinkingText,
                     style: thinkingStyle,
                   ),
@@ -1107,9 +1178,7 @@ class _AskQuestionCardState extends State<_AskQuestionCard> {
       }
     });
     if (err != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(err), backgroundColor: Colors.redAccent.shade700),
-      );
+      AppTopToast.show(context, err, isError: true);
     }
   }
 
@@ -1310,7 +1379,10 @@ class TurnProcessFoldCard extends StatelessWidget {
             InkWell(
               key: const ValueKey('turn_process_fold_toggle'),
               mouseCursor: SystemMouseCursors.click,
-              onTap: onToggle,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                onToggle();
+              },
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                 child: Row(
@@ -1341,28 +1413,37 @@ class TurnProcessFoldCard extends StatelessWidget {
                     ] else
                       const Spacer(),
                     const SizedBox(width: 6),
-                    Icon(
-                      isExpanded
-                          ? Icons.keyboard_arrow_up_rounded
-                          : Icons.keyboard_arrow_down_rounded,
-                      size: 16,
-                      color: textTertiary,
+                    AnimatedRotation(
+                      turns: isExpanded ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 16,
+                        color: textTertiary,
+                      ),
                     ),
                   ],
                 ),
               ),
             ),
-            if (isExpanded)
-              Container(
-                decoration: BoxDecoration(
-                  border: Border(top: BorderSide(color: borderColor)),
-                ),
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: children,
-                ),
-              ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: isExpanded
+                  ? Container(
+                      decoration: BoxDecoration(
+                        border: Border(top: BorderSide(color: borderColor)),
+                      ),
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: children,
+                      ),
+                    )
+                  : const SizedBox(width: double.infinity),
+            ),
           ],
         ),
       ),

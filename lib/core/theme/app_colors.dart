@@ -6,6 +6,7 @@ class AccentThemeOption {
   final Color primary;
   final Color secondary;
   final Color previewColor;
+  final Color darkOnPrimary;
   final Color lightPrimary;
   final Color lightSecondary;
   final Color lightPreviewColor;
@@ -16,6 +17,7 @@ class AccentThemeOption {
     required this.primary,
     required this.secondary,
     required this.previewColor,
+    this.darkOnPrimary = const Color(0xFF11151C),
     required this.lightPrimary,
     required this.lightSecondary,
     required this.lightPreviewColor,
@@ -24,6 +26,7 @@ class AccentThemeOption {
   Color primaryFor(bool isDark) => isDark ? primary : lightPrimary;
   Color secondaryFor(bool isDark) => isDark ? secondary : lightSecondary;
   Color previewFor(bool isDark) => isDark ? previewColor : lightPreviewColor;
+  Color onPrimaryFor(bool isDark) => isDark ? darkOnPrimary : Colors.white;
 }
 
 class AppColors {
@@ -65,7 +68,27 @@ class AppColors {
   static Color statusRed(bool isDark) => isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
   static Color diffAddFg(bool isDark) => isDark ? const Color(0xFF6EE7B7) : const Color(0xFF047857);
   static Color diffDelFg(bool isDark) => isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C);
-  static Color accentForeground(bool isDark) => isDark ? const Color(0xFF06281C) : Colors.white;
+  static Color accentForeground(bool isDark, [Color? background]) {
+    if (background != null) {
+      for (final theme in accentThemes) {
+        if (theme.primary.toARGB32() == background.toARGB32()) {
+          return theme.darkOnPrimary;
+        }
+        if (theme.lightPrimary.toARGB32() == background.toARGB32()) {
+          return Colors.white;
+        }
+      }
+      if (background.computeLuminance() > 0.42) {
+        final hsl = HSLColor.fromColor(background);
+        return hsl
+            .withLightness(0.11)
+            .withSaturation((hsl.saturation * 0.65).clamp(0.0, 0.55))
+            .toColor();
+      }
+      return Colors.white;
+    }
+    return isDark ? const Color(0xFF11151C) : Colors.white;
+  }
 
   static const List<AccentThemeOption> accentThemes = [
     AccentThemeOption(
@@ -74,6 +97,7 @@ class AppColors {
       primary: Color(0xFF52D1A0),
       secondary: Color(0xFF5EEAD4),
       previewColor: Color(0xFF52D1A0),
+      darkOnPrimary: Color(0xFF06281C),
       lightPrimary: Color(0xFF147A56),
       lightSecondary: Color(0xFF0F766E),
       lightPreviewColor: Color(0xFF147A56),
@@ -84,6 +108,7 @@ class AppColors {
       primary: Color(0xFFFAB387),
       secondary: Color(0xFFF9E2AF),
       previewColor: Color(0xFFFAB387),
+      darkOnPrimary: Color(0xFF2B1204),
       lightPrimary: Color(0xFFC24E10),
       lightSecondary: Color(0xFFB45309),
       lightPreviewColor: Color(0xFFC24E10),
@@ -94,6 +119,7 @@ class AppColors {
       primary: Color(0xFFEBCB8B),
       secondary: Color(0xFFD08770),
       previewColor: Color(0xFFEBCB8B),
+      darkOnPrimary: Color(0xFF261B05),
       lightPrimary: Color(0xFF9A6700),
       lightSecondary: Color(0xFFA85432),
       lightPreviewColor: Color(0xFF9A6700),
@@ -104,6 +130,7 @@ class AppColors {
       primary: Color(0xFF88C0D0),
       secondary: Color(0xFF81A1C1),
       previewColor: Color(0xFF88C0D0),
+      darkOnPrimary: Color(0xFF08222B),
       lightPrimary: Color(0xFF1B6E84),
       lightSecondary: Color(0xFF3B6287),
       lightPreviewColor: Color(0xFF1B6E84),
@@ -114,6 +141,7 @@ class AppColors {
       primary: Color(0xFFCBA6F7),
       secondary: Color(0xFFB4BEFE),
       previewColor: Color(0xFFCBA6F7),
+      darkOnPrimary: Color(0xFF1E1035),
       lightPrimary: Color(0xFF6D3EC7),
       lightSecondary: Color(0xFF4E58C8),
       lightPreviewColor: Color(0xFF6D3EC7),
@@ -124,6 +152,7 @@ class AppColors {
       primary: Color(0xFF89B4FA),
       secondary: Color(0xFF74C7EC),
       previewColor: Color(0xFF89B4FA),
+      darkOnPrimary: Color(0xFF091B38),
       lightPrimary: Color(0xFF1D5CD6),
       lightSecondary: Color(0xFF196B96),
       lightPreviewColor: Color(0xFF1D5CD6),

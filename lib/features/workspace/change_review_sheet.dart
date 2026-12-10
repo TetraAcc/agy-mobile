@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/utils/file_utils.dart';
+import '../../core/widgets/selection_quote_area.dart';
 import '../../models/models.dart';
 
 class ChangeReviewSheet extends StatefulWidget {
@@ -25,6 +26,7 @@ class ChangeReviewSheet extends StatefulWidget {
   final Future<GitDiffData> Function(String rootId, String subPath, String scope)? onLoadGitDiff;
   final ValueChanged<String> onFillPrompt;
   final Future<String?> Function(String prompt) onSendPrompt;
+  final QuoteDraftCallback? onAddQuote;
 
   const ChangeReviewSheet({
     super.key,
@@ -45,6 +47,7 @@ class ChangeReviewSheet extends StatefulWidget {
     this.onLoadGitDiff,
     required this.onFillPrompt,
     required this.onSendPrompt,
+    this.onAddQuote,
   });
 
   static void show(
@@ -65,13 +68,14 @@ class ChangeReviewSheet extends StatefulWidget {
     Future<GitDiffData> Function(String rootId, String subPath, String scope)? onLoadGitDiff,
     required ValueChanged<String> onFillPrompt,
     required Future<String?> Function(String prompt) onSendPrompt,
+    QuoteDraftCallback? onAddQuote,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       constraints: const BoxConstraints(maxWidth: 1080.0),
-      backgroundColor: isDark ? const Color(0xFF111113) : Colors.white,
+      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -92,6 +96,7 @@ class ChangeReviewSheet extends StatefulWidget {
         onLoadGitDiff: onLoadGitDiff,
         onFillPrompt: onFillPrompt,
         onSendPrompt: onSendPrompt,
+        onAddQuote: onAddQuote,
       ),
     );
   }
@@ -102,7 +107,6 @@ class ChangeReviewSheet extends StatefulWidget {
 
 class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
   late int _tabIndex;
-  late List<ReviewCommentItem> _comments;
 
   // Session changes state
   late String _activeScope;
@@ -123,16 +127,11 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
   String? _gitError;
   bool _gitLoadedOnce = false;
 
-  // Submission state
-  bool _submitting = false;
-  String? _submitError;
-
   @override
   void initState() {
     super.initState();
     _tabIndex = widget.initialTabIndex;
     _activeScope = widget.initialScope;
-    _comments = List<ReviewCommentItem>.from(widget.initialComments);
     _sessionChanges = widget.initialSessionChanges ?? const SessionChangesData();
     var matched = _matchFilePath(_sessionChanges.files, widget.initialFilePath);
     if (matched == null && widget.isEmbedded && _sessionChanges.files.length == 1) {
@@ -179,9 +178,6 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
       if (_tabIndex == 1 && !_gitLoadedOnce && widget.onLoadGitRepos != null) {
         unawaited(_loadGitRepos());
       }
-    } else if (oldWidget.initialComments != widget.initialComments &&
-        widget.initialComments.length != _comments.length) {
-      _comments = List<ReviewCommentItem>.from(widget.initialComments);
     }
   }
 
@@ -324,93 +320,6 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
     }
   }
 
-  void _updateComments(List<ReviewCommentItem> next) {
-    setState(() => _comments = next);
-    widget.onCommentsChanged?.call(next);
-  }
-
-  Future<void> _openCommentEditor({
-    required String filePath,
-    required String fileName,
-    required String locationLabel,
-    required String excerpt,
-    String? hunkId,
-    int? stepIndex,
-    ReviewCommentItem? existing,
-  }) async {
-    final result = await showDialog<String>(
-      context: context,
-      builder: (_) => _CommentEditorDialog(
-        title: existing == null ? '添加批注 · $fileName' : '编辑批注 · $fileName',
-        locationLabel: locationLabel,
-        excerpt: excerpt,
-        initialText: existing?.comment ?? '',
-      ),
-    );
-    if (!mounted || result == null || result.isEmpty) return;
-
-    final next = List<ReviewCommentItem>.from(_comments);
-    if (existing != null) {
-      final idx = next.indexWhere((c) => c.id == existing.id);
-      if (idx >= 0) {
-        next[idx] = existing.copyWith(comment: result);
-      }
-    } else {
-      next.add(
-        ReviewCommentItem(
-          id: '${DateTime.now().microsecondsSinceEpoch}_${next.length}',
-          filePath: filePath,
-          fileName: fileName,
-          locationLabel: locationLabel,
-          excerpt: excerpt,
-          comment: result,
-          hunkId: hunkId,
-          stepIndex: stepIndex,
-        ),
-      );
-    }
-    _updateComments(next);
-  }
-
-  Future<void> _submitComments({required bool sendImmediately}) async {
-    if (_comments.isEmpty) return;
-    final formatted = ReviewCommentItem.formatReviewPrompt(_comments);
-    if (!sendImmediately) {
-      widget.onFillPrompt(formatted);
-      if (!widget.isEmbedded) {
-        Navigator.pop(context);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('已将评审批注填入输入框'), duration: Duration(seconds: 2)),
-        );
-      }
-      return;
-    }
-
-    setState(() {
-      _submitting = true;
-      _submitError = null;
-    });
-    final err = await widget.onSendPrompt(formatted);
-    if (!mounted) return;
-    if (err != null) {
-      setState(() {
-        _submitting = false;
-        _submitError = err;
-      });
-      return;
-    }
-    _updateComments(const []);
-    setState(() => _submitting = false);
-    if (!widget.isEmbedded) {
-      Navigator.pop(context);
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已提交全部评审批注'), duration: Duration(seconds: 2)),
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -457,7 +366,6 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
               ? _buildSessionTab(isDark, primary, borderColor)
               : _buildGitTab(isDark, primary, borderColor),
         ),
-        if (_comments.isNotEmpty) _buildCommentFooter(isDark, primary, borderColor),
       ],
     );
 
@@ -728,7 +636,6 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
             separatorBuilder: (_, __) => const SizedBox(height: 6),
             itemBuilder: (ctx, idx) {
               final f = files[idx];
-              final fileComments = _comments.where((c) => _normPath(c.filePath) == _normPath(f.filePath)).length;
               return InkWell(
                 onTap: () {
                   setState(() {
@@ -774,20 +681,6 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                                   '${f.editCount} 次修改',
                                   style: TextStyle(fontSize: 10.5, color: isDark ? Colors.white38 : Colors.black45),
                                 ),
-                                if (fileComments > 0) ...[
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                                    decoration: BoxDecoration(
-                                      color: primary.withValues(alpha: 0.16),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      '$fileComments 批注',
-                                      style: TextStyle(fontSize: 10, color: primary, fontWeight: FontWeight.bold),
-                                    ),
-                                  ),
-                                ],
                               ],
                             ),
                             if (f.directory.isNotEmpty)
@@ -948,8 +841,8 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
     Color primary,
     Color borderColor,
   ) {
-    final hunkComments = _comments.where((c) => c.hunkId == hunk.hunkId && _normPath(c.filePath) == _normPath(file.filePath)).toList();
     final isHighlightedStep = widget.initialStepIndex != null && hunk.stepIndex == widget.initialStepIndex;
+    final quoteSource = 'Diff · ${file.fileName}${hunk.lineLabel.isNotEmpty ? ' (${hunk.lineLabel})' : ''}';
 
     return Container(
       decoration: BoxDecoration(
@@ -1001,45 +894,23 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 6),
-                TextButton.icon(
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  onPressed: () => _openCommentEditor(
-                    filePath: file.filePath,
-                    fileName: file.fileName,
-                    locationLabel: hunk.lineLabel,
-                    excerpt: hunk.afterText.isNotEmpty ? hunk.afterText : hunk.beforeText,
-                    hunkId: hunk.hunkId,
-                    stepIndex: hunk.stepIndex,
-                  ),
-                  icon: Icon(Icons.add_comment_outlined, size: 14, color: primary),
-                  label: Text('批注', style: TextStyle(fontSize: 11.5, color: primary)),
-                ),
               ],
             ),
           ),
           Padding(
             padding: const EdgeInsets.all(10),
-            child: _inlineWordMode
-                ? _buildInlineRichDiff(hunk, isDark)
-                : _buildUnifiedDiffLines(
-                    hunk.unifiedDiff,
-                    isDark: isDark,
-                    onTapLine: (line) => _openCommentEditor(
-                      filePath: file.filePath,
-                      fileName: file.fileName,
-                      locationLabel: hunk.lineLabel,
-                      excerpt: line,
-                      hunkId: hunk.hunkId,
-                      stepIndex: hunk.stepIndex,
+            child: SelectionQuoteArea(
+              sourceLabel: quoteSource,
+              isDark: isDark,
+              onAddQuote: widget.onAddQuote,
+              child: _inlineWordMode
+                  ? _buildInlineRichDiff(hunk, isDark)
+                  : _buildUnifiedDiffLines(
+                      hunk.unifiedDiff,
+                      isDark: isDark,
                     ),
-                  ),
+            ),
           ),
-          for (final comment in hunkComments) _buildInlineCommentBox(comment, isDark, primary),
         ],
       ),
     );
@@ -1057,7 +928,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
       height: 1.7,
       color: isDark ? const Color(0xFFE4E4E7) : const Color(0xFF222226),
     );
-    return SelectableText.rich(
+    return Text.rich(
       TextSpan(
         style: baseStyle,
         children: hunk.inlineSegments.map((seg) {
@@ -1132,23 +1003,19 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
   Widget _buildUnifiedDiffLines(
     String diffText, {
     required bool isDark,
-    required ValueChanged<String> onTapLine,
   }) {
     final lines = diffText.isEmpty ? <String>[] : diffText.split('\n');
     final lineWidgets = lines.map((line) {
       Color? bgColor;
       var textColor = isDark ? const Color(0xFFE4E4E7) : const Color(0xFF222226);
       var fontWeight = FontWeight.normal;
-      var tappable = false;
 
       if (line.startsWith('+') && !line.startsWith('+++')) {
         bgColor = const Color(0x2822C55E);
         textColor = isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D);
-        tappable = true;
       } else if (line.startsWith('-') && !line.startsWith('---')) {
         bgColor = const Color(0x28EF4444);
         textColor = isDark ? const Color(0xFFF87171) : const Color(0xFFB91C1C);
-        tappable = true;
       } else if (line.startsWith('@@')) {
         bgColor = const Color(0x1F38BDF8);
         textColor = const Color(0xFF38BDF8);
@@ -1158,7 +1025,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
         fontWeight = FontWeight.bold;
       }
 
-      final row = Container(
+      return Container(
         width: _wrapDiffLines ? double.infinity : null,
         color: bgColor,
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -1174,12 +1041,6 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
             height: 1.48,
           ),
         ),
-      );
-
-      if (!tappable) return row;
-      return InkWell(
-        onTap: () => onTapLine(line),
-        child: row,
       );
     }).toList();
 
@@ -1203,63 +1064,6 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
           ),
         );
       },
-    );
-  }
-
-  Widget _buildInlineCommentBox(ReviewCommentItem item, bool isDark, Color primary) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: primary.withValues(alpha: isDark ? 0.14 : 0.08),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: primary.withValues(alpha: 0.45)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(Icons.comment_outlined, size: 15, color: primary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (item.locationLabel.isNotEmpty)
-                  Text(
-                    item.locationLabel,
-                    style: TextStyle(fontSize: 10.5, fontFamily: 'monospace', color: primary, fontWeight: FontWeight.bold),
-                  ),
-                Text(
-                  item.comment,
-                  style: TextStyle(fontSize: 12.5, color: isDark ? Colors.white : Colors.black87),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            tooltip: '编辑批注',
-            icon: const Icon(Icons.edit_outlined, size: 15),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-            onPressed: () => _openCommentEditor(
-              filePath: item.filePath,
-              fileName: item.fileName,
-              locationLabel: item.locationLabel,
-              excerpt: item.excerpt,
-              hunkId: item.hunkId,
-              stepIndex: item.stepIndex,
-              existing: item,
-            ),
-          ),
-          IconButton(
-            tooltip: '删除批注',
-            icon: Icon(Icons.delete_outline_rounded, size: 15, color: AppColors.statusRed(isDark)),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-            onPressed: () => _updateComments(_comments.where((c) => c.id != item.id).toList()),
-          ),
-        ],
-      ),
     );
   }
 
@@ -1295,9 +1099,6 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
     final statusLines = (_gitDiff?.status ?? '').trim().isEmpty
         ? <String>[]
         : _gitDiff!.status.split('\n').where((s) => s.trim().isNotEmpty).toList();
-    final repoComments = _selectedRepo == null
-        ? <ReviewCommentItem>[]
-        : _comments.where((c) => c.hunkId == 'git:${_selectedRepo!.id}').toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1422,7 +1223,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                '可切换右上角「最近提交」查看上次 commit，或点击任何 Diff 行挂批注',
+                                '可切换右上角「最近提交」查看上次 commit，划选任意 Diff 文字即可引用或标注',
                                 style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white38 : Colors.black45),
                               ),
                             ],
@@ -1437,201 +1238,17 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                             border: Border.all(color: borderColor),
                           ),
                           child: SingleChildScrollView(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                _buildUnifiedDiffLines(
-                                  diffText,
-                                  isDark: isDark,
-                                  onTapLine: (line) {
-                                    final repo = _selectedRepo!;
-                                    _openCommentEditor(
-                                      filePath: _gitDiff?.workspace ?? repo.name,
-                                      fileName: repo.name,
-                                      locationLabel: _gitScope == 'head' ? 'Git HEAD' : 'Git Diff',
-                                      excerpt: line,
-                                      hunkId: 'git:${repo.id}',
-                                    );
-                                  },
-                                ),
-                                for (final c in repoComments) ...[
-                                  const SizedBox(height: 8),
-                                  _buildInlineCommentBox(c, isDark, primary),
-                                ],
-                              ],
+                            child: SelectionQuoteArea(
+                              sourceLabel: 'Git Diff · ${_selectedRepo?.name ?? '仓库'}',
+                              isDark: isDark,
+                              onAddQuote: widget.onAddQuote,
+                              child: _buildUnifiedDiffLines(
+                                diffText,
+                                isDark: isDark,
+                              ),
                             ),
                           ),
                         ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCommentFooter(bool isDark, Color primary, Color borderColor) {
-    return Container(
-      margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF18181B) : const Color(0xFFF8F8F9),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: primary.withValues(alpha: 0.4)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (_submitError != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Text(_submitError!, style: TextStyle(color: AppColors.statusRed(isDark), fontSize: 12)),
-            ),
-          Row(
-            children: [
-              Icon(Icons.checklist_rounded, size: 16, color: primary),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '已添加 ${_comments.length} 条批注',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
-                ),
-              ),
-              TextButton(
-                onPressed: _submitting ? null : () => _submitComments(sendImmediately: false),
-                child: const Text('填入输入框', style: TextStyle(fontSize: 12)),
-              ),
-              if (widget.canWrite) ...[
-                const SizedBox(width: 6),
-                ElevatedButton.icon(
-                  onPressed: _submitting ? null : () => _submitComments(sendImmediately: true),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: primary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  icon: _submitting
-                      ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : const Icon(Icons.send_rounded, size: 14),
-                  label: const Text('提交批注', style: TextStyle(fontSize: 12)),
-                ),
-              ],
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CommentEditorDialog extends StatefulWidget {
-  final String title;
-  final String locationLabel;
-  final String excerpt;
-  final String initialText;
-
-  const _CommentEditorDialog({
-    required this.title,
-    required this.locationLabel,
-    required this.excerpt,
-    required this.initialText,
-  });
-
-  @override
-  State<_CommentEditorDialog> createState() => _CommentEditorDialogState();
-}
-
-class _CommentEditorDialogState extends State<_CommentEditorDialog> {
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.initialText);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final excerpt = widget.excerpt.trim();
-    return AlertDialog(
-      backgroundColor: isDark ? const Color(0xFF222226) : Colors.white,
-      title: Text(
-        widget.title,
-        style: TextStyle(fontSize: 15, color: isDark ? Colors.white : Colors.black87),
-      ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (widget.locationLabel.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Text(
-                  widget.locationLabel,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontFamily: AppFonts.codeFontFamily,
-            fontFamilyFallback: AppFonts.codeFallbacks,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-              ),
-            if (excerpt.isNotEmpty)
-              Container(
-                width: double.infinity,
-                margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF111113) : const Color(0xFFF4F4F5),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: isDark ? Colors.white12 : Colors.black12),
-                ),
-                child: Text(
-                  excerpt.length > 200 ? '${excerpt.substring(0, 200)}...' : excerpt,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: isDark ? Colors.white70 : Colors.black87,
-                  ),
-                ),
-              ),
-            TextField(
-              controller: _controller,
-              autofocus: true,
-              maxLines: 4,
-              minLines: 2,
-              style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontSize: 13),
-              decoration: InputDecoration(
-                hintText: '输入评审意见 / 修改要求...',
-                hintStyle: TextStyle(color: isDark ? Colors.white30 : Colors.black26, fontSize: 12.5),
-                filled: true,
-                fillColor: isDark ? const Color(0xFF111113) : const Color(0xFFF8F8F9),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
-        ElevatedButton(
-          onPressed: () {
-            final txt = _controller.text.trim();
-            if (txt.isEmpty) return;
-            Navigator.pop(context, txt);
-          },
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.primary,
-            foregroundColor: Colors.white,
-          ),
-          child: const Text('保存批注'),
         ),
       ],
     );

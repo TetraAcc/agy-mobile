@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/cron_utils.dart';
+import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
 
 class AutomationFormData {
@@ -23,6 +24,74 @@ class AutomationFormData {
     this.workspacePath = '',
   });
 }
+
+class _AutomationPresetTemplate {
+  final String id;
+  final String displayName;
+  final String description;
+  final String scheduleSummary;
+  final IconData icon;
+  final _CadenceMode cadence;
+  final String hour;
+  final String weekday;
+  final String prompt;
+
+  const _AutomationPresetTemplate({
+    required this.id,
+    required this.displayName,
+    required this.description,
+    required this.scheduleSummary,
+    required this.icon,
+    required this.cadence,
+    this.hour = '9',
+    this.weekday = '1',
+    required this.prompt,
+  });
+}
+
+const List<_AutomationPresetTemplate> _kAutomationTemplates = [
+  _AutomationPresetTemplate(
+    id: 'daily-mail-brief',
+    displayName: '每日邮件与日程简报',
+    description: '汇总最近 24 小时重要新邮件与当日日程待办',
+    scheduleSummary: '每天 08:00',
+    icon: Icons.mail_outline_rounded,
+    cadence: _CadenceMode.daily,
+    hour: '8',
+    prompt: '请检查最近 24 小时的重要邮件待办与今日日程安排，按优先级输出精炼早报。',
+  ),
+  _AutomationPresetTemplate(
+    id: 'nightly-repo-check',
+    displayName: '工程未提交与测试巡检',
+    description: '检查工作区 Git 改动、静态分析与近期测试状态',
+    scheduleSummary: '每天 22:00',
+    icon: Icons.fact_check_outlined,
+    cadence: _CadenceMode.daily,
+    hour: '22',
+    prompt: '检查当前工作区 git status 未提交改动及静态分析告警，列出需关注或待提交项。',
+  ),
+  _AutomationPresetTemplate(
+    id: 'service-quota-guard',
+    displayName: '常驻服务与 API 额度巡检',
+    description: '核查关键后台服务活性与 API 剩余配额预警',
+    scheduleSummary: '每天 09:00',
+    icon: Icons.monitor_heart_outlined,
+    cadence: _CadenceMode.daily,
+    hour: '9',
+    prompt: '巡检关键常驻服务运行状态与各平台 API 剩余配额，仅在异常或低额度时高亮提醒。',
+  ),
+  _AutomationPresetTemplate(
+    id: 'weekly-git-summary',
+    displayName: '本周 Git 变更周报整理',
+    description: '按仓库汇总本周提交记录与阶段里程碑摘要',
+    scheduleSummary: '每周日 20:00',
+    icon: Icons.history_edu_outlined,
+    cadence: _CadenceMode.weekly,
+    hour: '20',
+    weekday: '0',
+    prompt: '汇总本周各活跃仓库的 Git 提交记录，生成条理清晰的周度开发进展摘要。',
+  ),
+];
 
 class AutomationsPanel extends StatefulWidget {
   final String nodeId;
@@ -130,12 +199,12 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
 
   void _showSnack(String msg, {bool isError = false, SnackBarAction? action}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: isError ? Colors.redAccent.shade700 : null,
-        action: action,
-      ),
+    AppTopToast.show(
+      context,
+      msg,
+      isError: isError,
+      actionLabel: action?.label,
+      onAction: action?.onPressed,
     );
   }
 
@@ -209,7 +278,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: isDark ? const Color(0xFF1E1E22) : Colors.white,
+        backgroundColor: isDark ? AppColors.darkCard : AppColors.lightBg,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         title: const Text('删除自动化任务？', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         content: Text(
@@ -250,12 +319,16 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
     }
   }
 
-  Future<void> _openFormDialog({AutomationItem? existing}) async {
+  Future<void> _openFormDialog({
+    AutomationItem? existing,
+    _AutomationPresetTemplate? initialTemplate,
+  }) async {
     final saved = await showDialog<AutomationFormData>(
       context: context,
       builder: (ctx) => _AutomationEditDialog(
         isDark: isDark,
         existing: existing,
+        initialTemplate: initialTemplate,
       ),
     );
     if (saved == null) return;
@@ -298,7 +371,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final cardBg = isDark ? const Color(0xFF18181B) : Colors.white;
+    final cardBg = isDark ? AppColors.darkSurface : AppColors.lightBg;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final muted = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
 
@@ -365,7 +438,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                   onPressed: () => _openFormDialog(),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: primary,
-                    foregroundColor: isDark ? const Color(0xFF0E1117) : Colors.white,
+                    foregroundColor: AppColors.accentForeground(isDark, primary),
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
@@ -406,30 +479,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                       ),
                     )
                   : _items.isEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.schedule_rounded, size: 36, color: muted.withValues(alpha: 0.5)),
-                                const SizedBox(height: 10),
-                                Text(
-                                  '当前节点暂无原生定时自动化任务',
-                                  style: TextStyle(fontSize: 13, color: muted),
-                                ),
-                                if (widget.canWrite) ...[
-                                  const SizedBox(height: 12),
-                                  ElevatedButton.icon(
-                                    onPressed: () => _openFormDialog(),
-                                    icon: const Icon(Icons.add_rounded, size: 16),
-                                    label: const Text('创建第一个自动化'),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        )
+                      ? _buildEmptyTemplatesState(primary, borderColor, muted)
                       : ListView.separated(
                           padding: const EdgeInsets.all(14),
                           itemCount: _items.length,
@@ -441,13 +491,167 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
     );
   }
 
+  Widget _buildEmptyTemplatesState(Color primary, Color borderColor, Color muted) {
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final iconBg = isDark ? AppColors.darkCard : AppColors.lightCard;
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: surfaceBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: borderColor, width: 0.9),
+                ),
+                child: Icon(Icons.schedule_rounded, size: 22, color: primary),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '安排定时自动化任务',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: textPrimary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                widget.canWrite
+                    ? '让受控主机按计划在后台运行巡检或简报，点击下方模板可一键预填表单'
+                    : '当前节点暂未配置自动化任务（当前账号为只读权限）',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12.5, color: muted, height: 1.45),
+              ),
+              if (widget.canWrite) ...[
+                const SizedBox(height: 18),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final twoCols = constraints.maxWidth >= 500;
+                    final cardWidth = twoCols
+                        ? (constraints.maxWidth - 10) / 2
+                        : constraints.maxWidth;
+                    return Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: _kAutomationTemplates.map((tpl) {
+                        return SizedBox(
+                          width: cardWidth,
+                          child: Material(
+                            color: surfaceBg,
+                            borderRadius: BorderRadius.circular(12),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              key: ValueKey('automation_tpl_${tpl.id}'),
+                              onTap: () => _openFormDialog(initialTemplate: tpl),
+                              child: Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: borderColor, width: 0.9),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      width: 32,
+                                      height: 32,
+                                      decoration: BoxDecoration(
+                                        color: iconBg,
+                                        borderRadius: BorderRadius.circular(9),
+                                      ),
+                                      child: Icon(tpl.icon, size: 17, color: primary),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  tpl.displayName,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: textPrimary,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Text(
+                                                tpl.scheduleSummary,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w500,
+                                                  color: primary,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            tpl.description,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: textTertiary,
+                                              height: 1.4,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    );
+                  },
+                ),
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  onPressed: () => _openFormDialog(),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: muted,
+                    side: BorderSide(color: borderColor),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  ),
+                  icon: const Icon(Icons.add_rounded, size: 16),
+                  label: const Text('从空白自定义创建', style: TextStyle(fontSize: 12.5)),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildCard(AutomationItem item) {
     final primary = Theme.of(context).colorScheme.primary;
     final green = AppColors.statusGreen(isDark);
     final red = AppColors.statusRed(isDark);
     final muted = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final cardBg = isDark ? const Color(0xFF18181B) : Colors.white;
+    final cardBg = isDark ? AppColors.darkSurface : AppColors.lightBg;
     final isBusy = _busyIds.contains(item.id);
     final histExpanded = _expandedHistoryIds.contains(item.id);
     final logExpanded = _expandedLogIds.contains(item.id);
@@ -607,7 +811,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                   onPressed: isBusy ? null : () => _handleRunNow(item),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: primary,
-                    foregroundColor: isDark ? const Color(0xFF0E1117) : Colors.white,
+                    foregroundColor: AppColors.accentForeground(isDark, primary),
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                     textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
@@ -747,7 +951,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
               width: double.infinity,
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF111113) : const Color(0xFFF8F8F9),
+                color: isDark ? AppColors.darkCodeBg : AppColors.lightSurface,
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: borderColor, width: 0.7),
               ),
@@ -794,8 +998,13 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
 class _AutomationEditDialog extends StatefulWidget {
   final bool isDark;
   final AutomationItem? existing;
+  final _AutomationPresetTemplate? initialTemplate;
 
-  const _AutomationEditDialog({required this.isDark, this.existing});
+  const _AutomationEditDialog({
+    required this.isDark,
+    this.existing,
+    this.initialTemplate,
+  });
 
   @override
   State<_AutomationEditDialog> createState() => _AutomationEditDialogState();
@@ -835,7 +1044,21 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
 
     if (ex != null && ex.cronExpr.isNotEmpty) {
       _cadence = _CadenceMode.custom;
+    } else if (ex == null && widget.initialTemplate != null) {
+      _applyTemplateFields(widget.initialTemplate!);
     }
+  }
+
+  void _applyTemplateFields(_AutomationPresetTemplate tpl) {
+    _nameCtrl.text = tpl.displayName;
+    _idCtrl.text = tpl.id;
+    _descCtrl.text = tpl.description;
+    _promptCtrl.text = tpl.prompt;
+    _cadence = tpl.cadence;
+    _hourCtrl.text = tpl.hour;
+    _weekday = tpl.weekday;
+    _idManuallyEdited = false;
+    _validationError = null;
   }
 
   @override
@@ -915,7 +1138,7 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
     final cronPreview = 'CRON_TZ=${_tzCtrl.text.trim().isEmpty ? 'Asia/Tokyo' : _tzCtrl.text.trim()} ${_computedCron()}';
 
     return AlertDialog(
-      backgroundColor: isDark ? const Color(0xFF1E1E22) : Colors.white,
+      backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightBg,
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       title: Text(
@@ -929,6 +1152,49 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (!isEdit) ...[
+                Text(
+                  '快捷模板（点击一键预填）',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: _kAutomationTemplates.map((tpl) {
+                      final active = _idCtrl.text.trim() == tpl.id;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ActionChip(
+                          avatar: Icon(tpl.icon, size: 14, color: primary),
+                          label: Text(
+                            tpl.displayName,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+                            ),
+                          ),
+                          backgroundColor: active
+                              ? primary.withValues(alpha: isDark ? 0.16 : 0.10)
+                              : (isDark ? AppColors.darkCard : AppColors.lightSurface),
+                          side: BorderSide(
+                            color: active
+                                ? primary.withValues(alpha: 0.5)
+                                : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setState(() => _applyTemplateFields(tpl)),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               TextField(
                 key: const ValueKey('automation_form_name'),
                 controller: _nameCtrl,
@@ -1080,7 +1346,7 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
           onPressed: _submit,
           style: ElevatedButton.styleFrom(
             backgroundColor: primary,
-            foregroundColor: isDark ? const Color(0xFF0E1117) : Colors.white,
+            foregroundColor: AppColors.accentForeground(isDark, primary),
           ),
           child: const Text('保存'),
         ),

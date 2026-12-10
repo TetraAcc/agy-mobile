@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'agent_message.dart';
 
 class PlanStepItem {
@@ -79,7 +81,17 @@ class AskQuestionItem {
 
   static List<AskQuestionItem> parseFromTool(ToolCallItem tool) {
     if (tool.name != 'ask_question') return const [];
-    final raw = tool.args['questions'];
+    dynamic raw = tool.args['questions'];
+    if (raw is String) {
+      final trimmed = raw.trim();
+      if (trimmed.startsWith('[')) {
+        try {
+          raw = jsonDecode(trimmed);
+        } catch (_) {
+          return const [];
+        }
+      }
+    }
     if (raw is! List) return const [];
     return raw
         .whereType<Map>()

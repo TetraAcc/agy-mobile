@@ -8,59 +8,228 @@
 
 ---
 
-## [2.6.3] - 2026-12-09
-
-### Added
-- **平板/宽屏双原生分屏工作台（`SplitWorkspaceHost`）**：
-  - 宽屏与平板横屏支持一键开启双原生 `HomeScreen` 独立分屏，两栏可独立连接不同节点与会话。
-- **全自动无头官方账号切换与远程重启桌面端 IDE**：
-  - 新增 `AccountOAuthManager`（`/agent/account/oauth/start|complete|relay` 与 `/agent/engine/restart`）：在后台宽终端 PTY 中自动执行官方 `agy` `/logout` 与登录流程，通过会话级浏览器拦截垫片（Linux `xdg-open`/`gio` + Windows `rundll32_capture_v2.exe`）零弹窗捕获 OAuth 链接并校验登录态；
-  - Windows 端重启 Antigravity IDE 时等待进程树彻底退出后经 `explorer.exe` 拉起新实例；
-  - Linux / Steam Deck 端配额查询改用官方只读 `agy usage` 命令并注入无害垫片，消除后台刷新时的浏览器标签风暴，并修复切号后复用旧账号缓存的问题。
-- **Agent Platform (Google Cloud) 识别与 Token 用量统计展示**：
-  - 自动识别个人账户与 Agent Platform (GCP) 登录态，聚合统计输入、缓存读取、输出、思考输出与对话轮次（个人账户展示当日用量，Agent Platform 展示当日 + 累计总用量）。
-- **节点写权限解锁终端/切号/重启 IDE + 设置页用户与权限管理 + 终端按需提权开关**：
-  - 将远程终端、切号与重启 IDE 准入条件改为按节点写权限（`canWrite`）控制；
-  - 设置页「节点控制」新增管理员专属「用户与权限管理」卡片，支持查看/新建用户、按节点调整「读 / 写 / 删 / 默认」权限及强制踢下线；
-  - `install_windows_task.ps1` 新增可选 `-Elevated` 参数；Windows Node Agent 在管理员上下文运行时默认通过 `SaferCreateLevel(SAFER_LEVELID_NORMALUSER)` 降权启动标准用户 PowerShell，仅当管理员在终端顶栏手动开启「🛡 管理员」开关（`?elevated=1`）时才切入管理员终端。
-- **代码块与远程终端选择复制增强**：
-  - 对话内代码块改用 `highlight.parse` + `SelectableText.rich`，保留语法高亮并支持局部选择复制；
-  - `TerminalPanel` 新增「复制 / 选文」视图与终端 `https://` 链接一键提取，Windows ConPTY 自动合并注册表最新 `PATH`。
+## [2.6.7] - 2026-12-10
 
 ### Fixed
-- **修复同标签页退出或切换账号后 `HubState` 残留旧节点 ID 的问题**：
-  - `HubController` 监听 `authControllerProvider`，在退出登录或切换用户时自动重置 `HubState`。
+- **修复手机端底部终端浮层点击收起后动画被冻结、视觉残留在屏幕下方的问题**：
+  - 将 `HomeScreen._buildMobileTerminalOverlay` 外层改为自驱动 `TweenAnimationBuilder`，将 `TickerMode(enabled: _mobileTerminalOpen)` 移至最内层仅包裹终端实例，避免收起瞬间外层下滑与淡出动画被 `TickerMode` 冻结，并在滑出动画完成后自动切入 `Offstage(offstage: true)` 彻底消除视觉遮挡（后台 PTY 会话继续保活）。
+
+---
+
+## [2.6.6] - 2026-12-09
+
+### Fixed
+- **修复手机端右侧快速定位条（`PromptJumpRail`）滑动预览后松手不定位的问题**：
+  - 重写 `HomeScreen._scrollToMatchedMessage` 离线项定位算法：剔除折叠态 `0px` 中间过程步骤计算初始比例，并结合当前视口已挂载消息范围（`minMountedIdx..maxMountedIdx`）做跨屏二分逼近，消除长对话变高项与折叠步骤导致的重复错误偏移死循环；
+  - 重构 `PromptJumpRail` 触控状态机：使用 `VerticalDrag` 锁定手势竞技场避免边缘 `PointerCancel` 丢失目标，拖动期间锁定可见圆点切片映射，并将左滑取消阈值从 `64px` 放宽至 `140px` 防止右手拇指弧线滑动误取消跳转；
+  - 修复 `<400dp` 窄屏手机下 `MessageCard` 底部时间戳与操作按钮行的右侧溢出问题。
+
+---
+
+## [2.6.5] - 2026-12-09
+
+### Fixed
+- **修复应用内下载 APK 因临时签名过期返回 `HTTP 403` 的问题**：
+  - 网关侧将 `/api/v2/app/latest/apk` 临时下载签名有效期从 15 分钟延长至 12 小时（`43200s`）；
+  - 客户端 `AppReleaseInfo` 新增 `isApkUrlExpiredOrExpiring` 过期预检，进入设置页或点击「下载并安装」发现缓存链接过期（或下载返回 `403`）时自动静默刷新签名链接并重下，同时将底层 Dio 异常格式化为简洁中文提示。
+
+---
+
+## [2.6.4] - 2026-12-09
+
+### Added
+- **App 全域微交互动效、手势操作与动态胶囊拖拽抓手**：
+  - **顶部灵动胶囊通知（`AppTopToast`）**：全站替换底部遮挡输入框的默认 `SnackBar`，支持毛玻璃描边、弹性滑入、上滑/点击立即收起及行内动作按钮（如归档一键撤销）；
+  - **统一动态胶囊拖拽抓手（`ResizablePillHandle`）**：双窗格分屏线（含 50:50 居中磁吸）、宽屏右侧工作区（文件 / 评审 / 远程终端 / 顺便问）左边缘与手机端底部终端浮层顶边统一采用悬停/拖拽发光胶囊抓手，支持双击复位默认尺寸及手机端终端 `35%–93%` 无级高度调节；
+  - **阻尼折叠与物理按压手感**：`TurnProcessFoldCard`、思考过程卡片、输入框动态停靠栏与回到底部悬浮胶囊全面补齐平滑阻尼过渡，右侧工作区抽屉采用保活宽度裁剪推拉（避免终端 PTY 列重排抖动），高频按钮配备 `TactileScale` 微按压回弹及发送/停止丝滑切换；
+  - **侧边栏手势、全屏图片灯箱与界面精修**：移动端会话抽屉新增「右滑置顶 / 左滑归档（带撤销）」与后台运行脉冲呼吸环；对话图片升级为 `Hero` 全屏沉浸灯箱（支持双指缩放与单指下滑跟手关闭）；新增极简轮换欢迎语、会话加载骨架屏、手机顶栏节点状态快切、长代码块折叠、流光思考指示器、自动化面板 4 组常用模板一键预填及 PWA 开屏主题色同步。
+
+### Changed
+- **渲染缓存优化、主题前景对比度校准与个人助理精简**：
+  - 为 `normalizeMarkdownMath` 与代码块 `highlight.parse` 语法树增加 LRU 缓存（搜索高亮叠加保留原语法着色），为 `HomeScreen` 消息派生结构增加引用记忆化与 `RepaintBoundary` 隔离；
+  - 新增 `AppColors.accentForeground` 按主题色校准深色模式主按钮前景对比度，清理散落硬编码色值统一至冷蓝灰 Token；
+  - 从个人助理面板与后端 `AssistantService` 移除无用的 Spotify 控制卡片及相关动作。
+
+### Fixed
+- **修复非 `admin` 写权限用户窗口尺寸变化时终端被误卸载的问题**：
+  - 移除 `HomeScreen` 帧后布局迁移回调中残留的 `role == 'admin'` 判断，与 `canWrite` 终端权限保持一致。
+
+---
+
+## [2.6.3] - 2026-12-08
+
+### Added
+- **节点写权限解锁终端/切号/重启 IDE + 设置页用户管理 + 终端按需提权开关**：
+  - 将远程终端、官方账号切换与桌面端 IDE 重启的访问权限从仅限 `admin` 调整为按节点写权限（`canWrite`）控制，普通用户（如 `member`）可操作名下授权节点而继续保持网关管理与小组件隐私隔离；
+  - 设置页「节点控制」新增 **用户与权限管理**（仅 `admin` 可见），支持查看用户列表、新建用户、按节点调整「读 / 写 / 删 / 默认」权限及强制踢下线；
+  - `install_windows_task.ps1` 新增可选 `-Elevated` 参数；Windows Node Agent 在管理员上下文运行时默认通过 `SaferCreateLevel(SAFER_LEVELID_NORMALUSER)` 降权启动标准用户 PowerShell（Medium Integrity），仅当 `admin` 在终端顶栏显式开启「🛡 管理员」开关（`?elevated=1`）时才切入管理员终端。
+
+### Fixed
+- **修复同标签页退出/切换账号后 `HubState` 残留旧节点 ID 的问题**：
+  - `HubController` 监听 `authControllerProvider`，在从已登录态退出或切换用户时自动重置 `HubState`，避免换号瞬间向旧节点发起越权请求。
+
+---
+
+## [2.6.2] - 2026-12-08
+
+### Added
+- **Agent Platform (Google Cloud) 识别与 Token 用量统计展示**：
+  - `WindowsEngineProvider` 通过 `GetUserStatus.userTier`（`agy-business-paygo-tier` / `Agent Platform` / `usesGcpTos`）自动识别 Agent Platform 登录态，`DeckEngineProvider` 通过 `agy usage` 的 `no quota summary is available` 识别无配额账号模式，在 `QuotaResponse` 中新增 `account_mode` 与 `token_usage`（`today` / `total`）；
+  - **个人账户**在官方实时配额下方补充展示「今日 Token 用量」（输入、缓存读取、输出、思考输出与对话轮次，按会话/库增量缓存）；
+  - **Agent Platform 账户**在折叠态直接展示 `今日 XXX · 累计 XXX tokens`，展开后展示「今日 Token 用量」与「累计总用量」双分组卡片。
+
+### Fixed
+- **修复 Steam Deck 切号后复用旧账号配额缓存的问题**：
+  - `DeckEngineProvider.fetch_quota` 仅在缓存 `account_email` 与当前一致时才命中 300s 缓存，切号至无配额账号后不再误显示前账号的配额缓存。
+
+---
+
+## [2.6.1] - 2026-12-08
+
+### Added
+- **全自动无头官方账号切换（零本地浏览器弹窗 + 自动跳转授权 + 登录态防误判）**：
+  - 节点 Agent 新增 `AccountOAuthManager`（`POST /agent/account/oauth/start` 与 `/complete` 及网关管理员代理路由）：在后台 `480×40` 宽终端 PTY 中自动执行官方 `agy` `/logout` 与登录选择，通过会话级本地浏览器拦截垫片（Linux `xdg-open`/`gio` 配合剥离 `DISPLAY`/`WAYLAND_DISPLAY` 但保留 `DBUS_SESSION_BUS_ADDRESS`，Windows 现编译 `rundll32_capture_v2.exe` 无 BOM 捕获 + 清除 `SSH_*`）安全抓取完整 OAuth URL 并保持宿主机零弹窗；
+  - 前端 `RemoteOAuthDialog` 拉取授权链接后自动直达浏览器完成 Google 授权（带单次触发防重入保护），并将大超时（40s/45s）适配至网关长连接请求。
+
+### Fixed
+- **加固登录态确认与回环保护，防止切号未完成时误重启 IDE**：
+  - `complete_switch` 提交授权码前先拦截提前失效的 OAuth 会话，且要求明确观测到官方 CLI 已登录信号（排除未登录欢迎语中的 `"welcome"` 等伪阳性）后才触发重启桌面端 IDE，否则明确返回失败提示并中止重启。
+- **消除 Steam Deck 后台 `agy` 刷新配额时的浏览器标签风暴**：
+  - `DeckEngineProvider.fetch_quota` 改用官方只读 `agy usage` 命令替代交互式 `agy -p /quota`，并统一在后台 CLI 环境剥离显示变量、注入无害 `xdg-open` 垫片；修复 POSIX PTY 创建丢失 `pty.openpty()` 的缺陷。
+- **修复 Windows 远程重启桌面端 Antigravity IDE 的进程树等待与标准拉起**：
+  - 等待旧 `Antigravity.exe` 进程树彻底退出后再通过 `explorer.exe` 拉起新实例，避免锁屏或窗口残留导致的启动失败。
 
 ---
 
 ## [2.6.0] - 2026-12-08
 
 ### Added
-- **Android 原生桌面小组件全家桶（含平板横屏三列自适应 & Canvas 多字体渲染）**：
-  - 新增 5 款桌面小组件：`综合看板（4×7 竖屏 / 平板横屏三列）`、`极简时钟`、`紧凑双行时钟`、`今日日程` 与 `节点与配额`；
-  - 采用 Canvas 1:1 离屏渲染 6 款时钟字体（DotGothic16、Outfit、Barlow Condensed、DM Serif Display、Space Grotesk、Quicksand）与融合像素中文字体（`fusion_pixel_12px`），搭配 `AlarmManager` 分钟级 `ACTION_CLOCK_TICK` 走分，在 ColorOS / MIUI 等第三方桌面稳定显示自定义字体；
-  - 网关新增 `/api/v2/widget/summary`，聚合多节点在线状态、模型配额与关注会话（支持点击直达指定节点/会话），并支持通过可选环境变量 `AGY_WIDGET_ICS_PATH` 接入标准 `.ics`（iCalendar）本地日程文件；
-  - 设置页新增「Android 桌面小组件」配置中心：支持时钟字体实时切换、固定最多 5 条关注会话、以及「后台保活 / 忽略电池优化」状态检测与一键跳转。
-- **聊天区右侧 Prompt 快速定位条（Prompt Jump Rail）**：
-  - 对话达 3 轮及以上时在右侧自动浮现定位条，支持桌面端鼠标悬停浮出预览卡片（Prompt 前 2 行 + 回复摘要 + `x of N` + 时间）与点击跳转，手机竖屏支持按住上下滑动（Scrubbing）松手跳转与左滑取消；
-  - 长对话超过可视上限（手机 22 点 / 桌面 34 点）自动窗口压缩映射，顶部集成「更早历史」短竖条，跳转后触发柔和脉冲高亮。
-- **跨会话全局历史正文搜索 & 会话内「搜更早历史」**：
-  - 节点新增 `GET /agent/sessions/search`（支持 `include_archived` 与单会话 `session_id` 检索），`/messages` 接口新增 `include_step` 自动扩展加载目标历史区间；
-  - 侧边栏搜索升级为「本地标题/工程即时过滤 + 300ms 防抖同步检索历史对话正文」，展示高亮摘要片段并支持切换「含已归档」，点击直接切换会话并精确定位到对应消息；
-  - 会话内搜索栏新增「搜更早历史」按钮，突破默认最近 60 条 step 分页限制。
-- **待发附件取消即自动清理服务端临时文件**：
-  - 节点新增 `POST /agent/sessions/{sid}/uploads/remove`（含路径越界校验与幂等删除），待发附件栏点击「×」取消时自动清理刚上传的临时文件（含上传中取消的竞态补删）。
-- **斜杠技能菜单（`/skill`）与自动化 Cron 倒计时**：
-  - 输入 `/` 自动联想并展开可用 Skill；自动化面板实时计算并展示下次执行倒计时。
-- **管理员远程全节点自更新 & QQ / Discord 多节点隔离通知路由**：
-  - 网关新增 `/api/v2/admin/nodes/{node_id}/update/{status,apply}`，管理员可在「节点控制」远程查看并一键升级所有在线受控节点；
-  - 外部通知网关新增 `notify_channels` 与 `notify_node_routes`（支持按节点路由至不同 QQ / Discord 接收目标）。
-- **跟随系统主题 & 按需字体加载增强**：
-  - 主题模式新增「跟随系统（`ThemeMode.system`）」，登录页同步适配主题强调色；Web 端支持从 `version.json` 动态解析版本号。
+- **远程官方账号切换向导 & 一键远程重启桌面端 IDE（仅管理员写权限）**：
+  - 侧边栏配额卡片新增「切换账号」与「重启 IDE」快捷入口；点击「切换账号」打开带顶部引导条的官方 `agy` CLI 交互终端，支持一键发送 `/logout`、提取并打开终端 OAuth 链接、转发手机浏览器 `http://localhost:...` 官方 OAuth 回调至本机 CLI（`POST /api/v2/nodes/{node_id}/account/oauth/relay`，严格回环高端口校验防 SSRF），完成后一键触发网关重启目标节点 `Antigravity.exe`（`POST /api/v2/nodes/{node_id}/engine/restart`）并自动刷新配额。
+- **手机/平板端远程终端复制与链接提取**：
+  - `TerminalPanel` 顶栏新增「复制 / 选文」按钮：已有选区直接复制，无选区弹出原生 `SelectableText` 终端输出视图（支持手机长按拖选、一键复制全部，并自动提取终端内的 `https://` 链接支持一键复制或浏览器直达）。
+- **对话内代码块支持语法高亮下局部选择复制**：
+  - `CodeBlockWidget` 将不可选的 `HighlightView` 替换为 `highlight.parse` + `SelectableText.rich`，完整保留语法高亮配色并支持手机长按拖选与桌面鼠标局部复制。
 
 ### Fixed
-- 修复桌面小组件在 3x/3.5x 屏幕下离屏 Bitmap 总体积超过 Android Binder 1MB 上限导致静默丢弃更新的问题（文本 `1.25f` / 时钟 `1.65f` 倍率上限 + `bmp.density` 1:1 校准 + 裁剪空白边距）。
-- 将小组件刷新改为同步直推 `AppWidgetManager.updateAppWidget`，消除广播延迟与 `onUpdate` 递归重入，扩大刷新按钮热区至 `34dp` 并明确展示同步失败原因。
+- **Windows 远程终端自动同步最新系统/用户 `PATH`**：
+  - `terminal.py` 在 Windows 下启动 ConPTY 时自动合并读取注册表最新 `Machine + User` `PATH`（并自动纳入 `%LOCALAPPDATA%\agy\bin`），新装 CLI 工具无需重启 Node Agent 即可立即识别。
+
+---
+
+## [2.5.10] - 2026-12-08
+
+### Added
+- **平板/宽屏 App 内置原生双栏分屏（跨 Node / 跨 Session 独立并行）**：
+  - 新增 `SplitWorkspaceHost` 与轻量协调器 `splitWorkspaceProvider`，在屏幕宽度 `≥ 980dp` 时支持一键开启双栏分屏，通过 Riverpod 嵌套 `ProviderScope` 与独立 `HubController(isSecondaryPane: true)` 并排运行两个完全对等的原生 `HomeScreen`；
+  - 左右两栏各自按半屏宽度注入局部 `MediaQuery` 与 `ClipRect`，呈现 100% 统一的半屏原生设计语言，各自独立拥有原生抽屉、对话搜索、Artifacts、远程终端、评审、队列、回退与 WebSocket 实时流；
+  - 同一节点时右栏抽屉自动隐藏「新建会话」，跨节点时保持全功能；开启分屏自动优先连接另一个在线节点（或避开左栏同一会话），支持中间拖拽分割线调比例（双击恢复 50:50）与零请求原地互换左右窗格（`⇄`）。
+
+### Fixed
+- **修复桌面小组件课程卡片在手机窄列下教室信息被裁掉的问题**：
+  - 优化网关 `widget.py` 课程时间与教室徽章紧凑格式（单节显示 `今日 HH:MM` + `211教室`/`9807研究室`，连堂短教室保留完整区间），使现有桌面小组件无需截断即可完整展示教室信息。
+
+---
+
+## [2.5.9] - 2026-12-07
+
+### Fixed
+- **彻底修复 Android 桌面小组件在手机与平板上点击刷新无响应 / 看似静态的问题**：
+  - 限制小组件离屏 Bitmap 渲染倍率（文本 `1.25f`、时钟 `1.65f`）并校准 `bmp.density` 保持 1:1 物理尺寸，移除 `renderText` 空白填充，大幅压缩 `RemoteViews` Binder 体积防止超过 1MB 静默丢弃更新；
+  - 将 `notifyAllWidgets` 从异步广播改为同步直推 `AppWidgetManager.updateAppWidget`，消除广播延迟与 `onUpdate` 递归重入，并增加最短 `380ms` 转圈可见时长；
+  - 扩大刷新按钮触控热区至 `34dp`（status 为 `32dp`）并同时绑定外层 `widget_refresh_box`，同步失败时在右上角明确提示原因（未登录/登录过期/网络不通/HTTP 状态码）。
+
+### Changed
+- **待发附件取消即清理服务端临时文件**：
+  - 节点新增 `POST /agent/sessions/{sid}/uploads/remove`（含路径越界拦截与幂等删除），待发附件栏点击「×」取消时自动清理刚上传的临时文件（含上传中取消的竞态补删）。
+
+---
+
+## [2.5.8] - 2026-12-07
+
+### Added
+- **聊天区右侧 Prompt 快速定位条**：
+  - 对话达 3 轮及以上时自动显示，支持桌面/平板悬停预览卡片与点击跳转，手机竖屏按住上下拖动（Scrubbing）松手跳转与左滑取消；超长对话自动窗口压缩映射，顶部集成「更早历史」加载短竖条，跳转后触发柔和脉冲高亮。
+- **跨会话全局历史正文搜索与会话内更早历史检索**：
+  - 节点 Agent 新增 `GET /agent/sessions/search`（支持 `include_archived` 与单会话 `session_id`），`messages` 接口新增 `include_step` 自动扩展加载历史区间；
+  - 侧边栏搜索新增 300ms 防抖同步检索历史对话正文与高亮摘要片段，支持切换「含已归档」并点击直达目标消息；
+  - 会话内搜索栏新增「搜更早历史」入口，突破默认 60 条分页截断限制。
+
+---
+
+## [2.5.7] - 2026-12-07
+
+### Added
+- **平板横屏三列宽屏桌面小组件自适应**：
+  - 新增 `widget_dashboard_wide_pixel.xml` 与 `widget_dashboard_wide_modern.xml`，当小组件处于横屏宽容器（`width >= 500dp && width > height * 1.25`）时自动切换为三列布局，按三列各自实际宽度渲染时钟、紧凑月历、单行日程、节点状态与关注会话。
+
+### Fixed
+- **修复像素风桌面小组件在宽屏下被拉伸裁剪的问题**：
+  - 移除 `widget_dashboard_pixel.xml` 中全部 `android:adjustViewBounds="true"`，并解除 `TetraWidgetRenderer` 原 `440dp` 宽度硬上限，避免 Bitmap 等比放大导致底部节点与会话被裁出可视区域。
+
+---
+
+## [2.5.6] - 2026-12-07
+
+### Added
+- **独立课表 + 教室 & WebClass 未交作业 DDL 融合（方案 A）**：
+  - 网关新增 `timetable.json` 与 `webclass-assignments.json`（`未提出` 作业 DDL）聚合，桌面小组件右侧日程区置顶显示今日课程与教室（含周五连续实验合并与 `9807 研究室` / `211 教室` 标注），并保留 WebClass 蓝条 DDL 与月历蓝点干净隔离。
+- **管理员全节点维护更新**：
+  - 网关新增 `/api/v2/admin/nodes/{node_id}/update/{status,apply}`，设置页「节点控制」支持管理员直接查看并一键远程升级包括 `Simeng PC` 在内的全部在线节点。
+- **App 内新增「缝合像素」中文字体**（通过网关静态字体按需加载）。
+- **Android 原生增强**：
+  - 设置页「Android 桌面小组件」新增「后台保活 / 忽略电池优化」状态检测与一键跳转入口；
+  - 4×7 看板节点芯片支持点击直达对应节点；
+  - 桌面小组件刷新按钮（`↻`）与设置页节点刷新添加旋转转圈动效。
+
+### Changed
+- **全部 6 款桌面小组件时钟统一改走 Canvas 离屏渲染与分钟级刷新**：解决非像素模式其余 5 款字体在真我/ColorOS 桌面无法切换的问题，同时清理 12 个废弃的 `widget_*clock_slot_*.xml`。
+
+---
+
+## [2.5.5] - 2026-12-07
+
+### Fixed
+- **彻底修复 4×7 桌面小组件像素模式字号不统一与全像素时钟**：
+  - 修复 `layout_weight="1"` + `adjustViewBounds="true"` 导致「当前账号节点」「关注会话」标题 Bitmap 被等比拉伸放大 2 倍的问题（新增 `fullWidth` 等宽画布渲染与 `1:1` 物理尺寸显示）；
+  - 全量改用 Canvas 离屏渲染 6 款时钟字体（含 `DotGothic16` 像素时钟），搭配 `AlarmManager` 分钟级 `ACTION_CLOCK_TICK` 精准走分，真我/ColorOS 桌面不再回退为系统原生字体；
+  - 专为 4×7 窄宽布局优化月历顶行间距（`2026/12` + `N日程`）、日程双行字号与会话行高，完整呈现 4~5 条关注会话。
+
+---
+
+## [2.5.4] - 2026-12-07
+
+### Added
+- **Android 桌面小组件方案二（原生时钟 + Canvas 缝合像素 12px 正文）**：
+  - 新增 `TetraWidgetBitmapRenderer`，在点阵像素模式下保留原生实时 `TextClock`，将日期、月历、日程、节点状态与关注会话离屏绘制为高清缝合像素 12px Bitmap，绕过真我/ColorOS 等第三方桌面的自定义字体限制并随系统深浅色实时重绘；
+  - 5 款小组件桌面默认名称精简为纯功能名（`聚合看板` / `极简时钟` / `叠层时钟` / `日程日历` / `节点状态`）。
+- **设置页小组件字体芯片真实字形预览**：
+  - Android 端通过 `getWidgetFontBytes` 原生桥接按需注册 6 款小组件字体，字体芯片直接以对应字体渲染本身（`点阵像素` 使用缝合像素，`15:48` 展示对应时钟字形）；
+  - Web 端隐藏无意义的 Android 桌面小组件设置区块。
+- **私有仓库应用内自动更新支持**：
+  - 网关 `/api/v2/app/latest` 为私有库下发 15 分钟 HMAC 签名链接，新接口 `/api/v2/app/latest/apk` 验签后换取 GitHub Assets 临时预签名直链并 `302` 重定向，解决客户端内更新 404 问题。
+
+### Changed
+- **App 内置楷体升级为「仓耳今楷」**：替换原「霞鹜文楷」为 `TsangerJinKai02-W03.ttf`（保留 `wenkai` ID 平滑迁移）。
+- **放大 5 款小组件字号**：Pixel 与 Modern 布局主文字统一拉大至 `14.5~15.5sp`、次级文字 `12.5~13.5sp`，对齐手机桌面 App 图标名称大小。
+- **清理设置页「连接与通知」旧版残留**：移除遮罩 URL 展示、`Discord Webhook URL` 输入框及过时配置教程，仅保留通道开关与阈值配置。
+
+### Fixed
+- 修复断网或连不上网关时切换字体误报「字体文件暂不可用」的问题，新增 `FontLoadFailure` 精准提示网络与服务端原因。
+
+---
+
+## [2.5.3] - 2026-12-07
+
+### Changed
+- **主题模式支持“跟随系统”并设为默认**：
+  - `ThemeController` 默认切换为 `ThemeMode.system`（新增 `app_theme_mode` 持久化键并向后兼容旧版 `is_dark_mode`）；
+  - 设置页「主题模式」分段器升级为「跟随系统 / 日间 / 夜间」三选项，并实时展示当前系统明暗状态。
+- **登录页翡翠绿强调色统一**：
+  - 登录表单聚焦边框、主登录按钮底色/描边与加载指示器全面对齐当前主题强调色（适配日/夜双色）。
+- **Android 桌面小组件字号与排版优化**：
+  - 6 款开源时钟字体槽（`widget_clock_slot_*.xml`）字号由 `38sp` 放大至 `46sp`；
+  - 整屏看板（Modern / Pixel）优化内外边距与日期、状态胶囊、日历及信息文字字号，提升手机桌面可读性。
 
 ---
 
