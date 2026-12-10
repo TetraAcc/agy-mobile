@@ -6,6 +6,7 @@ import '../../core/config/composer_prefs.dart';
 import '../../core/config/responsive_layout.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/tactile_scale.dart';
 import '../../models/models.dart';
 import 'attachment_preview_bar.dart';
 import 'context_window_indicator.dart';
@@ -23,6 +24,8 @@ class BottomInputBar extends StatefulWidget {
   final Widget? queueBar;
   final Widget? outboxBar;
   final Widget? mentionBar;
+  final Widget? quoteBar;
+  final bool hasPendingQuotes;
   final String queueMode;
   final String sendKey;
   final List<UploadedAttachment> pendingAttachments;
@@ -54,6 +57,8 @@ class BottomInputBar extends StatefulWidget {
     this.queueBar,
     this.outboxBar,
     this.mentionBar,
+    this.quoteBar,
+    this.hasPendingQuotes = false,
     this.queueMode = ComposerPrefs.queueModeQueue,
     this.sendKey = ComposerPrefs.sendKeyEnter,
     required this.pendingAttachments,
@@ -103,7 +108,9 @@ class _BottomInputBarState extends State<BottomInputBar> {
   }
 
   bool get _hasDraft =>
-      widget.inputController.text.trim().isNotEmpty || widget.pendingAttachments.isNotEmpty;
+      widget.inputController.text.trim().isNotEmpty ||
+      widget.pendingAttachments.isNotEmpty ||
+      widget.hasPendingQuotes;
 
   bool get _isCtrlEnter => widget.sendKey == ComposerPrefs.sendKeyCtrlEnter;
 
@@ -176,7 +183,7 @@ class _BottomInputBarState extends State<BottomInputBar> {
     final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
     final hairlineBorder = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final ctaFg = AppColors.accentForeground(isDark);
+    final ctaFg = AppColors.accentForeground(isDark, primary);
 
     return Container(
       color: isDark ? AppColors.darkBg : AppColors.lightBg,
@@ -193,16 +200,27 @@ class _BottomInputBarState extends State<BottomInputBar> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (widget.approvalBar != null) widget.approvalBar!,
-                if (widget.mentionBar != null) widget.mentionBar!,
-                if (widget.queueBar != null) widget.queueBar!,
-                if (widget.outboxBar != null) widget.outboxBar!,
-                if (widget.pendingAttachments.isNotEmpty)
-                  AttachmentPreviewBar(
-                    attachments: widget.pendingAttachments,
-                    onRemove: widget.onRemoveAttachment,
-                    isDark: isDark,
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 190),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.bottomCenter,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (widget.approvalBar != null) widget.approvalBar!,
+                      if (widget.mentionBar != null) widget.mentionBar!,
+                      if (widget.queueBar != null) widget.queueBar!,
+                      if (widget.outboxBar != null) widget.outboxBar!,
+                      if (widget.quoteBar != null) widget.quoteBar!,
+                      if (widget.pendingAttachments.isNotEmpty)
+                        AttachmentPreviewBar(
+                          attachments: widget.pendingAttachments,
+                          onRemove: widget.onRemoveAttachment,
+                          isDark: isDark,
+                        ),
+                    ],
                   ),
+                ),
                 AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
                   curve: Curves.easeOutCubic,
@@ -224,7 +242,12 @@ class _BottomInputBarState extends State<BottomInputBar> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (widget.changesBar != null) widget.changesBar!,
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        alignment: Alignment.topCenter,
+                        child: widget.changesBar ?? const SizedBox(width: double.infinity),
+                      ),
                       Padding(
                         padding: isCompactKeyboard
                             ? const EdgeInsets.fromLTRB(14, 7, 10, 6)
@@ -294,23 +317,31 @@ class _BottomInputBarState extends State<BottomInputBar> {
                             const SizedBox(height: 8),
                             Row(
                               children: [
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(8),
-                                  onTap: widget.isConnected ? widget.onShowAddContext : null,
-                                  child: Container(
-                                    width: 32,
-                                    height: 32,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(8),
-                                      color: Colors.transparent,
-                                    ),
-                                    child: Icon(
-                                      Icons.add_rounded,
-                                      color: widget.isConnected
-                                          ? textSecondary
-                                          : textTertiary.withValues(alpha: 0.45),
-                                      size: 20,
+                                TactileScale(
+                                  enabled: widget.isConnected,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(8),
+                                    onTap: widget.isConnected
+                                        ? () {
+                                            HapticFeedback.selectionClick();
+                                            widget.onShowAddContext();
+                                          }
+                                        : null,
+                                    child: Container(
+                                      width: 32,
+                                      height: 32,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(8),
+                                        color: Colors.transparent,
+                                      ),
+                                      child: Icon(
+                                        Icons.add_rounded,
+                                        color: widget.isConnected
+                                            ? textSecondary
+                                            : textTertiary.withValues(alpha: 0.45),
+                                        size: 20,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -447,110 +478,143 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                   valueListenable: widget.inputController,
                                   builder: (_, val, __) {
                                     final hasTextOrAttach =
-                                        val.text.trim().isNotEmpty || widget.pendingAttachments.isNotEmpty;
+                                        val.text.trim().isNotEmpty ||
+                                        widget.pendingAttachments.isNotEmpty ||
+                                        widget.hasPendingQuotes;
                                     final canSendNow = inputEnabled && hasTextOrAttach;
-                                    if (!widget.isThinking) {
-                                      return Tooltip(
-                                        message: _isCtrlEnter ? '发送 (Ctrl+Enter)' : '发送',
-                                        child: InkWell(
-                                          borderRadius: BorderRadius.circular(8),
-                                          onTap: inputEnabled ? widget.onSendMessage : null,
-                                          child: AnimatedContainer(
-                                            duration: const Duration(milliseconds: 150),
-                                            height: 32,
-                                            padding: isWide
-                                                ? const EdgeInsets.symmetric(horizontal: 14)
-                                                : null,
-                                            width: isWide ? null : 34,
-                                            decoration: BoxDecoration(
-                                              borderRadius: BorderRadius.circular(8),
-                                              color: canSendNow
-                                                  ? primary
-                                                  : (isDark
-                                                      ? AppColors.darkCard
-                                                      : AppColors.lightCard),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              mainAxisAlignment: MainAxisAlignment.center,
-                                              children: [
-                                                if (isWide) ...[
-                                                  Text(
-                                                    '发送',
-                                                    style: TextStyle(
-                                                      fontSize: 13,
-                                                      fontWeight: FontWeight.w600,
-                                                      color: canSendNow ? ctaFg : textTertiary,
+                                    return AnimatedSwitcher(
+                                      duration: const Duration(milliseconds: 160),
+                                      switchInCurve: Curves.easeOutBack,
+                                      switchOutCurve: Curves.easeInCubic,
+                                      transitionBuilder: (child, anim) => FadeTransition(
+                                        opacity: anim,
+                                        child: ScaleTransition(
+                                          scale: Tween<double>(begin: 0.88, end: 1.0).animate(anim),
+                                          child: child,
+                                        ),
+                                      ),
+                                      child: !widget.isThinking
+                                          ? KeyedSubtree(
+                                              key: const ValueKey('composer_idle_send'),
+                                              child: TactileScale(
+                                                enabled: canSendNow,
+                                                child: Tooltip(
+                                                  message: _isCtrlEnter ? '发送 (Ctrl+Enter)' : '发送',
+                                                  child: InkWell(
+                                                    borderRadius: BorderRadius.circular(8),
+                                                    onTap: inputEnabled ? widget.onSendMessage : null,
+                                                    child: AnimatedContainer(
+                                                      duration: const Duration(milliseconds: 150),
+                                                      curve: Curves.easeOutCubic,
+                                                      height: 32,
+                                                      padding: isWide
+                                                          ? const EdgeInsets.symmetric(horizontal: 14)
+                                                          : null,
+                                                      width: isWide ? null : 34,
+                                                      decoration: BoxDecoration(
+                                                        borderRadius: BorderRadius.circular(8),
+                                                        color: canSendNow
+                                                            ? primary
+                                                            : (isDark
+                                                                ? AppColors.darkCard
+                                                                : AppColors.lightCard),
+                                                      ),
+                                                      child: Row(
+                                                        mainAxisSize: MainAxisSize.min,
+                                                        mainAxisAlignment: MainAxisAlignment.center,
+                                                        children: [
+                                                          if (isWide) ...[
+                                                            Text(
+                                                              '发送',
+                                                              style: TextStyle(
+                                                                fontSize: 13,
+                                                                fontWeight: FontWeight.w600,
+                                                                color: canSendNow ? ctaFg : textTertiary,
+                                                              ),
+                                                            ),
+                                                            const SizedBox(width: 5),
+                                                          ],
+                                                          AnimatedSlide(
+                                                            duration: const Duration(milliseconds: 150),
+                                                            curve: Curves.easeOutCubic,
+                                                            offset: Offset(0, canSendNow ? -0.05 : 0.0),
+                                                            child: Icon(
+                                                              Icons.arrow_upward_rounded,
+                                                              size: isWide ? 16 : 18,
+                                                              color: canSendNow ? ctaFg : textTertiary,
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
                                                     ),
                                                   ),
-                                                  const SizedBox(width: 5),
+                                                ),
+                                              ),
+                                            )
+                                          : KeyedSubtree(
+                                              key: const ValueKey('composer_running_actions'),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  if (inputEnabled && hasTextOrAttach) ...[
+                                                    TactileScale(
+                                                      child: Tooltip(
+                                                        message: isQueueMode ? '排队入列' : '立即发送',
+                                                        child: InkWell(
+                                                          borderRadius: BorderRadius.circular(16),
+                                                          onTap: widget.onSendMessage,
+                                                          child: Container(
+                                                            width: 32,
+                                                            height: 32,
+                                                            decoration: BoxDecoration(
+                                                              shape: BoxShape.circle,
+                                                              color: primary.withValues(alpha: 0.16),
+                                                            ),
+                                                            child: Icon(
+                                                              isQueueMode
+                                                                  ? Icons.playlist_add_rounded
+                                                                  : Icons.send_rounded,
+                                                              size: 17,
+                                                              color: primary,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 8),
+                                                  ],
+                                                  TactileScale(
+                                                    enabled: inputEnabled,
+                                                    child: Tooltip(
+                                                      message: '停止当前任务',
+                                                      child: InkWell(
+                                                        borderRadius: BorderRadius.circular(10),
+                                                        onTap: inputEnabled ? widget.onStopTask : null,
+                                                        child: Container(
+                                                          width: 32,
+                                                          height: 32,
+                                                          decoration: BoxDecoration(
+                                                            color: Colors.redAccent.withValues(alpha: 0.12),
+                                                            borderRadius: BorderRadius.circular(10),
+                                                            border: Border.all(
+                                                              color: Colors.redAccent.withValues(alpha: 0.6),
+                                                              width: 1.2,
+                                                            ),
+                                                          ),
+                                                          child: const Center(
+                                                            child: Icon(
+                                                              Icons.stop_rounded,
+                                                              color: Colors.redAccent,
+                                                              size: 18,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
                                                 ],
-                                                Icon(
-                                                  Icons.arrow_upward_rounded,
-                                                  size: isWide ? 16 : 18,
-                                                  color: canSendNow ? ctaFg : textTertiary,
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      );
-                                    }
-                                    return Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (inputEnabled && hasTextOrAttach) ...[
-                                          Tooltip(
-                                            message: isQueueMode ? '排队入列' : '立即发送',
-                                            child: InkWell(
-                                              borderRadius: BorderRadius.circular(16),
-                                              onTap: widget.onSendMessage,
-                                              child: Container(
-                                                width: 32,
-                                                height: 32,
-                                                decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  color: primary.withValues(alpha: 0.16),
-                                                ),
-                                                child: Icon(
-                                                  isQueueMode
-                                                      ? Icons.playlist_add_rounded
-                                                      : Icons.send_rounded,
-                                                  size: 17,
-                                                  color: primary,
-                                                ),
                                               ),
                                             ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                        ],
-                                        Tooltip(
-                                          message: '停止当前任务',
-                                          child: InkWell(
-                                            borderRadius: BorderRadius.circular(10),
-                                            onTap: inputEnabled ? widget.onStopTask : null,
-                                            child: Container(
-                                              width: 32,
-                                              height: 32,
-                                              decoration: BoxDecoration(
-                                                color: Colors.redAccent.withValues(alpha: 0.12),
-                                                borderRadius: BorderRadius.circular(10),
-                                                border: Border.all(
-                                                  color: Colors.redAccent.withValues(alpha: 0.6),
-                                                  width: 1.2,
-                                                ),
-                                              ),
-                                              child: const Center(
-                                                child: Icon(
-                                                  Icons.stop_rounded,
-                                                  color: Colors.redAccent,
-                                                  size: 18,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
                                     );
                                   },
                                 ),

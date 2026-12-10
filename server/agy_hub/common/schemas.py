@@ -927,3 +927,63 @@ class WidgetSummaryResponse(BaseModel):
     quotas: list[WidgetQuotaItem] = Field(default_factory=list)
     calendar: WidgetCalendarSummary
     pinned_sessions: list[WidgetSessionItem] = Field(default_factory=list)
+
+
+class WorkspaceQuickPath(BaseModel):
+    label: str
+    path: str
+
+
+class WorkspaceDirItem(BaseModel):
+    name: str
+    path: str
+    is_registered: bool = False
+
+
+class WorkspaceBrowseResponse(BaseModel):
+    current_path: str
+    parent_path: str = ""
+    quick_paths: list[WorkspaceQuickPath] = Field(default_factory=list)
+    directories: list[WorkspaceDirItem] = Field(default_factory=list)
+
+
+class OpenWorkspaceRequest(BaseModel):
+    path: str = Field(..., min_length=1)
+    create_name: str = ""
+
+
+class OpenWorkspaceResponse(BaseModel):
+    ok: bool = True
+    root_id: str
+    name: str
+    path: str
+    created: bool = False
+
+
+class FileTransferReceiveResponse(BaseModel):
+    ok: bool = True
+    root_id: str
+    path: str
+    name: str
+    size: int
+
+
+class NodeFileTransferRequest(BaseModel):
+    source_node_id: str = Field(..., min_length=1)
+    source_root_id: str = Field(..., min_length=1)
+    source_path: str = Field(..., min_length=1)
+    target_node_id: str = Field(..., min_length=1)
+    target_root_id: str = Field(..., min_length=1)
+    target_dir: str = ""
+    overwrite: bool = False
+
+
+class NodeFileTransferResponse(BaseModel):
+    ok: bool = True
+    source_node_id: str
+    target_node_id: str
+    target_root_id: str
+    target_path: str
+    filename: str
+    size: int
+    elapsed_ms: int = 0

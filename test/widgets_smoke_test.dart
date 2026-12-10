@@ -111,8 +111,8 @@ void main() {
     expect(sheet.listIndent, 18.0);
     expect(sheet.p?.fontFamily, 'AgyInter');
     expect(sheet.p?.fontFamilyFallback, contains('AgyWenkai'));
-    expect(sheet.p?.fontSize, 13.5);
-    expect(sheet.p?.height, 1.52);
+    expect(sheet.p?.fontSize, 14.0);
+    expect(sheet.p?.height, 1.58);
     expect(sheet.p?.letterSpacing, 0.0);
     expect(sheet.code?.fontFamilyFallback, contains('AgyWenkai'));
   });
@@ -390,8 +390,7 @@ void main() {
     expect(openedFile?.fileName, 'ch01.md');
   });
 
-  testWidgets('ChangeReviewSheet 展示句词对比、添加批注并提交结构化 Review', (tester) async {
-    String? sentPrompt;
+  testWidgets('ChangeReviewSheet 展示句词对比并接入统一划词引用容器（无旧批注按钮）', (tester) async {
     const changes = SessionChangesData(
       sessionId: 's1',
       totalFiles: 1,
@@ -440,10 +439,7 @@ void main() {
                   ctx,
                   initialSessionChanges: changes,
                   onFillPrompt: (_) {},
-                  onSendPrompt: (p) async {
-                    sentPrompt = p;
-                    return null;
-                  },
+                  onSendPrompt: (_) async => null,
                 ),
                 child: const Text('打开评审面板'),
               ),
@@ -462,22 +458,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('L18 · Step 5 (edit_file)'), findsOneWidget);
-    await tester.tap(find.text('批注'));
-    await tester.pumpAndSettle();
-
-    await tester.enterText(find.byType(TextField), '眼神不要太凶，改为沉默推门');
-    await tester.tap(find.text('保存批注'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('已添加 1 条批注'), findsOneWidget);
-    expect(find.text('眼神不要太凶，改为沉默推门'), findsOneWidget);
-
-    await tester.tap(find.text('提交批注'));
-    await tester.pumpAndSettle();
-
-    expect(sentPrompt, contains('C:/novel/ch01.md'));
-    expect(sentPrompt, contains('L18 · Step 5'));
-    expect(sentPrompt, contains('眼神不要太凶，改为沉默推门'));
+    expect(find.text('批注'), findsNothing);
+    expect(find.byType(SelectionArea), findsAtLeastNWidgets(1));
   });
 
   testWidgets('WorkspaceFilePickerDialog 对 PDF/图片触发预览且支持独立下载', (tester) async {
@@ -1716,12 +1698,16 @@ void main() {
     );
     await tester.pump();
 
-    final selectable = tester.widget<SelectableText>(find.byType(SelectableText));
-    expect(selectable.textSpan?.toPlainText(), contains('print("hello")'));
-    expect(selectable.textSpan?.style?.fontSize, closeTo(12.5, 0.01));
-    final editable = tester.widget<EditableText>(find.byType(EditableText));
-    expect(editable.style.fontSize, closeTo(12.5, 0.01));
-    expect(MediaQuery.textScalerOf(tester.element(find.byType(EditableText))).scale(12.5), closeTo(12.5 * 1.4, 0.01));
+    final codeText = tester.widget<Text>(
+      find.byWidgetPredicate(
+        (w) => w is Text && (w.textSpan?.toPlainText().contains('print("hello")') ?? false),
+      ),
+    );
+    expect(codeText.textSpan?.style?.fontSize, closeTo(12.5, 0.01));
+    expect(
+      MediaQuery.textScalerOf(tester.element(find.byWidget(codeText))).scale(12.5),
+      closeTo(12.5 * 1.4, 0.01),
+    );
   });
 
   testWidgets('ChangeReviewSheet 行级 Diff 在窄屏下默认随容器自动折行且支持切换单行横滚', (tester) async {
@@ -1797,12 +1783,8 @@ void main() {
     expect(diffSize.width, lessThanOrEqualTo(320));
     expect(diffSize.height, greaterThan(30));
 
-    // 点击 Diff 行依然弹出批注对话框
-    await tester.tap(diffTextFinder);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('添加批注'), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
+    // Diff 正文由全局统一 SelectionArea 承载划词引用/标注，点击不再弹出旧批注框
+    expect(find.byType(SelectionArea), findsAtLeastNWidgets(1));
 
     // 点击切换到「单行横滚」模式
     await tester.tap(find.text('自动换行'));
@@ -2565,7 +2547,7 @@ void main() {
       'queued_messages': 0,
       'pending_approvals': 0,
       'remaining_seconds': 42,
-      'armed_by': 'alice',
+      'armed_by': 'simeng',
     });
     expect(parsed.actionLabel, '睡眠');
     expect(parsed.isCountdown, isTrue);
@@ -2632,7 +2614,7 @@ void main() {
             height: 800,
             child: QuotaDrawer(
               nodes: const [
-                HostNode(id: 'win', name: 'Workstation', isOnline: true, engineAlive: true, canWrite: true, canDelete: true),
+                HostNode(id: 'win', name: 'Simeng PC', isOnline: true, engineAlive: true, canWrite: true, canDelete: true),
               ],
               selectedNode: 'win',
               onSwitchNode: (_) {},
@@ -3646,7 +3628,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 品牌顶栏与收起按钮
-    expect(find.text('AGY Remote'), findsOneWidget);
+    expect(find.text('TetraSync'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('sidebar_collapse_btn')));
     expect(collapsed, isTrue);
 

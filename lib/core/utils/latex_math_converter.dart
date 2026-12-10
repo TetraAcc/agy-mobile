@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 /// Lightweight LaTeX math expression normalizer for Markdown text.
 ///
 /// Converts inline (`$...$`, `\(...\)`) and display (`$$...$$`, `\[...\]`)
@@ -403,9 +405,23 @@ class LatexMathConverter {
     r'(?<![\\\$])\$(?!\s|\$)([^\$\n]*?[^\s\\\$])\$(?![0-9\$])|(?<![\\\$])\$([^\s\$\n])\$(?![0-9\$])',
   );
 
+  static const int _maxMathCacheEntries = 192;
+  static const int _maxCacheableInputLength = 65536;
+  static final LinkedHashMap<String, String> _normalizedMathCache =
+      LinkedHashMap<String, String>();
+
   static String normalizeMarkdownMath(String input) {
     if (input.isEmpty) return input;
     if (!input.contains(r'$') && !input.contains(r'\')) return input;
+
+    final canCache = input.length <= _maxCacheableInputLength;
+    if (canCache) {
+      final cached = _normalizedMathCache.remove(input);
+      if (cached != null) {
+        _normalizedMathCache[input] = cached;
+        return cached;
+      }
+    }
 
     final buf = StringBuffer();
     var lastEnd = 0;
@@ -419,7 +435,14 @@ class LatexMathConverter {
     if (lastEnd < input.length) {
       buf.write(_convertNonCodeSegment(input.substring(lastEnd)));
     }
-    return buf.toString();
+    final normalized = buf.toString();
+    if (canCache) {
+      if (_normalizedMathCache.length >= _maxMathCacheEntries) {
+        _normalizedMathCache.remove(_normalizedMathCache.keys.first);
+      }
+      _normalizedMathCache[input] = normalized;
+    }
+    return normalized;
   }
 
   static String _convertNonCodeSegment(String segment) {

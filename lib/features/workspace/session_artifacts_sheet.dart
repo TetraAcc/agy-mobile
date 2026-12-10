@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/config/responsive_layout.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
 
 class SessionArtifactsSheet extends StatefulWidget {
@@ -107,18 +108,14 @@ class _SessionArtifactsSheetState extends State<SessionArtifactsSheet> {
       '针对产物 `${item.name}`（`${item.relPath}`）提出修改意见：\n${feedback.trim()}',
     );
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(err ?? '已发送文档修改意见')),
-    );
+    AppTopToast.show(context, err ?? '已发送文档修改意见', isError: err != null);
     if (err == null) Navigator.pop(context);
   }
 
   Future<void> _approvePlan(SessionArtifactItem item) async {
     final err = await widget.onSendPrompt('请按照文档 `${item.name}` 的方案继续执行。');
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(err ?? '已发送批准执行指令')),
-    );
+    AppTopToast.show(context, err ?? '已发送批准执行指令', isError: err != null);
     if (err == null) Navigator.pop(context);
   }
 
@@ -351,7 +348,7 @@ class _SessionArtifactsSheetState extends State<SessionArtifactsSheet> {
                   label: const Text('批准执行', style: TextStyle(fontSize: 12)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: primary,
-                    foregroundColor: AppColors.accentForeground(isDark),
+                    foregroundColor: AppColors.accentForeground(isDark, primary),
                     elevation: 0,
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

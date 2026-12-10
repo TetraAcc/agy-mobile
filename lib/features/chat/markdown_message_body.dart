@@ -7,6 +7,7 @@ import '../../core/theme/app_fonts.dart';
 import '../../core/utils/latex_math_converter.dart';
 import '../../core/utils/search_highlight_utils.dart';
 import 'code_block_builder.dart';
+import 'image_lightbox_dialog.dart';
 
 class _SearchHighlightInlineSyntax extends md.InlineSyntax {
   _SearchHighlightInlineSyntax(String query)
@@ -110,7 +111,7 @@ class MarkdownMessageBody extends StatelessWidget {
 
     return MarkdownBody(
       data: normalizedText,
-      selectable: true,
+      selectable: false,
       extensionSet: extensionSet,
       builders: {
         'code': CodeElementBuilder(
@@ -140,20 +141,20 @@ class MarkdownMessageBody extends StatelessWidget {
         listIndent: 18.0,
         p: baseSheet.p?.copyWith(
           color: textPrimary,
-          fontSize: 13.5,
-          height: 1.52,
+          fontSize: 14.0,
+          height: 1.58,
           letterSpacing: 0.0,
         ),
         h1: baseSheet.h1?.copyWith(
           color: textPrimary,
-          fontSize: 17,
+          fontSize: 18.0,
           fontWeight: FontWeight.w700,
           height: 1.35,
           letterSpacing: -0.2,
         ),
         h2: baseSheet.h2?.copyWith(
           color: textPrimary,
-          fontSize: 15.5,
+          fontSize: 16.0,
           fontWeight: FontWeight.w600,
           height: 1.35,
           letterSpacing: -0.15,
@@ -182,14 +183,14 @@ class MarkdownMessageBody extends StatelessWidget {
         ),
         listBullet: baseSheet.listBullet?.copyWith(
           color: textSecondary,
-          fontSize: 13.5,
-          height: 1.52,
+          fontSize: 14.0,
+          height: 1.58,
           letterSpacing: 0.0,
         ),
         blockquote: baseSheet.blockquote?.copyWith(
           color: textSecondary,
           fontSize: 13.5,
-          height: 1.5,
+          height: 1.54,
           letterSpacing: 0.0,
         ),
         blockquotePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -280,9 +281,9 @@ class MarkdownMessageBody extends StatelessWidget {
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF222226) : const Color(0xFFF4F4F5),
+            color: isDark ? AppColors.darkCard : AppColors.lightSurface,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: isDark ? Colors.white12 : Colors.black12),
+            border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
           ),
           child: Row(
             children: [
@@ -330,6 +331,8 @@ class MarkdownMessageBody extends StatelessWidget {
       },
     );
 
+    final heroTag = UniqueKey();
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
@@ -338,18 +341,26 @@ class MarkdownMessageBody extends StatelessWidget {
         children: [
           InkWell(
             borderRadius: BorderRadius.circular(10),
-            onTap: () => _openImageLightbox(context, imageUrl, headers, displayCaption, rawUriStr, isNetwork),
+            onTap: () => _openImageLightbox(
+              context,
+              imageUrl,
+              headers,
+              displayCaption,
+              rawUriStr,
+              isNetwork,
+              heroTag,
+            ),
             child: Container(
               constraints: const BoxConstraints(maxHeight: 450),
               decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF111113) : const Color(0xFFF8F8F9),
+                color: isDark ? AppColors.darkCodeBg : AppColors.lightSurface,
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7),
+                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
                 ),
               ),
               clipBehavior: Clip.antiAlias,
-              child: imageWidget,
+              child: Hero(tag: heroTag, child: imageWidget),
             ),
           ),
           if (displayCaption.isNotEmpty) ...[
@@ -378,88 +389,23 @@ class MarkdownMessageBody extends StatelessWidget {
     String caption,
     String rawPath,
     bool isNetwork,
+    Object heroTag,
   ) {
-    showDialog(
-      context: context,
-      builder: (ctx) {
-        return Dialog(
-          backgroundColor: Colors.transparent,
-          insetPadding: const EdgeInsets.all(12),
-          child: Container(
-            constraints: BoxConstraints(
-              maxWidth: MediaQuery.of(ctx).size.width * 0.95,
-              maxHeight: MediaQuery.of(ctx).size.height * 0.85,
-            ),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF111113) : Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7)),
-              boxShadow: const [
-                BoxShadow(color: Colors.black54, blurRadius: 24, spreadRadius: 4),
-              ],
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  color: isDark ? const Color(0xFF222226) : const Color(0xFFF8F8F9),
-                  child: Row(
-                    children: [
-                      Icon(Icons.image_outlined, size: 16, color: Theme.of(context).colorScheme.primary),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          caption.isNotEmpty ? caption : rawPath.split(RegExp(r'[\\/]')).last,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                            color: isDark ? Colors.white : Colors.black87,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '在新标签页打开原图',
-                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                        onPressed: () {
-                          if (isNetwork) {
-                            onOpenUrl(imageUrl);
-                          } else if (onOpenMediaExternal != null) {
-                            onOpenMediaExternal!(rawPath);
-                          } else {
-                            onDownloadPath(rawPath);
-                          }
-                        },
-                      ),
-                      IconButton(
-                        tooltip: '关闭',
-                        icon: const Icon(Icons.close_rounded, size: 20),
-                        onPressed: () => Navigator.of(ctx).pop(),
-                      ),
-                    ],
-                  ),
-                ),
-                Flexible(
-                  child: InteractiveViewer(
-                    panEnabled: true,
-                    scaleEnabled: true,
-                    minScale: 0.8,
-                    maxScale: 4.0,
-                    child: Center(
-                      child: Image.network(
-                        imageUrl,
-                        headers: headers,
-                        fit: BoxFit.contain,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
+    final title = caption.isNotEmpty ? caption : rawPath.split(RegExp(r'[\\/]')).last;
+    showImmersiveImageLightbox(
+      context,
+      imageUrl: imageUrl,
+      title: title,
+      headers: headers,
+      heroTag: heroTag,
+      onOpenExternal: () {
+        if (isNetwork) {
+          onOpenUrl(imageUrl);
+        } else if (onOpenMediaExternal != null) {
+          onOpenMediaExternal!(rawPath);
+        } else {
+          onDownloadPath(rawPath);
+        }
       },
     );
   }

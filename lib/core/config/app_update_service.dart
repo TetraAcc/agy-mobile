@@ -7,7 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../platform/android_native_bridge.dart';
 import '../platform/platform_bridge.dart';
 
-const String kFallbackAppVersion = '2.6.0';
+const String kFallbackAppVersion = '2.6.7';
 const String kAppVersionDefine = String.fromEnvironment('APP_VERSION', defaultValue: '');
 
 class AppReleaseInfo {
@@ -51,6 +51,21 @@ class AppReleaseInfo {
       source: json['source']?.toString() ?? 'github',
       error: json['error']?.toString() ?? '',
     );
+  }
+
+  /// Returns true when [apkUrl] carries a signed `exp` query timestamp that has
+  /// already expired or will expire within [bufferSeconds].
+  bool isApkUrlExpiredOrExpiring({DateTime? now, int bufferSeconds = 60}) {
+    final trimmed = apkUrl.trim();
+    if (trimmed.isEmpty) return false;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null) return false;
+    final rawExp = uri.queryParameters['exp'];
+    if (rawExp == null || rawExp.isEmpty) return false;
+    final expSeconds = int.tryParse(rawExp);
+    if (expSeconds == null || expSeconds <= 0) return false;
+    final nowSeconds = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+    return (nowSeconds + bufferSeconds) >= expSeconds;
   }
 }
 
@@ -174,7 +189,7 @@ class AppUpdateService {
     if (dir == null || dir.isEmpty) {
       return (path: null, error: '无法访问应用下载缓存目录', cancelled: false);
     }
-    final rawName = filename.trim().isEmpty ? 'agy-remote-update.apk' : filename.trim();
+    final rawName = filename.trim().isEmpty ? 'tetrasync-update.apk' : filename.trim();
     final safeName = rawName.replaceAll(RegExp(r'[/\\:*?"<>|]+'), '_');
     final sep = dir.endsWith('/') ? '' : '/';
     final savePath = '$dir$sep$safeName';

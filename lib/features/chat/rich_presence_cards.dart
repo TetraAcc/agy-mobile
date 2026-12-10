@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/file_utils.dart';
+import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
 
 class PluginCardInfo {
@@ -577,9 +578,7 @@ class _PluginPresenceCardState extends State<PluginPresenceCard> {
       if (err == null) _sent = true;
     });
     if (err != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(err), backgroundColor: Colors.redAccent.shade700),
-      );
+      AppTopToast.show(context, err, isError: true);
     }
   }
 
@@ -695,11 +694,10 @@ class _PluginPresenceCardState extends State<PluginPresenceCard> {
                 borderRadius: BorderRadius.circular(6),
                 onTap: () {
                   Clipboard.setData(ClipboardData(text: widget.info.catalogId));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('已复制插件 ID: ${widget.info.catalogId}'),
-                      duration: const Duration(seconds: 1),
-                    ),
+                  AppTopToast.show(
+                    context,
+                    '已复制插件 ID: ${widget.info.catalogId}',
+                    duration: const Duration(milliseconds: 1600),
                   );
                 },
                 child: Padding(
@@ -733,7 +731,10 @@ class _PluginPresenceCardState extends State<PluginPresenceCard> {
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     backgroundColor: Theme.of(context).colorScheme.primary,
-                    foregroundColor: AppColors.accentForeground(isDark),
+                    foregroundColor: AppColors.accentForeground(
+                      isDark,
+                      Theme.of(context).colorScheme.primary,
+                    ),
                   ),
                   icon: const Icon(Icons.key_rounded, size: 13),
                   label: const Text(
@@ -817,9 +818,7 @@ class _ActionNeededCardState extends State<ActionNeededCard> {
       if (err == null) _sent = true;
     });
     if (err != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(err), backgroundColor: Colors.redAccent.shade700),
-      );
+      AppTopToast.show(context, err, isError: true);
     }
   }
 

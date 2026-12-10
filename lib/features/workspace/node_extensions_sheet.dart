@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/config/responsive_layout.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
 import 'remote_oauth_dialog.dart';
 
@@ -156,9 +157,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
       final (ok, msg) = await widget.onRefreshMcp!();
       if (!mounted) return;
       if (msg.isNotEmpty) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 2)));
+        AppTopToast.show(context, msg, isError: !ok);
       }
       if (ok) {
         await Future<void>.delayed(const Duration(milliseconds: 800));
@@ -176,9 +175,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
       final (ok, msg) = await widget.onToggleMcp!(item.name, enabled);
       if (!mounted) return;
       if (!ok && msg.isNotEmpty) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(msg)));
+        AppTopToast.show(context, msg, isError: true);
       } else {
         await _load();
       }
@@ -493,9 +490,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
                         ),
                       );
                       if (ok && mounted) {
-                        ScaffoldMessenger.of(context)
-                          ..hideCurrentSnackBar()
-                          ..showSnackBar(SnackBar(content: Text('已完成 ${item.name} 授权，正在刷新状态...')));
+                        AppTopToast.show(context, '已完成 ${item.name} 授权，正在刷新状态...');
                         await _load();
                       }
                     },
@@ -615,9 +610,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
                                 ),
                               );
                               if (ok && mounted) {
-                                ScaffoldMessenger.of(context)
-                                  ..hideCurrentSnackBar()
-                                  ..showSnackBar(SnackBar(content: Text('已完成 ${pl.displayName} 远程授权')));
+                                AppTopToast.show(context, '已完成 ${pl.displayName} 远程授权');
                               }
                             },
                             child: Container(

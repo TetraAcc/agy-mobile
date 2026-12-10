@@ -129,8 +129,10 @@ class _PromptJumpRailState extends State<PromptJumpRail> {
   int? _previewAnchorIndex;
   bool _previewMorePill = false;
   bool _isDragging = false;
+  bool _handledByGesture = false;
   bool _dragCancelled = false;
   double _previewCenterY = 0;
+  ({int start, int end})? _dragLockedSlice;
 
   int get _maxVisibleDots => widget.isMobile ? 22 : 34;
 
@@ -138,6 +140,14 @@ class _PromptJumpRailState extends State<PromptJumpRail> {
     final n = widget.anchors.length;
     final maxDots = _maxVisibleDots;
     if (n <= maxDots) return (start: 0, end: n - 1);
+    final locked = _dragLockedSlice;
+    if (_isDragging &&
+        locked != null &&
+        locked.start >= 0 &&
+        locked.end < n &&
+        locked.start <= locked.end) {
+      return locked;
+    }
     final center = (_previewAnchorIndex ?? widget.activeAnchorIndex).clamp(0, n - 1);
     final half = maxDots ~/ 2;
     var start = (center - half).clamp(0, n - 1);
@@ -150,13 +160,37 @@ class _PromptJumpRailState extends State<PromptJumpRail> {
   }
 
   void _clearPreview() {
-    if (_previewAnchorIndex == null && !_previewMorePill && !_isDragging && !_dragCancelled) return;
+    if (_previewAnchorIndex == null &&
+        !_previewMorePill &&
+        !_isDragging &&
+        !_dragCancelled &&
+        _dragLockedSlice == null) {
+      return;
+    }
     setState(() {
       _previewAnchorIndex = null;
       _previewMorePill = false;
       _isDragging = false;
+      _handledByGesture = false;
       _dragCancelled = false;
+      _dragLockedSlice = null;
     });
+  }
+
+  void _commitPendingJump() {
+    final n = widget.anchors.length;
+    final cancelled = _dragCancelled;
+    final jumpMore = _previewMorePill;
+    final targetIdx = _previewAnchorIndex;
+    _clearPreview();
+    if (cancelled) return;
+    if (jumpMore) {
+      HapticFeedback.lightImpact();
+      widget.onLoadMoreHistory?.call();
+    } else if (targetIdx != null && targetIdx >= 0 && targetIdx < n) {
+      HapticFeedback.lightImpact();
+      widget.onJumpToAnchor(widget.anchors[targetIdx]);
+    }
   }
 
   void _updateScrubAtGlobalPos(Offset globalPos) {
@@ -165,14 +199,16 @@ class _PromptJumpRailState extends State<PromptJumpRail> {
     if (railBox == null || dotsBox == null || widget.anchors.isEmpty) return;
 
     final railTopLeft = railBox.localToGlobal(Offset.zero);
-    final cancelled = (railTopLeft.dx - globalPos.dx) > 64.0;
+    // Require an intentional wide horizontal pull (>140px left of rail) to cancel,
+    // so natural thumb arcs on mobile never accidentally suppress the jump.
+    final cancelled = (railTopLeft.dx - globalPos.dx) > 140.0;
 
     final dotsTopLeft = dotsBox.localToGlobal(Offset.zero);
     final dotsHeight = dotsBox.size.height.clamp(1.0, 2000.0);
     final localY = globalPos.dy - dotsTopLeft.dy;
     final localCenterY = globalPos.dy - railTopLeft.dy;
 
-    if (widget.hasMoreHistory && localY < -2.0) {
+    if (widget.hasMoreHistory && localY < -4.0) {
       if (!_previewMorePill || _dragCancelled != cancelled || (_previewCenterY - localCenterY).abs() > 2) {
         if (!_previewMorePill) HapticFeedback.selectionClick();
         setState(() {
@@ -185,8 +221,11 @@ class _PromptJumpRailState extends State<PromptJumpRail> {
       return;
     }
 
+    final slice = _visibleSlice();
+    final sliceSpan = (slice.end - slice.start).clamp(0, widget.anchors.length - 1);
     final ratio = (localY / dotsHeight).clamp(0.0, 1.0);
-    final targetIdx = (ratio * (widget.anchors.length - 1)).round().clamp(0, widget.anchors.length - 1);
+    final targetIdx = (slice.start + (ratio * sliceSpan).round())
+        .clamp(0, widget.anchors.length - 1);
     if (_previewAnchorIndex != targetIdx ||
         _previewMorePill ||
         _dragCancelled != cancelled ||
@@ -244,36 +283,65 @@ class _PromptJumpRailState extends State<PromptJumpRail> {
                     behavior: HitTestBehavior.opaque,
                     onPointerDown: (event) {
                       if (!widget.isMobile) return;
+                      final currentSlice = _visibleSlice();
                       setState(() {
                         _isDragging = true;
+                        _handledByGesture = false;
                         _dragCancelled = false;
+                        _dragLockedSlice = currentSlice;
                       });
                       _updateScrubAtGlobalPos(event.position);
                     },
-                    onPointerMove: (event) {
-                      if (!_isDragging) return;
-                      _updateScrubAtGlobalPos(event.position);
+                    onPointerUp: (event) {
+                      if (!widget.isMobile || !_isDragging) return;
+                      // Fallback in case neither TapUp nor VerticalDragEnd fired
+                      // (e.g., short sub-slop press released slightly outside).
+                      Future.microtask(() {
+                        if (!mounted || !_isDragging || _handledByGesture) return;
+                        _commitPendingJump();
+                      });
                     },
-                    onPointerUp: (_) {
-                      if (!_isDragging) return;
-                      final cancelled = _dragCancelled;
-                      final jumpMore = _previewMorePill;
-                      final targetIdx = _previewAnchorIndex;
+                    onPointerCancel: (_) {
+                      if (!widget.isMobile) return;
                       _clearPreview();
-                      if (!cancelled) {
-                        if (jumpMore) {
-                          widget.onLoadMoreHistory?.call();
-                        } else if (targetIdx != null && targetIdx >= 0 && targetIdx < n) {
-                          widget.onJumpToAnchor(widget.anchors[targetIdx]);
-                        }
-                      }
                     },
-                    onPointerCancel: (_) => _clearPreview(),
-                    child: AnimatedOpacity(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapUp: widget.isMobile
+                          ? (details) {
+                              _handledByGesture = true;
+                              _updateScrubAtGlobalPos(details.globalPosition);
+                              _commitPendingJump();
+                            }
+                          : null,
+                      onVerticalDragStart: (details) {
+                        final currentSlice = _dragLockedSlice ?? _visibleSlice();
+                        setState(() {
+                          _isDragging = true;
+                          _handledByGesture = false;
+                          _dragCancelled = false;
+                          _dragLockedSlice = currentSlice;
+                        });
+                        _updateScrubAtGlobalPos(details.globalPosition);
+                      },
+                      onVerticalDragUpdate: (details) {
+                        if (!_isDragging) return;
+                        _updateScrubAtGlobalPos(details.globalPosition);
+                      },
+                      onVerticalDragEnd: (_) {
+                        if (!_isDragging) return;
+                        _handledByGesture = true;
+                        _commitPendingJump();
+                      },
+                      onVerticalDragCancel: _clearPreview,
+                      child: AnimatedOpacity(
                       duration: const Duration(milliseconds: 200),
                       opacity: railOpacity,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: widget.isMobile ? 9 : 6,
+                          vertical: 10,
+                        ),
                         decoration: BoxDecoration(
                           color: isHighlightedRail
                               ? (widget.isDark
@@ -300,7 +368,12 @@ class _PromptJumpRailState extends State<PromptJumpRail> {
                                 },
                                 child: GestureDetector(
                                   behavior: HitTestBehavior.opaque,
-                                  onTap: () => widget.onLoadMoreHistory?.call(),
+                                  onTap: widget.isMobile
+                                      ? null
+                                      : () {
+                                          _clearPreview();
+                                          widget.onLoadMoreHistory?.call();
+                                        },
                                   child: Padding(
                                     padding: const EdgeInsets.only(bottom: 6),
                                     child: AnimatedContainer(
@@ -340,6 +413,7 @@ class _PromptJumpRailState extends State<PromptJumpRail> {
                 ),
               ),
             ),
+          ),
             if (showPreview) _buildPreviewOverlay(maxH: maxH, maxW: maxW, primary: primary),
           ],
         );
@@ -373,7 +447,12 @@ class _PromptJumpRailState extends State<PromptJumpRail> {
       },
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => widget.onJumpToAnchor(widget.anchors[idx]),
+        onTap: widget.isMobile
+            ? null
+            : () {
+                _clearPreview();
+                widget.onJumpToAnchor(widget.anchors[idx]);
+              },
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 3.5, horizontal: 5),
           child: AnimatedContainer(

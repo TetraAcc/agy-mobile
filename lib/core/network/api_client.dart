@@ -1153,6 +1153,66 @@ class ApiClient {
     );
   }
 
+  Future<WorkspaceBrowseData> browseWorkspaces(
+    String nodeId, {
+    String path = '',
+    bool showHidden = false,
+  }) async {
+    final params = <String, dynamic>{};
+    if (path.isNotEmpty) params['path'] = path;
+    if (showHidden) params['show_hidden'] = true;
+    return _exec(
+      () => _dio.get<dynamic>(
+        '/api/v2/nodes/$nodeId/workspaces/browse',
+        queryParameters: params.isEmpty ? null : params,
+      ),
+      (data) => WorkspaceBrowseData.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<OpenWorkspaceResult> openOrCreateWorkspace(
+    String nodeId, {
+    required String path,
+    String createName = '',
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/workspaces/open',
+        data: {
+          'path': path,
+          'create_name': createName,
+        },
+      ),
+      (data) => OpenWorkspaceResult.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<NodeFileTransferResult> transferFileBetweenNodes({
+    required String sourceNodeId,
+    required String sourceRootId,
+    required String sourcePath,
+    required String targetNodeId,
+    required String targetRootId,
+    String targetDir = '',
+    bool overwrite = false,
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/files/transfer',
+        data: {
+          'source_node_id': sourceNodeId,
+          'source_root_id': sourceRootId,
+          'source_path': sourcePath,
+          'target_node_id': targetNodeId,
+          'target_root_id': targetRootId,
+          'target_dir': targetDir,
+          'overwrite': overwrite,
+        },
+      ),
+      (data) => NodeFileTransferResult.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
   Future<FileTreeData> getFileTree(String nodeId, String rootId, {String path = ''}) async {
     return _exec(
       () => _dio.get<dynamic>(
@@ -1168,6 +1228,20 @@ class ApiClient {
       () => _dio.get<dynamic>(
         '/api/v2/nodes/$nodeId/files/content',
         queryParameters: {'root_id': rootId, 'path': path},
+      ),
+      (data) => FileContentData.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<FileContentData> getSessionFileContent(
+    String nodeId,
+    String sessionId,
+    String path,
+  ) async {
+    return _exec(
+      () => _dio.get<dynamic>(
+        '/api/v2/nodes/$nodeId/files/session-content',
+        queryParameters: {'session_id': sessionId, 'path': path},
       ),
       (data) => FileContentData.fromJson(Map<String, dynamic>.from(data as Map)),
     );

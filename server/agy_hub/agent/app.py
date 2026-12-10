@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import Body, Depends, FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect, status
+from fastapi import Body, Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import FileResponse
 
 from agy_hub import __version__
@@ -33,7 +33,14 @@ from agy_hub.agent.terminal import PtySession, TerminalManager, TerminalUnavaila
 from agy_hub.agent.updater import NodeSelfUpdater
 from agy_hub.agent.watcher import SessionEventHub
 from agy_hub.common.office_preview import OfficePreviewError, extract_office_preview_markdown
-from agy_hub.common.sandbox import BinaryFileError, RootRegistry, SandboxError, is_sensitive_path
+from agy_hub.common.sandbox import (
+    BinaryFileError,
+    RootRegistry,
+    SandboxError,
+    is_sensitive_path,
+    read_text_file_from_path,
+    strip_file_uri,
+)
 from agy_hub.common.schemas import (
     AccountOAuthCompleteRequest,
     AccountOAuthRelayRequest,
@@ -52,6 +59,7 @@ from agy_hub.common.schemas import (
     DeleteSessionResponse,
     FileContentResponse,
     FileRootItem,
+    FileTransferReceiveResponse,
     FileTreeResponse,
     GitDiffResponse,
     GitRepoItem,
@@ -64,6 +72,8 @@ from agy_hub.common.schemas import (
     NodeUpdateApplyRequest,
     NodeUpdateApplyResponse,
     NodeUpdateStatusResponse,
+    OpenWorkspaceRequest,
+    OpenWorkspaceResponse,
     PendingApprovalsResponse,
     PinSessionRequest,
     PinSessionResponse,
@@ -82,6 +92,9 @@ from agy_hub.common.schemas import (
     SendMessageRequest,
     SessionArtifactsResponse,
     SessionChangesResponse,
+    WorkspaceBrowseResponse,
+    WorkspaceDirItem,
+    WorkspaceQuickPath,
     SessionMessagesResponse,
     SessionQueueResponse,
     SessionSearchResponse,
@@ -684,6 +697,199 @@ def create_agent_app(
         await asyncio.to_thread(engine_provider.sync_workspace_roots_sync)
         return root_registry.list_roots()
 
+    _WS_SKIP_DIR_NAMES = {
+        "node_modules",
+        "__pycache__",
+        ".venv",
+        "venv",
+        ".dart_tool",
+        "$recycle.bin",
+        "system volume information",
+        "recovery",
+        "appdata",
+    }
+
+    def _collect_workspace_quick_paths() -> list[WorkspaceQuickPath]:
+        seen: set[str] = set()
+        items: list[WorkspaceQuickPath] = []
+
+        def _add(label: str, p: Path) -> None:
+            try:
+                resolved = p.resolve()
+                if not resolved.exists() or not resolved.is_dir():
+                    return
+                if is_sensitive_path(resolved):
+                    return
+                key = os.path.normcase(str(resolved))
+                if key in seen:
+                    return
+                seen.add(key)
+                items.append(WorkspaceQuickPath(label=label, path=str(resolved)))
+            except OSError:
+                return
+
+        home_dir = Path.home()
+        if config.default_workspace:
+            default_ws = Path(os.path.expanduser(config.default_workspace))
+            if default_ws.exists() and default_ws.is_dir():
+                if default_ws.parent != default_ws:
+                    _add(f"项目目录 ({default_ws.parent.name or str(default_ws.parent)})", default_ws.parent)
+                _add(f"默认工作区 ({default_ws.name or str(default_ws)})", default_ws)
+        else:
+            scratch_ws = home_dir / ".gemini" / "antigravity" / "scratch"
+            if scratch_ws.exists() and scratch_ws.is_dir():
+                _add("默认工作区 (scratch)", scratch_ws)
+
+        _add("主目录 (~)", home_dir)
+        for sub_name in ("Projects", "projects", "Desktop", "Documents"):
+            cand = home_dir / sub_name
+            if cand.exists() and cand.is_dir():
+                _add(sub_name, cand)
+
+        if os.name == "nt":
+            for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+                drive = Path(f"{letter}:\\")
+                if drive.exists() and drive.is_dir():
+                    _add(f"{letter}: 盘", drive)
+        else:
+            _add("根目录 (/)", Path("/"))
+        return items
+
+    @app.get("/agent/workspaces/browse", response_model=WorkspaceBrowseResponse)
+    async def browse_workspaces(
+        path: str = Query(default=""),
+        show_hidden: bool = Query(default=False),
+        _caller: GatewayCaller = Depends(require_gateway_signature),
+    ) -> WorkspaceBrowseResponse:
+        await asyncio.to_thread(engine_provider.sync_workspace_roots_sync)
+
+        def _browse() -> WorkspaceBrowseResponse:
+            quick_paths = _collect_workspace_quick_paths()
+            raw = path.strip()
+            if "\x00" in raw:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid path")
+            if raw:
+                target = Path(os.path.expanduser(raw))
+            elif quick_paths:
+                target = Path(quick_paths[0].path)
+            else:
+                target = Path.home()
+
+            try:
+                resolved = target.resolve()
+            except OSError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid path: {exc}") from exc
+
+            if not resolved.exists() or not resolved.is_dir():
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Directory not found")
+            if is_sensitive_path(resolved):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access to sensitive directory is forbidden")
+
+            registered_norms = {
+                os.path.normcase(str(Path(r.path).resolve()))
+                for r in root_registry.list_roots()
+                if r.path and Path(r.path).exists()
+            }
+
+            dirs: list[WorkspaceDirItem] = []
+            try:
+                for entry in os.scandir(resolved):
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                    name = entry.name
+                    if name.lower() in _WS_SKIP_DIR_NAMES:
+                        continue
+                    if name.startswith(".") and not show_hidden:
+                        continue
+                    entry_path = Path(entry.path)
+                    if is_sensitive_path(entry_path):
+                        continue
+                    try:
+                        entry_norm = os.path.normcase(str(entry_path.resolve()))
+                    except OSError:
+                        entry_norm = os.path.normcase(str(entry_path))
+                    dirs.append(
+                        WorkspaceDirItem(
+                            name=name,
+                            path=str(entry_path),
+                            is_registered=entry_norm in registered_norms,
+                        )
+                    )
+            except PermissionError as exc:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied") from exc
+            except OSError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to list directory: {exc}") from exc
+
+            dirs.sort(key=lambda d: (not d.is_registered, d.name.lower()))
+            parent = resolved.parent
+            parent_str = "" if parent == resolved else str(parent)
+            return WorkspaceBrowseResponse(
+                current_path=str(resolved),
+                parent_path=parent_str,
+                quick_paths=quick_paths,
+                directories=dirs[:300],
+            )
+
+        return await asyncio.to_thread(_browse)
+
+    @app.post("/agent/workspaces/open", response_model=OpenWorkspaceResponse)
+    async def open_or_create_workspace(
+        payload: OpenWorkspaceRequest,
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> OpenWorkspaceResponse:
+        def _open() -> OpenWorkspaceResponse:
+            raw_path = payload.path.strip()
+            create_name = payload.create_name.strip()
+            if "\x00" in raw_path or "\x00" in create_name:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid path")
+
+            try:
+                base_dir = Path(os.path.expanduser(raw_path)).resolve()
+            except OSError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid path: {exc}") from exc
+
+            if not base_dir.exists() or not base_dir.is_dir():
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Base directory not found")
+            if is_sensitive_path(base_dir):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Sensitive directory is forbidden")
+
+            created = False
+            if create_name:
+                if (
+                    create_name in (".", "..")
+                    or "/" in create_name
+                    or "\\" in create_name
+                    or ":" in create_name
+                    or any(ch in create_name for ch in '<>"|?*')
+                ):
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid folder name")
+                target_dir = (base_dir / create_name).resolve()
+                if target_dir.parent != base_dir or is_sensitive_path(target_dir):
+                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid target directory")
+                if not target_dir.exists():
+                    try:
+                        target_dir.mkdir(parents=False, exist_ok=False)
+                        created = True
+                    except OSError as exc:
+                        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Create folder failed: {exc}") from exc
+                elif not target_dir.is_dir():
+                    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A file with the same name already exists")
+            else:
+                target_dir = base_dir
+
+            rid = root_registry.register_workspace(target_dir, readonly=False)
+            if not rid:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Failed to register workspace")
+            return OpenWorkspaceResponse(
+                ok=True,
+                root_id=rid,
+                name=target_dir.name or str(target_dir),
+                path=str(target_dir),
+                created=created,
+            )
+
+        return await asyncio.to_thread(_open)
+
     @app.get("/agent/files/tree", response_model=FileTreeResponse)
     async def list_files_tree(
         root_id: str = Query(..., min_length=1),
@@ -703,6 +909,62 @@ def create_agent_app(
     ) -> FileContentResponse:
         try:
             return await asyncio.to_thread(root_registry.read_text_file, root_id, path)
+        except BinaryFileError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except SandboxError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    @app.get("/agent/files/session-content", response_model=FileContentResponse)
+    async def read_session_referenced_file_content(
+        session_id: str = Query(..., min_length=1),
+        path: str = Query(..., min_length=1),
+        _caller: GatewayCaller = Depends(require_gateway_signature),
+    ) -> FileContentResponse:
+        try:
+            cleaned = strip_file_uri(path)
+        except SandboxError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        if not cleaned:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file path")
+
+        try:
+            target = Path(os.path.expanduser(cleaned)).resolve()
+        except OSError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid file path: {exc}") from exc
+
+        if is_sensitive_path(target):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access to sensitive file is forbidden")
+
+        # 1. If the file already falls inside any registered root, serve via normal root path
+        for root_item in root_registry.list_roots():
+            try:
+                _, root_path, _ = root_registry.get_root(root_item.id)
+                rel = target.relative_to(root_path).as_posix()
+                return await asyncio.to_thread(root_registry.read_text_file, root_item.id, rel)
+            except (ValueError, SandboxError):
+                continue
+            except BinaryFileError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+        # 2. Otherwise verify the exact file was referenced in the active session transcript
+        try:
+            referenced = await engine_provider.collect_session_referenced_paths(session_id)
+        except InvalidSessionIdError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+        if os.path.normcase(str(target)) not in referenced:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="File is outside allowed roots and not referenced in current session",
+            )
+
+        try:
+            return await asyncio.to_thread(
+                read_text_file_from_path,
+                target,
+                root_id="__session__",
+                display_path=str(target),
+            )
         except BinaryFileError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         except SandboxError as exc:
@@ -772,6 +1034,78 @@ def create_agent_app(
         if not target.exists() or not target.is_file():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
         return FileResponse(target, filename=target.name, content_disposition_type="attachment")
+
+    @app.post("/agent/files/receive-transfer", response_model=FileTransferReceiveResponse)
+    async def receive_node_file_transfer(
+        request: Request,
+        root_id: str = Query(..., min_length=1),
+        sub_path: str = Query(default=""),
+        filename: str = Query(..., min_length=1),
+        overwrite: bool = Query(default=False),
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> FileTransferReceiveResponse:
+        safe_name = Path(filename.strip()).name
+        if (
+            not safe_name
+            or safe_name in (".", "..")
+            or "\x00" in safe_name
+            or any(ch in safe_name for ch in '<>"|?*/\\:')
+        ):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid filename")
+
+        try:
+            target_dir = root_registry.resolve_in_root(root_id, sub_path)
+            _, root_path, _ = root_registry.get_root(root_id)
+        except SandboxError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+        if root_id == "brain" and ".system_generated" in sub_path.replace("\\", "/"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot write into protected brain dir")
+
+        target_dir.mkdir(parents=True, exist_ok=True)
+        dest = (target_dir / safe_name).resolve()
+        if not dest.is_relative_to(root_path) or is_sensitive_path(dest):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Target file path is forbidden")
+
+        if dest.exists() and not overwrite:
+            stem = dest.stem
+            suffix = dest.suffix
+            idx = 1
+            while dest.exists() and idx < 1000:
+                dest = (target_dir / f"{stem} ({idx}){suffix}").resolve()
+                idx += 1
+
+        max_transfer_bytes = max(int(config.max_upload_bytes), 512 * 1024 * 1024)
+        tmp_path = target_dir / f".tmp_transfer_{int(time.time() * 1000)}_{os.getpid()}"
+        total_bytes = 0
+        try:
+            with open(tmp_path, "wb") as f:
+                async for chunk in request.stream():
+                    if not chunk:
+                        continue
+                    total_bytes += len(chunk)
+                    if total_bytes > max_transfer_bytes:
+                        raise HTTPException(
+                            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                            detail="Transferred file exceeds limit",
+                        )
+                    await asyncio.to_thread(f.write, chunk)
+            await asyncio.to_thread(os.replace, tmp_path, dest)
+        except HTTPException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        except OSError as exc:
+            tmp_path.unlink(missing_ok=True)
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Write failed: {exc}") from exc
+
+        rel_path = os.path.relpath(dest, root_path).replace("\\", "/")
+        return FileTransferReceiveResponse(
+            ok=True,
+            root_id=root_id,
+            path=rel_path,
+            name=dest.name,
+            size=total_bytes,
+        )
 
     _INLINE_MEDIA_MIME = {
         ".html": "text/html; charset=utf-8",

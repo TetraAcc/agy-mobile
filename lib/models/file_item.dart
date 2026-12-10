@@ -177,3 +177,132 @@ class DownloadTicket {
     );
   }
 }
+
+class WorkspaceQuickPath {
+  final String label;
+  final String path;
+
+  const WorkspaceQuickPath({
+    required this.label,
+    required this.path,
+  });
+
+  factory WorkspaceQuickPath.fromJson(Map<String, dynamic> json) {
+    return WorkspaceQuickPath(
+      label: json['label']?.toString() ?? '',
+      path: json['path']?.toString() ?? '',
+    );
+  }
+}
+
+class WorkspaceDirItem {
+  final String name;
+  final String path;
+  final bool isRegistered;
+
+  const WorkspaceDirItem({
+    required this.name,
+    required this.path,
+    this.isRegistered = false,
+  });
+
+  factory WorkspaceDirItem.fromJson(Map<String, dynamic> json) {
+    return WorkspaceDirItem(
+      name: json['name']?.toString() ?? '',
+      path: json['path']?.toString() ?? '',
+      isRegistered: json['is_registered'] == true,
+    );
+  }
+}
+
+class WorkspaceBrowseData {
+  final String currentPath;
+  final String parentPath;
+  final List<WorkspaceQuickPath> quickPaths;
+  final List<WorkspaceDirItem> directories;
+
+  const WorkspaceBrowseData({
+    required this.currentPath,
+    this.parentPath = '',
+    this.quickPaths = const [],
+    this.directories = const [],
+  });
+
+  factory WorkspaceBrowseData.fromJson(Map<String, dynamic> json) {
+    final rawQuick = json['quick_paths'] as List<dynamic>? ?? const [];
+    final rawDirs = json['directories'] as List<dynamic>? ?? const [];
+    return WorkspaceBrowseData(
+      currentPath: json['current_path']?.toString() ?? '',
+      parentPath: json['parent_path']?.toString() ?? '',
+      quickPaths: rawQuick
+          .whereType<Map>()
+          .map((e) => WorkspaceQuickPath.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      directories: rawDirs
+          .whereType<Map>()
+          .map((e) => WorkspaceDirItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+    );
+  }
+}
+
+class OpenWorkspaceResult {
+  final bool ok;
+  final String rootId;
+  final String name;
+  final String path;
+  final bool created;
+
+  const OpenWorkspaceResult({
+    this.ok = true,
+    required this.rootId,
+    required this.name,
+    required this.path,
+    this.created = false,
+  });
+
+  factory OpenWorkspaceResult.fromJson(Map<String, dynamic> json) {
+    return OpenWorkspaceResult(
+      ok: json['ok'] != false,
+      rootId: json['root_id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      path: json['path']?.toString() ?? '',
+      created: json['created'] == true,
+    );
+  }
+}
+
+class NodeFileTransferResult {
+  final bool ok;
+  final String sourceNodeId;
+  final String targetNodeId;
+  final String targetRootId;
+  final String targetPath;
+  final String filename;
+  final int size;
+  final int elapsedMs;
+
+  const NodeFileTransferResult({
+    this.ok = true,
+    required this.sourceNodeId,
+    required this.targetNodeId,
+    required this.targetRootId,
+    required this.targetPath,
+    required this.filename,
+    required this.size,
+    this.elapsedMs = 0,
+  });
+
+  factory NodeFileTransferResult.fromJson(Map<String, dynamic> json) {
+    return NodeFileTransferResult(
+      ok: json['ok'] != false,
+      sourceNodeId: json['source_node_id']?.toString() ?? '',
+      targetNodeId: json['target_node_id']?.toString() ?? '',
+      targetRootId: json['target_root_id']?.toString() ?? '',
+      targetPath: json['target_path']?.toString() ?? '',
+      filename: json['filename']?.toString() ?? '',
+      size: (json['size'] as num?)?.toInt() ?? 0,
+      elapsedMs: (json['elapsed_ms'] as num?)?.toInt() ?? 0,
+    );
+  }
+}

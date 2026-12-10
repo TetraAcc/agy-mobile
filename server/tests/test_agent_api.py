@@ -1590,3 +1590,172 @@ async def test_session_tree_hides_temporary_btw_sessions(tmp_path: Path) -> None
     provider = DeckEngineProvider(cfg, RootRegistry())
     tree = await provider.get_session_tree()
     assert [s.id for s in tree.general_sessions] == [normal_sid]
+
+
+def test_workspace_browse_and_open_create(tmp_agent_env: dict, tmp_path: Path) -> None:
+    parent_dir = tmp_path / "dev_projects"
+    parent_dir.mkdir()
+    existing_proj = parent_dir / "alpha_app"
+    existing_proj.mkdir()
+
+    app = create_agent_app(
+        tmp_agent_env["config"].model_copy(update={"default_workspace": None}),
+        provider=tmp_agent_env["provider"],
+        registry=tmp_agent_env["registry"],
+    )
+    with TestClient(app) as client:
+        # 1. Browse parent directory
+        resp = client.get(
+            "/agent/workspaces/browse",
+            params={"path": str(parent_dir)},
+            headers=_signed_headers("GET", "/agent/workspaces/browse"),
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert Path(body["current_path"]).resolve() == parent_dir.resolve()
+        assert any(d["name"] == "alpha_app" for d in body["directories"])
+
+        # 2. Read-only caller cannot open/create workspace
+        ro_resp = client.post(
+            "/agent/workspaces/open",
+            json={"path": str(existing_proj)},
+            headers=_signed_headers("POST", "/agent/workspaces/open", can_write=False),
+        )
+        assert ro_resp.status_code == 403
+
+        # 3. Create new project folder & register as writable root
+        create_resp = client.post(
+            "/agent/workspaces/open",
+            json={"path": str(parent_dir), "create_name": "beta_service"},
+            headers=_signed_headers("POST", "/agent/workspaces/open", can_write=True),
+        )
+        assert create_resp.status_code == 200
+        created_data = create_resp.json()
+        assert created_data["ok"] is True
+        assert created_data["created"] is True
+        assert created_data["name"] == "beta_service"
+        assert (parent_dir / "beta_service").is_dir()
+
+        # Registered root is immediately usable in /agent/files/roots
+        roots_resp = client.get(
+            "/agent/files/roots",
+            headers=_signed_headers("GET", "/agent/files/roots"),
+        )
+        assert roots_resp.status_code == 200
+        assert any(r["id"] == created_data["root_id"] and not r["readonly"] for r in roots_resp.json())
+
+        # 4. Reject invalid folder name traversal
+        bad_resp = client.post(
+            "/agent/workspaces/open",
+            json={"path": str(parent_dir), "create_name": "../escape"},
+            headers=_signed_headers("POST", "/agent/workspaces/open", can_write=True),
+        )
+        assert bad_resp.status_code == 400
+
+
+def test_session_referenced_file_content_allows_only_referenced_nonsensitive(
+    tmp_agent_env: dict, tmp_path: Path
+) -> None:
+    brain_dir: Path = tmp_agent_env["brain_dir"]
+    sid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2"
+
+    outside_dir = tmp_path / "outside_skills"
+    outside_dir.mkdir()
+    ref_file = outside_dir / "SKILL.md"
+    ref_file.write_text("# My Custom Skill\nLine 2\n", encoding="utf-8")
+    unref_file = outside_dir / "unreferenced.md"
+    unref_file.write_text("secret note\n", encoding="utf-8")
+    sensitive_dir = outside_dir / ".ssh"
+    sensitive_dir.mkdir()
+    sensitive_file = sensitive_dir / "id_rsa"
+    sensitive_file.write_text("PRIVATE KEY", encoding="utf-8")
+
+    write_transcript_step(
+        brain_dir,
+        sid,
+        {
+            "step_index": 1,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "content": f"已更新 [SKILL.md]({ref_file.resolve().as_uri()}#L1-L2)",
+            "tool_calls": [
+                {"name": "read_file", "args": {"Path": str(sensitive_file.resolve())}},
+            ],
+        },
+    )
+
+    app = create_agent_app(
+        tmp_agent_env["config"],
+        provider=tmp_agent_env["provider"],
+        registry=tmp_agent_env["registry"],
+    )
+    with TestClient(app) as client:
+        # 1. Referenced non-sensitive file outside workspace is readable via session-content
+        ok_resp = client.get(
+            "/agent/files/session-content",
+            params={"session_id": sid, "path": str(ref_file)},
+            headers=_signed_headers("GET", "/agent/files/session-content"),
+        )
+        assert ok_resp.status_code == 200
+        data = ok_resp.json()
+        assert data["root_id"] == "__session__"
+        assert "My Custom Skill" in data["content"]
+
+        # 2. Unreferenced file outside workspace is still rejected
+        deny_resp = client.get(
+            "/agent/files/session-content",
+            params={"session_id": sid, "path": str(unref_file)},
+            headers=_signed_headers("GET", "/agent/files/session-content"),
+        )
+        assert deny_resp.status_code == 403
+
+        # 3. Sensitive file is always rejected even if mentioned in transcript
+        sens_resp = client.get(
+            "/agent/files/session-content",
+            params={"session_id": sid, "path": str(sensitive_file)},
+            headers=_signed_headers("GET", "/agent/files/session-content"),
+        )
+        assert sens_resp.status_code == 403
+
+
+def test_receive_node_file_transfer_writes_and_deduplicates(tmp_agent_env: dict) -> None:
+    scratch_dir: Path = tmp_agent_env["scratch_dir"]
+    app = create_agent_app(
+        tmp_agent_env["config"],
+        provider=tmp_agent_env["provider"],
+        registry=tmp_agent_env["registry"],
+    )
+    with TestClient(app) as client:
+        # 1. Read-only caller rejected
+        ro_resp = client.post(
+            "/agent/files/receive-transfer",
+            params={"root_id": "scratch", "sub_path": "inbox", "filename": "demo.txt"},
+            content=b"hello transfer",
+            headers=_signed_headers("POST", "/agent/files/receive-transfer", can_write=False),
+        )
+        assert ro_resp.status_code == 403
+
+        # 2. First transfer writes atomically into inbox/demo.txt
+        resp1 = client.post(
+            "/agent/files/receive-transfer",
+            params={"root_id": "scratch", "sub_path": "inbox", "filename": "demo.txt"},
+            content=b"hello transfer 1",
+            headers=_signed_headers("POST", "/agent/files/receive-transfer", can_write=True),
+        )
+        assert resp1.status_code == 200
+        d1 = resp1.json()
+        assert d1["path"] == "inbox/demo.txt"
+        assert (scratch_dir / "inbox" / "demo.txt").read_bytes() == b"hello transfer 1"
+
+        # 3. Second transfer without overwrite deduplicates to demo (1).txt
+        resp2 = client.post(
+            "/agent/files/receive-transfer",
+            params={"root_id": "scratch", "sub_path": "inbox", "filename": "demo.txt"},
+            content=b"hello transfer 2",
+            headers=_signed_headers("POST", "/agent/files/receive-transfer", can_write=True),
+        )
+        assert resp2.status_code == 200
+        d2 = resp2.json()
+        assert d2["path"] == "inbox/demo (1).txt"
+        assert (scratch_dir / "inbox" / "demo (1).txt").read_bytes() == b"hello transfer 2"

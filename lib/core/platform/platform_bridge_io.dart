@@ -98,7 +98,7 @@ Future<({bool ok, bool cancelled, String? error})> implDownloadUrlToLocalFile({
         receiveTimeout: const Duration(seconds: 180),
         followRedirects: true,
         maxRedirects: 8,
-        headers: const {'User-Agent': 'agy-remote-android-updater'},
+        headers: const {'User-Agent': 'tetrasync-android-updater'},
       ),
     );
     await dio.download(
@@ -118,9 +118,33 @@ Future<({bool ok, bool cancelled, String? error})> implDownloadUrlToLocalFile({
     if (CancelToken.isCancel(e)) {
       return (ok: false, cancelled: true, error: null);
     }
-    return (ok: false, cancelled: false, error: e.message ?? '安装包下载失败');
+    return (ok: false, cancelled: false, error: _formatDownloadDioError(e));
   } catch (e) {
     await implDeleteLocalFile(tmpPath);
     return (ok: false, cancelled: false, error: '安装包下载失败: $e');
+  }
+}
+
+String _formatDownloadDioError(DioException e) {
+  final code = e.response?.statusCode;
+  if (code == 403) {
+    return '下载授权链接已过期或被拒绝 (HTTP 403)，请点击「检查更新」刷新后重试';
+  }
+  if (code == 404) {
+    return '未找到对应版本的安装包文件 (HTTP 404)';
+  }
+  if (code != null) {
+    return '下载安装包失败：服务器返回 HTTP $code';
+  }
+  switch (e.type) {
+    case DioExceptionType.connectionTimeout:
+    case DioExceptionType.sendTimeout:
+    case DioExceptionType.receiveTimeout:
+      return '下载连接超时，请检查网络后重试';
+    case DioExceptionType.connectionError:
+      return '网络连接中断，请检查网络后重试';
+    default:
+      final msg = (e.message ?? '').trim();
+      return msg.isNotEmpty ? '安装包下载失败：$msg' : '安装包下载失败';
   }
 }

@@ -124,14 +124,32 @@ def parse_project_name_and_path(ws_uris: str | None) -> tuple[str | None, str | 
     return None, None
 
 
+def _decode_nested_json_values(args: dict[str, Any]) -> dict[str, Any]:
+    """Decode JSON-encoded list/dict string values (e.g. ask_question.questions) emitted by Antigravity."""
+    decoded: dict[str, Any] = {}
+    for k, v in args.items():
+        if isinstance(v, str):
+            s = v.strip()
+            if (s.startswith("[") and s.endswith("]")) or (s.startswith("{") and s.endswith("}")):
+                try:
+                    parsed = json.loads(s)
+                    if isinstance(parsed, (list, dict)):
+                        decoded[k] = parsed
+                        continue
+                except Exception:
+                    pass
+        decoded[k] = v
+    return decoded
+
+
 def _normalize_tool_args(raw_args: Any) -> dict[str, Any]:
     if isinstance(raw_args, dict):
-        return raw_args
+        return _decode_nested_json_values(raw_args)
     if isinstance(raw_args, str):
         try:
             parsed = json.loads(raw_args)
             if isinstance(parsed, dict):
-                return parsed
+                return _decode_nested_json_values(parsed)
         except Exception:
             return {"raw": raw_args}
     return {}

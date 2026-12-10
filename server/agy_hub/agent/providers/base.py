@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from agy_hub.agent.config import AgentConfig
-from agy_hub.common.sandbox import RootRegistry, SandboxError
+from agy_hub.common.sandbox import RootRegistry, SandboxError, strip_file_uri
 from agy_hub.common.schemas import (
     ActionAckResponse,
     ApprovalDecisionRequest,
@@ -137,6 +137,26 @@ class BaseEngineProvider(ABC):
         if "scratch" not in {r.id for r in self.registry.list_roots()}:
             try:
                 self.registry.register_root("scratch", self.default_workspace, name="scratch")
+            except SandboxError:
+                pass
+        existing_ids = {r.id for r in self.registry.list_roots()}
+        home_dir = Path.home()
+        agy_custom_dirs = [
+            ("agy_skills", home_dir / ".gemini" / "config" / "skills", "Skills (配置)"),
+            ("agy_rules", home_dir / ".gemini" / "config" / "rules", "Rules (规则)"),
+            (
+                "agy_builtin_skills",
+                home_dir / ".gemini" / "antigravity" / "builtin" / "skills",
+                "Builtin Skills",
+            ),
+        ]
+        for rid, dir_path, label in agy_custom_dirs:
+            if rid in existing_ids:
+                continue
+            try:
+                if dir_path.exists() and dir_path.is_dir():
+                    self.registry.register_root(rid, dir_path, name=label, readonly=False)
+                    existing_ids.add(rid)
             except SandboxError:
                 pass
         self.sync_workspace_roots_sync()
@@ -1723,3 +1743,48 @@ class BaseEngineProvider(ABC):
                 await self.archive_session(temp_sid, purge_disk=True)
             except Exception as exc:
                 logger.debug("Failed to purge temporary /btw session %s: %s", temp_sid, exc)
+
+    _FILE_LINK_RE = re.compile(r"file:///[^\s\)\]>\"'`]+", re.IGNORECASE)
+    _PATH_ARG_KEYS = (
+        "Path",
+        "path",
+        "TargetFile",
+        "target_file",
+        "FilePath",
+        "file_path",
+        "AbsolutePath",
+        "absolute_path",
+        "ScriptPath",
+        "script_path",
+    )
+
+    async def collect_session_referenced_paths(self, session_id: str) -> set[str]:
+        """Collect normalized absolute file paths referenced in the given session."""
+        sid = self.validate_session_id(session_id)
+        msg_resp = await self.get_session_messages(sid, limit=400)
+        candidates: list[str] = []
+        for step in msg_resp.messages:
+            if step.content:
+                for m in self._FILE_LINK_RE.finditer(step.content):
+                    candidates.append(m.group(0))
+            for tc in step.tool_calls:
+                args = tc.args if isinstance(tc.args, dict) else {}
+                for k in self._PATH_ARG_KEYS:
+                    val = args.get(k)
+                    if isinstance(val, str) and val.strip():
+                        candidates.append(val.strip())
+
+        resolved_norms: set[str] = set()
+        for raw in candidates:
+            try:
+                cleaned = strip_file_uri(raw)
+                if not cleaned:
+                    continue
+                p = Path(os.path.expanduser(cleaned))
+                if not p.is_absolute():
+                    continue
+                resolved = p.resolve()
+                resolved_norms.add(os.path.normcase(str(resolved)))
+            except Exception:
+                continue
+        return resolved_norms

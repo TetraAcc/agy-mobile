@@ -7,6 +7,8 @@ import '../../core/network/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/utils/file_utils.dart';
+import '../../core/widgets/app_top_toast.dart';
+import '../../core/widgets/selection_quote_area.dart';
 import '../../models/models.dart';
 import 'web_embed_frame.dart';
 
@@ -30,6 +32,7 @@ class FileViewerSheet extends StatefulWidget {
   final VoidCallback? onOpenExternal;
   final Future<FileSaveResult> Function(String content, double? expectedMtime)? onSave;
   final ValueChanged<String>? onInsertReference;
+  final QuoteDraftCallback? onAddQuote;
 
   const FileViewerSheet({
     super.key,
@@ -52,6 +55,7 @@ class FileViewerSheet extends StatefulWidget {
     this.onOpenExternal,
     this.onSave,
     this.onInsertReference,
+    this.onAddQuote,
   });
 
   static void show(
@@ -71,6 +75,7 @@ class FileViewerSheet extends StatefulWidget {
     int? highlightEndLine,
     Future<FileSaveResult> Function(String content, double? expectedMtime)? onSave,
     ValueChanged<String>? onInsertReference,
+    QuoteDraftCallback? onAddQuote,
     VoidCallback? onOpenExternal,
     required void Function(String path) onDownloadFallback,
   }) {
@@ -78,17 +83,11 @@ class FileViewerSheet extends StatefulWidget {
     final hasPdfEmbed = pdfEmbedUrl != null && pdfEmbedUrl.isNotEmpty;
 
     if (!isOfficePreview && !hasPdfEmbed && (content.contains('\x00') || FileUtils.isBinaryFile(name))) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('📦 文件 [$name] 为二进制文件，已自动转为下载通道'),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 3),
-          action: SnackBarAction(
-            label: '立即下载',
-            textColor: Colors.cyanAccent,
-            onPressed: () => onDownloadFallback(path),
-          ),
-        ),
+      AppTopToast.show(
+        context,
+        '文件 [$name] 为二进制文件，已转为下载通道',
+        actionLabel: '立即下载',
+        onAction: () => onDownloadFallback(path),
       );
       onDownloadFallback(path);
       return;
@@ -98,7 +97,7 @@ class FileViewerSheet extends StatefulWidget {
       context: context,
       isScrollControlled: true,
       constraints: const BoxConstraints(maxWidth: 1080.0),
-      backgroundColor: isDark ? const Color(0xFF111113) : Colors.white,
+      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -120,6 +119,7 @@ class FileViewerSheet extends StatefulWidget {
         onOpenExternal: onOpenExternal,
         onSave: onSave,
         onInsertReference: onInsertReference,
+        onAddQuote: onAddQuote,
       ),
     );
   }
@@ -241,9 +241,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
         _isEditing = false;
         _isSaving = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已保存 ${widget.name}'), duration: const Duration(seconds: 2)),
-      );
+      AppTopToast.show(context, '已保存 ${widget.name}');
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -397,7 +395,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
             label: Text(_isSaving ? '保存中' : '保存', style: const TextStyle(fontSize: 12)),
             style: ElevatedButton.styleFrom(
               backgroundColor: primary,
-              foregroundColor: AppColors.accentForeground(isDark),
+              foregroundColor: AppColors.accentForeground(isDark, primary),
               elevation: 0,
               visualDensity: VisualDensity.compact,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -422,8 +420,10 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
               padding: compact ? EdgeInsets.zero : null,
               onPressed: () {
                 Clipboard.setData(ClipboardData(text: _content));
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已复制到剪贴板')),
+                AppTopToast.show(
+                  context,
+                  '已复制到剪贴板',
+                  duration: const Duration(milliseconds: 1600),
                 );
               },
             ),
@@ -493,37 +493,42 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
                     : (_isMarkdownMode
                         ? SingleChildScrollView(
                             padding: const EdgeInsets.all(16),
-                            child: MarkdownBody(
-                              data: _content,
-                              selectable: true,
-                              extensionSet: md.ExtensionSet.gitHubWeb,
-                              styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-                                p: TextStyle(
-                                  fontSize: 13.5,
-                                  height: 1.68,
-                                  color: textPrimary,
+                            child: SelectionQuoteArea(
+                              sourceLabel: widget.name,
+                              isDark: isDark,
+                              onAddQuote: widget.onAddQuote,
+                              child: MarkdownBody(
+                                data: _content,
+                                selectable: false,
+                                extensionSet: md.ExtensionSet.gitHubWeb,
+                                styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+                                  p: TextStyle(
+                                    fontSize: 13.5,
+                                    height: 1.68,
+                                    color: textPrimary,
+                                  ),
+                                  code: TextStyle(
+                                    fontFamily: AppFonts.codeFontFamily,
+                      fontFamilyFallback: AppFonts.codeFallbacks,
+                                    fontSize: 12.5,
+                                    backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
+                                  ),
+                                  tableHead: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12.5,
+                                    color: textPrimary,
+                                  ),
+                                  tableBody: TextStyle(
+                                    fontSize: 12.5,
+                                    color: textSecondary,
+                                  ),
+                                  tableBorder: TableBorder.all(
+                                    color: borderColor,
+                                    width: 0.8,
+                                  ),
+                                  tableCellsPadding:
+                                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                 ),
-                                code: TextStyle(
-                                  fontFamily: AppFonts.codeFontFamily,
-                    fontFamilyFallback: AppFonts.codeFallbacks,
-                                  fontSize: 12.5,
-                                  backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
-                                ),
-                                tableHead: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12.5,
-                                  color: textPrimary,
-                                ),
-                                tableBody: TextStyle(
-                                  fontSize: 12.5,
-                                  color: textSecondary,
-                                ),
-                                tableBorder: TableBorder.all(
-                                  color: borderColor,
-                                  width: 0.8,
-                                ),
-                                tableCellsPadding:
-                                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                               ),
                             ),
                           )
@@ -533,92 +538,101 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
                               scrollDirection: Axis.horizontal,
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                                child: (hlStart != null)
-                                    ? Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          for (int i = 0; i < lines.length; i++)
-                                            Builder(
-                                              builder: (_) {
-                                                final lineNo = i + 1;
-                                                final isHl =
-                                                    lineNo >= hlStart && lineNo <= (hlEnd ?? hlStart);
-                                                return Container(
-                                                  color: isHl
-                                                      ? primary.withValues(alpha: isDark ? 0.20 : 0.12)
-                                                      : Colors.transparent,
-                                                  padding: const EdgeInsets.symmetric(
-                                                      horizontal: 4, vertical: 0.5),
-                                                  child: Row(
-                                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                                    children: [
-                                                      SizedBox(
-                                                        width: 40,
-                                                        child: Text(
-                                                          '$lineNo',
-                                                          textAlign: TextAlign.right,
+                                child: SelectionQuoteArea(
+                                  sourceLabel: widget.name,
+                                  isDark: isDark,
+                                  onAddQuote: widget.onAddQuote,
+                                  child: (hlStart != null)
+                                      ? Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            for (int i = 0; i < lines.length; i++)
+                                              Builder(
+                                                builder: (_) {
+                                                  final lineNo = i + 1;
+                                                  final isHl =
+                                                      lineNo >= hlStart && lineNo <= (hlEnd ?? hlStart);
+                                                  return Container(
+                                                    color: isHl
+                                                        ? primary.withValues(alpha: isDark ? 0.20 : 0.12)
+                                                        : Colors.transparent,
+                                                    padding: const EdgeInsets.symmetric(
+                                                        horizontal: 4, vertical: 0.5),
+                                                    child: Row(
+                                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                                      children: [
+                                                        SelectionContainer.disabled(
+                                                          child: SizedBox(
+                                                            width: 40,
+                                                            child: Text(
+                                                              '$lineNo',
+                                                              textAlign: TextAlign.right,
+                                                              style: TextStyle(
+                                                                fontFamily: AppFonts.codeFontFamily,
+                      fontFamilyFallback: AppFonts.codeFallbacks,
+                                                                fontSize: 12,
+                                                                fontWeight: isHl
+                                                                    ? FontWeight.bold
+                                                                    : FontWeight.normal,
+                                                                color: isHl ? primary : textTertiary,
+                                                                height: 1.5,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        const SizedBox(width: 12),
+                                                        Text(
+                                                          lines[i].isEmpty ? ' ' : lines[i],
                                                           style: TextStyle(
                                                             fontFamily: AppFonts.codeFontFamily,
-                    fontFamilyFallback: AppFonts.codeFallbacks,
-                                                            fontSize: 12,
-                                                            fontWeight: isHl
-                                                                ? FontWeight.bold
-                                                                : FontWeight.normal,
-                                                            color: isHl ? primary : textTertiary,
+                      fontFamilyFallback: AppFonts.codeFallbacks,
+                                                            fontSize: 12.5,
+                                                            color: textPrimary,
                                                             height: 1.5,
                                                           ),
                                                         ),
+                                                      ],
+                                                    ),
+                                                  );
+                                                },
+                                              ),
+                                          ],
+                                        )
+                                      : Row(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            SelectionContainer.disabled(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.end,
+                                                children: [
+                                                  for (int i = 1; i <= lines.length; i++)
+                                                    Text(
+                                                      '$i  ',
+                                                      style: TextStyle(
+                                                        fontFamily: AppFonts.codeFontFamily,
+                      fontFamilyFallback: AppFonts.codeFallbacks,
+                                                        fontSize: 12,
+                                                        color: textTertiary,
+                                                        height: 1.5,
                                                       ),
-                                                      const SizedBox(width: 12),
-                                                      SelectableText(
-                                                        lines[i].isEmpty ? ' ' : lines[i],
-                                                        style: TextStyle(
-                                                          fontFamily: AppFonts.codeFontFamily,
-                    fontFamilyFallback: AppFonts.codeFallbacks,
-                                                          fontSize: 12.5,
-                                                          color: textPrimary,
-                                                          height: 1.5,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                );
-                                              },
+                                                    ),
+                                                ],
+                                              ),
                                             ),
-                                        ],
-                                      )
-                                    : Row(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Column(
-                                            crossAxisAlignment: CrossAxisAlignment.end,
-                                            children: [
-                                              for (int i = 1; i <= lines.length; i++)
-                                                Text(
-                                                  '$i  ',
-                                                  style: TextStyle(
-                                                    fontFamily: AppFonts.codeFontFamily,
-                    fontFamilyFallback: AppFonts.codeFallbacks,
-                                                    fontSize: 12,
-                                                    color: textTertiary,
-                                                    height: 1.5,
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                          const SizedBox(width: 6),
-                                          SelectableText(
-                                            _content,
-                                            style: TextStyle(
-                                              fontFamily: AppFonts.codeFontFamily,
-                    fontFamilyFallback: AppFonts.codeFallbacks,
-                                              fontSize: 12.5,
-                                              color: textPrimary,
-                                              height: 1.5,
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              _content,
+                                              style: TextStyle(
+                                                fontFamily: AppFonts.codeFontFamily,
+                      fontFamilyFallback: AppFonts.codeFallbacks,
+                                                fontSize: 12.5,
+                                                color: textPrimary,
+                                                height: 1.5,
+                                              ),
                                             ),
-                                          ),
-                                        ],
-                                      ),
+                                          ],
+                                        ),
+                                ),
                               ),
                             ),
                           )))),

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/quick_commands_prefs.dart';
 import '../../core/config/responsive_layout.dart';
+import '../../core/widgets/app_top_toast.dart';
 
 class QuickCommandsSheet extends ConsumerWidget {
   final bool isDark;
@@ -174,16 +175,14 @@ class QuickCommandsSheet extends ConsumerWidget {
                                       visualDensity: VisualDensity.compact,
                                       icon: Icon(Icons.send_rounded, size: 17, color: primary),
                                       onPressed: () async {
-                                        final messenger = ScaffoldMessenger.maybeOf(context);
+                                        final rootOverlayCtx =
+                                            Overlay.maybeOf(context, rootOverlay: true)?.context;
                                         Navigator.pop(context);
                                         final err = await onSendPrompt(item.prompt);
-                                        if (err != null) {
-                                          messenger?.showSnackBar(
-                                            SnackBar(
-                                              content: Text(err),
-                                              backgroundColor: Colors.redAccent.shade700,
-                                            ),
-                                          );
+                                        if (err != null &&
+                                            rootOverlayCtx != null &&
+                                            rootOverlayCtx.mounted) {
+                                          AppTopToast.show(rootOverlayCtx, err, isError: true);
                                         }
                                       },
                                     ),

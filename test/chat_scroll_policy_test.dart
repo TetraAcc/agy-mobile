@@ -1,4 +1,5 @@
 import 'package:agy_remote/features/chat/chat_scroll_policy.dart';
+import 'package:agy_remote/features/chat/prompt_jump_rail.dart';
 import 'package:agy_remote/features/hub/home_screen.dart';
 import 'package:agy_remote/features/hub/hub_controller.dart';
 import 'package:agy_remote/models/models.dart';
@@ -476,6 +477,138 @@ void main() {
 
       expect(controller.position.pixels, closeTo(180, 2.0));
       await tester.pump(const Duration(seconds: 2));
+    });
+
+    testWidgets('手机端长会话含大量折叠步骤与高差回复时，滑动 PromptJumpRail 松手能精准跨屏定位到目标消息', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      var step = 1;
+      final msgs = <AgentMessage>[
+        _makeUserMsg(step++, '【第一轮锚点提问】'),
+        _makeAiMsg(step++, '第一轮简短回复'),
+        _makeUserMsg(step++, '【第二轮关键锚点】'),
+        _makeAiMsg(step++, '第二轮简短回复'),
+      ];
+      // 后面 4 轮每轮塞入 12 个中间折叠步骤 + 超长最终回复，严重扭曲 msgIdx 与像素高度比例
+      for (var turn = 3; turn <= 6; turn++) {
+        msgs.add(_makeUserMsg(step++, '第 $turn 轮复杂指令'));
+        for (var k = 0; k < 12; k++) {
+          msgs.add(
+            _makeAiMsg(
+              step++,
+              '',
+              toolCalls: [
+                ToolCallItem(name: 'read_file', args: {'path': 'file_${turn}_$k.dart'}),
+              ],
+            ),
+          );
+        }
+        msgs.add(_makeAiMsg(step++, makeLongText('第 $turn 轮超长总结', lines: 70)));
+      }
+
+      final fakeHub = _FakeHubController(
+        HubState(
+          nodes: const [testNode],
+          selectedNodeId: 'node-1',
+          activeSessionId: 'sess-rail',
+          activeSessionTitle: '定位条跨屏测试',
+          messages: msgs,
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [hubControllerProvider.overrideWith(() => fakeHub)],
+          child: const MaterialApp(home: HomeScreen(user: testUser)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 初始在会话最底部，前两轮早已滚出视口被 ListView 卸载
+      expect(find.text('【第二轮关键锚点】'), findsNothing);
+      expect(find.byType(PromptJumpRail), findsOneWidget);
+
+      // 找到右侧轨道底部圆点位置，模拟右手拇指带弧度（左偏 80px，旧版 >64px 会误取消）向上滑到第 2 个圆点
+      final railFinder = find.byType(PromptJumpRail);
+      final railRect = tester.getRect(railFinder);
+      final startPos = Offset(railRect.right - 14, railRect.center.dy + 36);
+
+      final gesture = await tester.startGesture(startPos);
+      await tester.pump(const Duration(milliseconds: 32));
+      // 向上滑向顶部第 1~2 个圆点，同时模拟大拇指向左偏移 80px
+      await gesture.moveTo(Offset(railRect.right - 94, railRect.center.dy - 36));
+      await tester.pump(const Duration(milliseconds: 32));
+
+      // 滑动中预览卡片已显示，且未被误判为取消
+      expect(find.textContaining('左滑已取消跳转'), findsNothing);
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      // 松手后跨屏二分逼近成功将顶部区域的目标提问滚入视口！
+      final landedTop = find.text('【第一轮锚点提问】').evaluate().isNotEmpty ||
+          find.text('【第二轮关键锚点】').evaluate().isNotEmpty;
+      expect(landedTop, isTrue);
+      await tester.pump(const Duration(seconds: 2));
+    });
+
+    testWidgets('手机端底部终端浮层收起后能完整播放下滑动画并进入 Offstage 不残留遮挡', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final fakeHub = _FakeHubController(
+        HubState(
+          nodes: const [testNode],
+          selectedNodeId: 'node-1',
+          activeSessionId: 'sess-term-hide',
+          activeSessionTitle: '终端收起测试',
+          messages: [_makeUserMsg(1, 'hello'), _makeAiMsg(2, 'world')],
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [hubControllerProvider.overrideWith(() => fakeHub)],
+          child: const MaterialApp(home: HomeScreen(user: testUser)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 点击顶栏终端图标展开手机端底部终端浮层
+      await tester.tap(find.byIcon(Icons.terminal_rounded).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 260));
+
+      final offstageFinder = find.byKey(const ValueKey('mobile_terminal_offstage'), skipOffstage: false);
+      expect(offstageFinder, findsOneWidget);
+      expect(tester.widget<Offstage>(offstageFinder).offstage, isFalse);
+
+      // 点击上方半透明遮罩收起终端（保活后台会话）
+      await tester.tapAt(const Offset(40, 100));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 260));
+
+      // 动画结束后必须切入 Offstage(offstage: true)，绝不残留在屏幕底部占据视觉空间
+      expect(tester.widget<Offstage>(offstageFinder).offstage, isTrue);
+
+      // 再次点击顶栏终端图标可重新平滑唤出
+      await tester.tap(find.byIcon(Icons.terminal_rounded).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 260));
+      expect(tester.widget<Offstage>(offstageFinder).offstage, isFalse);
+
+      // 卸载前关闭终端释放内部重连定时器
+      await tester.tap(find.byIcon(Icons.power_settings_new_rounded));
+      await tester.pump(const Duration(seconds: 4));
     });
   });
 }

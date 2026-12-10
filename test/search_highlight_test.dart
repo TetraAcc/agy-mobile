@@ -116,9 +116,12 @@ void main() {
       expect(
         find.byWidgetPredicate(
           (w) =>
-              w is SelectableText &&
-              w.textSpan != null &&
-              w.textSpan!.toPlainText().contains('思考里也提到了 Mistral 推理显存。'),
+              (w is SelectableText &&
+                  w.textSpan != null &&
+                  w.textSpan!.toPlainText().contains('思考里也提到了 Mistral 推理显存。')) ||
+              (w is Text &&
+                  w.textSpan != null &&
+                  w.textSpan!.toPlainText().contains('思考里也提到了 Mistral 推理显存。')),
         ),
         findsOneWidget,
       );
@@ -147,6 +150,80 @@ void main() {
         return false;
       });
       expect(highlightedWidgets, findsAtLeastNWidgets(2));
+    });
+
+    testWidgets('代码块命中搜索时同时保留语法高亮配色与关键词背景高亮', (tester) async {
+      const msg = AgentMessage(
+        stepIndex: 4,
+        source: 'MODEL',
+        msgType: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        content: '```python\ndef run_mistral(count):\n    return count + 1\n```',
+        thinking: '',
+        toolCalls: [],
+        timestamp: '',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: MessageCard(
+                msg: msg,
+                isDark: true,
+                searchQuery: 'mistral',
+                isFocusedSearchMatch: true,
+                resolveMediaUrl: (p) => p,
+                onDownloadFile: (_, {filename}) {},
+                onOpenUrl: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final targetBg = SearchHighlightColors.background(isDark: true, isFocused: true);
+      TextSpan? codeRootSpan;
+      for (final widget in tester.allWidgets) {
+        if (widget is SelectableText &&
+            widget.textSpan != null &&
+            widget.textSpan!.toPlainText().contains('def run_mistral')) {
+          codeRootSpan = widget.textSpan;
+          break;
+        }
+        if (widget is Text &&
+            widget.textSpan is TextSpan &&
+            widget.textSpan!.toPlainText().contains('def run_mistral')) {
+          codeRootSpan = widget.textSpan! as TextSpan;
+          break;
+        }
+      }
+      expect(codeRootSpan, isNotNull);
+
+      var foundSearchHighlight = false;
+      var foundDistinctSyntaxColor = false;
+      final rootColor = codeRootSpan!.style?.color;
+      void walk(InlineSpan span) {
+        if (span is TextSpan) {
+          if (span.style?.backgroundColor == targetBg && span.text == 'mistral') {
+            foundSearchHighlight = true;
+          } else if (span.style?.backgroundColor == null &&
+              span.style?.color != null &&
+              span.style?.color != rootColor) {
+            foundDistinctSyntaxColor = true;
+          }
+          if (span.children != null) {
+            for (final child in span.children!) {
+              walk(child);
+            }
+          }
+        }
+      }
+
+      walk(codeRootSpan);
+      expect(foundSearchHighlight, isTrue);
+      expect(foundDistinctSyntaxColor, isTrue);
     });
   });
 }

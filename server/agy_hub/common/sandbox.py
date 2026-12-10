@@ -134,6 +134,51 @@ def _is_within_root(target: Path, root: Path) -> bool:
         return False
 
 
+def read_text_file_from_path(
+    target: Path,
+    *,
+    root_id: str,
+    display_path: str,
+    max_lines: int = 2000,
+    max_bytes: int = 262144,
+) -> FileContentResponse:
+    """Read a validated text file with line/byte caps and binary detection."""
+    if is_sensitive_path(target):
+        raise SandboxError("Access to sensitive credentials or configuration is forbidden")
+    if not target.exists() or not target.is_file():
+        raise SandboxError("File does not exist", status_code=404)
+    if is_binary_file(target):
+        raise BinaryFileError("Binary file cannot be displayed as text; please download it instead")
+
+    size = target.stat().st_size
+    lines: list[str] = []
+    truncated = False
+    read_bytes = 0
+    with open(target, "r", encoding="utf-8", errors="replace") as f:
+        for idx, line in enumerate(f):
+            if idx >= max_lines or read_bytes >= max_bytes:
+                truncated = True
+                break
+            lines.append(line)
+            read_bytes += len(line.encode("utf-8", errors="replace"))
+
+    total_lines = len(lines)
+    if truncated:
+        with open(target, "r", encoding="utf-8", errors="replace") as f:
+            total_lines = sum(1 for _ in f)
+
+    return FileContentResponse(
+        root_id=root_id,
+        path=display_path,
+        name=target.name,
+        content="".join(lines),
+        total_lines=total_lines,
+        truncated=truncated,
+        size=size,
+        mtime=target.stat().st_mtime,
+    )
+
+
 class RootRegistry:
     """Strict allowlist registry mapping root_id -> resolved directory Path."""
 
@@ -160,8 +205,8 @@ class RootRegistry:
         self._client_paths[root_id] = str(abs_path)
         return resolved
 
-    def register_workspace(self, workspace_path: str | Path) -> str | None:
-        """Register an existing workspace path discovered from trusted local DB."""
+    def register_workspace(self, workspace_path: str | Path, *, readonly: bool = True) -> str | None:
+        """Register an existing workspace path discovered from trusted local DB or user selection."""
         if not workspace_path:
             return None
         try:
@@ -173,12 +218,14 @@ class RootRegistry:
             if is_sensitive_path(resolved) or is_sensitive_path(abs_path):
                 return None
             norm = os.path.normcase(str(resolved))
-            for rid, (_, existing_path, _) in self._roots.items():
+            for rid, (existing_name, existing_path, existing_ro) in self._roots.items():
                 if os.path.normcase(str(existing_path)) == norm:
+                    if existing_ro and not readonly:
+                        self._roots[rid] = (existing_name, existing_path, False)
                     return rid
             root_id = "ws_" + hashlib.sha1(norm.encode("utf-8")).hexdigest()[:12]
             display = abs_path.name or str(abs_path).rstrip("\\/") or resolved.name or str(resolved).rstrip("\\/")
-            self._roots[root_id] = (display, resolved, True)
+            self._roots[root_id] = (display, resolved, readonly)
             self._client_paths[root_id] = str(abs_path)
             return root_id
         except Exception:
@@ -297,40 +344,14 @@ class RootRegistry:
         max_bytes: int = 262144,
     ) -> FileContentResponse:
         target = self.resolve_in_root(root_id, rel_path)
-        if not target.exists() or not target.is_file():
-            raise SandboxError("File does not exist", status_code=404)
-        if is_binary_file(target):
-            raise BinaryFileError("Binary file cannot be displayed as text; please download it instead")
-
-        size = target.stat().st_size
-        lines: list[str] = []
-        truncated = False
-        read_bytes = 0
-        with open(target, "r", encoding="utf-8", errors="replace") as f:
-            for idx, line in enumerate(f):
-                if idx >= max_lines or read_bytes >= max_bytes:
-                    truncated = True
-                    break
-                lines.append(line)
-                read_bytes += len(line.encode("utf-8", errors="replace"))
-
-        total_lines = len(lines)
-        if truncated:
-            # Count remaining lines cheaply up to a sane cap or exact count
-            with open(target, "r", encoding="utf-8", errors="replace") as f:
-                total_lines = sum(1 for _ in f)
-
         _, root_path, _ = self.get_root(root_id)
         norm_rel = os.path.relpath(target, root_path).replace("\\", "/")
-        return FileContentResponse(
+        return read_text_file_from_path(
+            target,
             root_id=root_id,
-            path=norm_rel,
-            name=target.name,
-            content="".join(lines),
-            total_lines=total_lines,
-            truncated=truncated,
-            size=size,
-            mtime=target.stat().st_mtime,
+            display_path=norm_rel,
+            max_lines=max_lines,
+            max_bytes=max_bytes,
         )
 
     def write_text_file(

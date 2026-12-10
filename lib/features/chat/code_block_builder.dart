@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_highlight/themes/atom-one-dark.dart';
@@ -31,7 +33,45 @@ class CodeBlockWidget extends StatefulWidget {
 }
 
 class _CodeBlockWidgetState extends State<CodeBlockWidget> {
+  static const int _maxAstCacheEntries = 96;
+  static const int _maxCacheableCodeLength = 65536;
+  static const int _collapseLineThreshold = 28;
+  static const double _collapsedMaxHeight = 320.0;
+  static final LinkedHashMap<String, List<Node>?> _parsedAstCache =
+      LinkedHashMap<String, List<Node>?>();
+
   bool _copied = false;
+  bool _expanded = false;
+  Object? _cachedSpanSignature;
+  TextSpan? _cachedSpan;
+
+  static List<Node>? _parseCachedHighlightNodes(String normalizedCode, String lang) {
+    final canCache = normalizedCode.length <= _maxCacheableCodeLength;
+    final cacheKey = '$lang\x00$normalizedCode';
+    if (canCache && _parsedAstCache.containsKey(cacheKey)) {
+      final hit = _parsedAstCache.remove(cacheKey);
+      _parsedAstCache[cacheKey] = hit;
+      return hit;
+    }
+    List<Node>? parsed;
+    try {
+      final result = highlight.parse(
+        normalizedCode,
+        language: lang.isEmpty ? null : lang,
+        autoDetection: lang.isEmpty,
+      );
+      parsed = result.nodes;
+    } catch (_) {
+      parsed = null;
+    }
+    if (canCache) {
+      if (_parsedAstCache.length >= _maxAstCacheEntries) {
+        _parsedAstCache.remove(_parsedAstCache.keys.first);
+      }
+      _parsedAstCache[cacheKey] = parsed;
+    }
+    return parsed;
+  }
 
   void _handleCopy() {
     Clipboard.setData(ClipboardData(text: widget.code));
@@ -87,30 +127,191 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
     return spans;
   }
 
-  TextSpan _buildSelectableHighlightedSpan(TextStyle baseStyle) {
+  void _flattenHighlightLeaves(
+    List<Node> nodes,
+    Map<String, TextStyle> theme,
+    List<({String text, TextStyle? style})> out, [
+    TextStyle? inheritedStyle,
+  ]) {
+    for (final node in nodes) {
+      final nodeStyle = node.className != null ? theme[node.className!] : null;
+      final effectiveStyle = inheritedStyle == null
+          ? nodeStyle
+          : (nodeStyle != null ? inheritedStyle.merge(nodeStyle) : inheritedStyle);
+      if (node.value != null && node.value!.isNotEmpty) {
+        out.add((text: node.value!, style: effectiveStyle));
+      } else if (node.children != null && node.children!.isNotEmpty) {
+        _flattenHighlightLeaves(node.children!, theme, out, effectiveStyle);
+      }
+    }
+  }
+
+  TextSpan _overlaySearchOnSyntaxLeaves({
+    required List<({String text, TextStyle? style})> leaves,
+    required String fullText,
+    required String query,
+    required TextStyle mergedStyle,
+  }) {
+    final lowerText = fullText.toLowerCase();
+    final lowerQuery = query.toLowerCase();
+    final matches = <({int start, int end})>[];
+    var searchCursor = 0;
+    while (true) {
+      final idx = lowerText.indexOf(lowerQuery, searchCursor);
+      if (idx < 0) break;
+      matches.add((start: idx, end: idx + query.length));
+      searchCursor = idx + query.length;
+    }
+    if (matches.isEmpty) {
+      return TextSpan(
+        style: mergedStyle,
+        children: [
+          for (final leaf in leaves) TextSpan(text: leaf.text, style: leaf.style),
+        ],
+      );
+    }
+
+    final highlightBg = SearchHighlightColors.background(
+      isDark: widget.isDark,
+      isFocused: widget.isFocusedMatch,
+    );
+    final highlightFg = SearchHighlightColors.foreground(
+      isDark: widget.isDark,
+      isFocused: widget.isFocusedMatch,
+    );
+    final highlightWeight = widget.isFocusedMatch ? FontWeight.w700 : FontWeight.w600;
+
+    final spans = <TextSpan>[];
+    var globalPos = 0;
+    var matchIdx = 0;
+
+    for (final leaf in leaves) {
+      final leafText = leaf.text;
+      final leafLen = leafText.length;
+      final leafStart = globalPos;
+      final leafEnd = leafStart + leafLen;
+      globalPos = leafEnd;
+
+      while (matchIdx < matches.length && matches[matchIdx].end <= leafStart) {
+        matchIdx++;
+      }
+
+      var localPos = 0;
+      var scanMatchIdx = matchIdx;
+      while (localPos < leafLen && scanMatchIdx < matches.length) {
+        final m = matches[scanMatchIdx];
+        if (m.start >= leafEnd) break;
+        final segStart = (m.start - leafStart).clamp(0, leafLen);
+        final segEnd = (m.end - leafStart).clamp(0, leafLen);
+        if (segStart > localPos) {
+          spans.add(
+            TextSpan(
+              text: leafText.substring(localPos, segStart),
+              style: leaf.style,
+            ),
+          );
+        }
+        if (segEnd > segStart) {
+          final baseLeafStyle = leaf.style ?? mergedStyle;
+          spans.add(
+            TextSpan(
+              text: leafText.substring(segStart, segEnd),
+              style: baseLeafStyle.copyWith(
+                backgroundColor: highlightBg,
+                color: highlightFg,
+                fontWeight: highlightWeight,
+              ),
+            ),
+          );
+        }
+        localPos = segEnd;
+        if (m.end <= leafEnd) {
+          scanMatchIdx++;
+        } else {
+          break;
+        }
+      }
+      if (localPos < leafLen) {
+        spans.add(
+          TextSpan(
+            text: leafText.substring(localPos),
+            style: leaf.style,
+          ),
+        );
+      }
+    }
+
+    return TextSpan(style: mergedStyle, children: spans);
+  }
+
+  TextSpan _buildSelectableHighlightedSpan(TextStyle baseStyle, String trimmedQuery) {
+    final fallbacksSig = (baseStyle.fontFamilyFallback ?? const <String>[]).join(',');
+    final sig = (
+      widget.code,
+      widget.language,
+      widget.isDark,
+      trimmedQuery,
+      widget.isFocusedMatch,
+      baseStyle.fontFamily,
+      fallbacksSig,
+    );
+    if (_cachedSpan != null && _cachedSpanSignature == sig) {
+      return _cachedSpan!;
+    }
+
     final theme = _buildSeamlessHighlightTheme();
     final rootColor = theme['root']?.color ??
         (widget.isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155));
     final mergedStyle = baseStyle.copyWith(color: rootColor);
     final normalizedCode = widget.code.replaceAll('\t', '  ');
-    try {
-      final lang = widget.language.trim().toLowerCase();
-      final result = highlight.parse(
-        normalizedCode,
-        language: lang.isEmpty ? null : lang,
-        autoDetection: lang.isEmpty,
-      );
-      final nodes = result.nodes;
-      if (nodes != null && nodes.isNotEmpty) {
-        return TextSpan(
+    final lang = widget.language.trim().toLowerCase();
+    final nodes = _parseCachedHighlightNodes(normalizedCode, lang);
+    final hasCodeMatch = trimmedQuery.isNotEmpty &&
+        normalizedCode.toLowerCase().contains(trimmedQuery.toLowerCase());
+
+    TextSpan built;
+    if (nodes != null && nodes.isNotEmpty) {
+      if (hasCodeMatch) {
+        final leaves = <({String text, TextStyle? style})>[];
+        _flattenHighlightLeaves(nodes, theme, leaves);
+        final joinedLen = leaves.fold<int>(0, (sum, e) => sum + e.text.length);
+        if (joinedLen == normalizedCode.length) {
+          built = _overlaySearchOnSyntaxLeaves(
+            leaves: leaves,
+            fullText: normalizedCode,
+            query: trimmedQuery,
+            mergedStyle: mergedStyle,
+          );
+        } else {
+          built = buildHighlightedTextSpan(
+            text: normalizedCode,
+            query: trimmedQuery,
+            baseStyle: mergedStyle,
+            isDark: widget.isDark,
+            isFocused: widget.isFocusedMatch,
+          );
+        }
+      } else {
+        built = TextSpan(
           style: mergedStyle,
           children: _convertHighlightNodes(nodes, theme),
         );
       }
-    } catch (_) {
-      // Unknown language fallback: plain selectable text with base style.
+    } else if (hasCodeMatch) {
+      built = buildHighlightedTextSpan(
+        text: normalizedCode,
+        query: trimmedQuery,
+        baseStyle: mergedStyle,
+        isDark: widget.isDark,
+        isFocused: widget.isFocusedMatch,
+      );
+    } else {
+      built = TextSpan(text: normalizedCode, style: mergedStyle);
     }
-    return TextSpan(text: normalizedCode, style: mergedStyle);
+
+    _cachedSpanSignature = sig;
+    _cachedSpan = built;
+    return built;
   }
 
   @override
@@ -120,7 +321,15 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
     final bodyBg = widget.isDark ? AppColors.darkCodeBg : AppColors.lightCodeBg;
     final borderColor = widget.isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final mutedText = widget.isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final tertiaryText = widget.isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
     final statusOk = AppColors.statusGreen(widget.isDark);
+    final primary = Theme.of(context).colorScheme.primary;
+    final lineCount = widget.code.isEmpty ? 0 : ('\n'.allMatches(widget.code).length + 1);
+    final trimmedQuery = widget.highlightQuery.trim();
+    final hasCodeMatch =
+        trimmedQuery.isNotEmpty && widget.code.toLowerCase().contains(trimmedQuery.toLowerCase());
+    final canCollapse = lineCount > _collapseLineThreshold && !hasCodeMatch;
+    final isCollapsed = canCollapse && !_expanded;
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 10),
@@ -133,26 +342,43 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            height: 36,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            decoration: BoxDecoration(
-              color: headerBg,
-              border: Border(bottom: BorderSide(color: borderColor, width: 0.9)),
-            ),
-            child: Row(
+          SelectionContainer.disabled(
+            child: Container(
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: headerBg,
+                border: Border(bottom: BorderSide(color: borderColor, width: 0.9)),
+              ),
+              child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  displayLang,
-                  style: TextStyle(
-                    fontFamily: AppFonts.codeFontFamily,
-                    fontFamilyFallback: AppFonts.codeFallbacks,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: 0.0,
-                    color: mutedText,
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      displayLang,
+                      style: TextStyle(
+                        fontFamily: AppFonts.codeFontFamily,
+                        fontFamilyFallback: AppFonts.codeFallbacks,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 0.0,
+                        color: mutedText,
+                      ),
+                    ),
+                    if (lineCount >= 10)
+                      Text(
+                        ' · $lineCount 行',
+                        style: TextStyle(
+                          fontFamily: AppFonts.codeFontFamily,
+                          fontFamilyFallback: AppFonts.codeFallbacks,
+                          fontSize: 11,
+                          color: tertiaryText,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                  ],
                 ),
                 InkWell(
                   onTap: _handleCopy,
@@ -181,13 +407,11 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
                   ),
                 ),
               ],
+              ),
             ),
           ),
           LayoutBuilder(
             builder: (context, constraints) {
-              final trimmedQuery = widget.highlightQuery.trim();
-              final hasCodeMatch = trimmedQuery.isNotEmpty &&
-                  widget.code.toLowerCase().contains(trimmedQuery.toLowerCase());
               final bodyFallbacks =
                   Theme.of(context).textTheme.bodyMedium?.fontFamilyFallback ?? const <String>[];
               final codeTextStyle = TextStyle(
@@ -197,41 +421,146 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
                   for (final f in bodyFallbacks)
                     if (!AppFonts.codeFallbacks.contains(f)) f,
                 ],
-                fontSize: 13,
+                fontSize: 12.5,
                 height: 1.55,
                 letterSpacing: 0.0,
               );
-              return SingleChildScrollView(
+              final codeScrollView = SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 physics: const BouncingScrollPhysics(),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                  child: hasCodeMatch
-                      ? Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          child: SelectableText.rich(
-                            buildHighlightedTextSpan(
-                              text: widget.code,
-                              query: trimmedQuery,
-                              baseStyle: codeTextStyle.copyWith(
-                                color: widget.isDark
-                                    ? const Color(0xFFE2E8F0)
-                                    : const Color(0xFF334155),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      14,
+                      12,
+                      14,
+                      isCollapsed ? 40 : 12,
+                    ),
+                    child: Text.rich(
+                      _buildSelectableHighlightedSpan(codeTextStyle, trimmedQuery),
+                    ),
+                  ),
+                ),
+              );
+
+              if (!canCollapse) {
+                return codeScrollView;
+              }
+
+              return Stack(
+                children: [
+                  if (isCollapsed)
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: _collapsedMaxHeight),
+                      child: ClipRect(
+                        child: SingleChildScrollView(
+                          physics: const NeverScrollableScrollPhysics(),
+                          child: codeScrollView,
+                        ),
+                      ),
+                    )
+                  else
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        codeScrollView,
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Center(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(999),
+                              onTap: () => setState(() => _expanded = false),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: widget.isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: borderColor, width: 0.9),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.unfold_less_rounded, size: 14, color: mutedText),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '收起长代码',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: mutedText,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                              isDark: widget.isDark,
-                              isFocused: widget.isFocusedMatch,
-                            ),
-                          ),
-                        )
-                      : Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          child: SelectableText.rich(
-                            _buildSelectableHighlightedSpan(
-                              codeTextStyle.copyWith(fontSize: 12.5),
                             ),
                           ),
                         ),
-                ),
+                      ],
+                    ),
+                  if (isCollapsed)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: Container(
+                        padding: const EdgeInsets.only(top: 34, bottom: 10),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              bodyBg.withValues(alpha: 0.0),
+                              bodyBg.withValues(alpha: 0.88),
+                              bodyBg,
+                            ],
+                          ),
+                        ),
+                        child: Center(
+                          child: InkWell(
+                            key: const ValueKey('code_block_expand_btn'),
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () => setState(() => _expanded = true),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: widget.isDark ? AppColors.darkCard : AppColors.lightBg,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: widget.isDark
+                                      ? AppColors.darkBorderStrong
+                                      : AppColors.lightBorderStrong,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: widget.isDark ? 0.35 : 0.08),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.unfold_more_rounded, size: 14, color: primary),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    '展开全部（共 $lineCount 行）',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               );
             },
           ),

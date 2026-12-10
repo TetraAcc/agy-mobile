@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -367,7 +368,7 @@ def test_gateway_default_github_repo_and_token_header(tmp_path: Path, monkeypatc
     import httpx
 
     cfg = GatewayConfig(signing_secret=TEST_SIGNING_SECRET, internal_secret=TEST_INTERNAL_SECRET, nodes={})
-    assert cfg.github_repo == "TetraAcc/agy-mobile"
+    assert cfg.github_repo == "TetraAcc/TetraSync"
 
     db = HubDatabase(tmp_path / "hub_gh.db")
     db.create_user(
@@ -382,7 +383,7 @@ def test_gateway_default_github_repo_and_token_header(tmp_path: Path, monkeypatc
 
     def _gh_handler(request: httpx.Request) -> httpx.Response:
         seen_auth.append(request.headers.get("authorization", ""))
-        assert "/repos/TetraAcc/agy-mobile/releases/latest" in str(request.url)
+        assert "/repos/TetraAcc/TetraSync/releases/latest" in str(request.url)
         return httpx.Response(200, json={"tag_name": "v2.5.1", "assets": []})
 
     monkeypatch.setenv("AGY_GITHUB_TOKEN", "ghp_test_token_123")
@@ -404,7 +405,7 @@ def test_private_repo_apk_signed_redirect(tmp_path: Path, monkeypatch) -> None:
     cfg = GatewayConfig(
         signing_secret="test-secret-012345678901234567890123456789",
         internal_secret="internal-secret-01234567890123456789",
-        github_repo="TetraAcc/agy-mobile",
+        github_repo="TetraAcc/TetraSync",
         nodes={},
     )
     db = HubDatabase(tmp_path / "hub_apk.db")
@@ -427,9 +428,9 @@ def test_private_repo_apk_signed_redirect(tmp_path: Path, monkeypatch) -> None:
                     "assets": [
                         {
                             "id": 844030957,
-                            "name": "agy-remote-v2.5.3-b5038.apk",
+                            "name": "tetrasync-v2.5.3-b5038.apk",
                             "size": 25705073,
-                            "browser_download_url": "https://github.com/TetraAcc/agy-mobile/releases/download/v2.5.3/agy-remote-v2.5.3-b5038.apk",
+                            "browser_download_url": "https://github.com/TetraAcc/TetraSync/releases/download/v2.5.3/tetrasync-v2.5.3-b5038.apk",
                         }
                     ],
                 },
@@ -456,6 +457,8 @@ def test_private_repo_apk_signed_redirect(tmp_path: Path, monkeypatch) -> None:
         assert r.status_code == 200
         apk_url = r.json()["apk_url"]
         assert apk_url.startswith("https://agy.tetraacc.me/api/v2/app/latest/apk?asset_id=844030957&")
+        exp_val = int(apk_url.split("exp=")[1].split("&")[0])
+        assert exp_val - int(time.time()) >= 36000
 
         # Valid signed URL redirects to GitHub presigned asset URL without requiring JWT
         rel_path = apk_url.replace("https://agy.tetraacc.me", "")

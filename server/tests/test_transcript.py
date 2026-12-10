@@ -172,3 +172,37 @@ def test_read_conversation_db_latest_user_models_detects_orchestrator_dual_model
     plan_enum, exec_enum = read_conversation_db_latest_user_models(db_path)
     assert plan_enum == 1532
     assert exec_enum == 1525
+
+
+def test_parse_transcript_line_decodes_json_string_ask_question_args() -> None:
+    from agy_hub.common.transcript import parse_transcript_line
+
+    questions_payload = [
+        {
+            "question": "先确认最顶层的第 1 个分叉点？",
+            "options": ["(Recommended) 方案 A", "方案 B"],
+            "is_multi_select": False,
+        }
+    ]
+    line = json.dumps(
+        {
+            "step_index": 9,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "content": "请确认：",
+            "tool_calls": [
+                {
+                    "name": "ask_question",
+                    "args": {"questions": json.dumps(questions_payload, ensure_ascii=False)},
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+    step = parse_transcript_line(line)
+    assert step is not None
+    assert len(step.tool_calls) == 1
+    assert step.tool_calls[0].name == "ask_question"
+    assert isinstance(step.tool_calls[0].args["questions"], list)
+    assert step.tool_calls[0].args["questions"][0]["question"] == "先确认最顶层的第 1 个分叉点？"

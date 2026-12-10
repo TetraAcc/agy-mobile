@@ -291,7 +291,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
                     label: const Text('打开浏览器授权', style: TextStyle(fontWeight: FontWeight.w600)),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: primary,
-                      foregroundColor: AppColors.accentForeground(isDark),
+                      foregroundColor: AppColors.accentForeground(isDark, primary),
                       elevation: 0,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       padding: const EdgeInsets.symmetric(vertical: 10),
@@ -410,7 +410,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
                   onPressed: (_loading || _submitting || data == null || !data.ok) ? null : _submit,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: primary,
-                    foregroundColor: AppColors.accentForeground(isDark),
+                    foregroundColor: AppColors.accentForeground(isDark, primary),
                     elevation: 0,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     padding: const EdgeInsets.symmetric(vertical: 10),

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/config/responsive_layout.dart';
 import '../../core/theme/app_colors.dart';
 import 'auth_controller.dart';
 
@@ -51,8 +52,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final auth = ref.watch(authControllerProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bgColor = isDark ? AppColors.darkBg : AppColors.lightBg;
-    final fieldFill = isDark ? const Color(0xFF18181B) : const Color(0xFFF5F5F7);
-    final borderColor = isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7);
+    final useDesktopCard = ResponsiveLayout.isTabletOrLarger(context);
+    final cardFill = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final fieldFill = useDesktopCard
+        ? bgColor
+        : (isDark ? AppColors.darkSurface : AppColors.lightSurface);
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final textColor = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
     final mutedColor = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final accentPrimary = Theme.of(context).colorScheme.primary;
@@ -92,37 +97,31 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       );
     }
 
-    return Scaffold(
-      backgroundColor: bgColor,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 380),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
+    final formColumn = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
                   Center(
                     child: Container(
-                      width: 52,
-                      height: 52,
+                      width: 56,
+                      height: 56,
                       decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF18181B) : const Color(0xFFF4F4F5),
+                        color: isDark ? const Color(0xFF030C0E) : const Color(0xFFF1F6FD),
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(color: borderColor),
                       ),
-                      child: Icon(
-                        Icons.change_history_rounded,
-                        color: textColor,
-                        size: 26,
+                      clipBehavior: Clip.antiAlias,
+                      child: Image.asset(
+                        isDark
+                            ? 'assets/branding/tetrasync_icon_dark.png'
+                            : 'assets/branding/tetrasync_icon_light.png',
+                        fit: BoxFit.cover,
                       ),
                     ),
                   ),
                   const SizedBox(height: 18),
                   Text(
-                    'AGY Remote',
+                    'TetraSync',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 22,
@@ -256,11 +255,70 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                           ),
                   ),
-                ],
+      ],
+    );
+
+    return Scaffold(
+      backgroundColor: bgColor,
+      body: Stack(
+        children: [
+          if (useDesktopCard)
+            Positioned(
+              top: -120,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: Center(
+                  child: Container(
+                    width: 440,
+                    height: 260,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          accentPrimary.withValues(alpha: isDark ? 0.14 : 0.10),
+                          accentPrimary.withValues(alpha: 0.0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: useDesktopCard ? 420 : 380),
+                  child: useDesktopCard
+                      ? Container(
+                          padding: const EdgeInsets.fromLTRB(28, 30, 28, 26),
+                          decoration: BoxDecoration(
+                            color: cardFill,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: isDark
+                                  ? AppColors.darkBorderStrong
+                                  : AppColors.lightBorderStrong,
+                              width: 0.9,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.07),
+                                blurRadius: 32,
+                                offset: const Offset(0, 14),
+                              ),
+                            ],
+                          ),
+                          child: formColumn,
+                        )
+                      : formColumn,
+                ),
               ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }

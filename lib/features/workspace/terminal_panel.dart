@@ -15,6 +15,7 @@ import '../../core/realtime/ws_connector.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/theme/font_loader_service.dart';
+import '../../core/widgets/app_top_toast.dart';
 
 class TerminalPanel extends StatefulWidget {
   final ServerConfig serverConfig;
@@ -696,12 +697,10 @@ class _TerminalPanelState extends State<TerminalPanel> {
     try {
       final (ok, msg) = await relayFn(submitted);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(msg.isNotEmpty ? msg : (ok ? '回调已转发' : '回调转发失败')),
-          backgroundColor: ok ? null : AppColors.statusRed(isDark),
-          behavior: SnackBarBehavior.floating,
-        ),
+      AppTopToast.show(
+        context,
+        msg.isNotEmpty ? msg : (ok ? '回调已转发' : '回调转发失败'),
+        isError: !ok,
       );
       if (ok && !widget.isIdeEngine) {
         widget.onAccountSwitched?.call();
@@ -718,17 +717,13 @@ class _TerminalPanelState extends State<TerminalPanel> {
       return;
     }
     setState(() => _isRestartingEngine = true);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     try {
       final (ok, msg) = await restartFn();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(msg.isNotEmpty ? msg : (ok ? '已重启桌面端' : '重启失败')),
-          backgroundColor: ok ? null : AppColors.statusRed(isDark),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 3),
-        ),
+      AppTopToast.show(
+        context,
+        msg.isNotEmpty ? msg : (ok ? '已重启桌面端' : '重启失败'),
+        isError: !ok,
       );
       if (ok) {
         widget.onAccountSwitched?.call();
@@ -872,13 +867,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
         _termController.clearSelection();
         HapticFeedback.lightImpact();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('已复制终端选中内容'),
-              behavior: SnackBarBehavior.floating,
-              duration: Duration(seconds: 2),
-            ),
-          );
+          AppTopToast.show(context, '已复制终端选中内容');
         }
         return;
       }
@@ -887,13 +876,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
     final text = _extractBufferPlainText();
     if (text.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('当前终端暂无可复制的输出'),
-            behavior: SnackBarBehavior.floating,
-            duration: Duration(seconds: 2),
-          ),
-        );
+        AppTopToast.show(context, '当前终端暂无可复制的输出', isError: true);
       }
       return;
     }
@@ -948,13 +931,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                             Navigator.of(ctx).pop();
                           }
                           if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('已复制终端全部输出'),
-                                behavior: SnackBarBehavior.floating,
-                                duration: Duration(seconds: 2),
-                              ),
-                            );
+                            AppTopToast.show(context, '已复制终端全部输出');
                           }
                         },
                         icon: const Icon(Icons.copy_all_rounded, size: 16),
@@ -1018,12 +995,10 @@ class _TerminalPanelState extends State<TerminalPanel> {
                                       onTap: () async {
                                         await Clipboard.setData(ClipboardData(text: u));
                                         if (mounted) {
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            const SnackBar(
-                                              content: Text('已复制链接'),
-                                              behavior: SnackBarBehavior.floating,
-                                              duration: Duration(seconds: 1),
-                                            ),
+                                          AppTopToast.show(
+                                            context,
+                                            '已复制链接',
+                                            duration: const Duration(milliseconds: 1500),
                                           );
                                         }
                                       },

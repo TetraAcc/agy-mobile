@@ -14,6 +14,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/theme/font_loader_service.dart';
 import '../../core/theme/theme_provider.dart';
+import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
 import '../auth/auth_controller.dart' show apiClientProvider;
 import '../hub/download_progress_dialog.dart';
@@ -112,8 +113,8 @@ class SettingsView extends ConsumerStatefulWidget {
         context: context,
         builder: (_) => Dialog(
           backgroundColor: Theme.of(context).brightness == Brightness.dark
-              ? const Color(0xFF18181B)
-              : Colors.white,
+              ? AppColors.darkBg
+              : AppColors.lightBg,
           insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           clipBehavior: Clip.antiAlias,
@@ -257,7 +258,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final ver = await AppUpdateService.resolveCurrentVersion();
     if (!mounted) return;
     setState(() => _appVersion = ver);
-    if (_latestRelease == null) {
+    if (_latestRelease == null || _latestRelease!.isApkUrlExpiredOrExpiring()) {
       await _checkAppUpdate(force: false);
     }
   }
@@ -305,6 +306,22 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     return '$bytes B';
   }
 
+  Future<AppReleaseInfo?> _refreshSignedReleaseSilently({required bool force}) async {
+    try {
+      final fresh = await ref.read(apiClientProvider).getAppLatestRelease(force: force);
+      if (!mounted) return fresh;
+      final hasNew = isAppUpdateAvailable(_appVersion, fresh.latestVersion);
+      setState(() {
+        _latestRelease = fresh;
+        _appUpdateChecked = true;
+      });
+      widget.onUpdateBadgeChanged?.call(hasNew ? fresh : null);
+      return fresh;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _downloadAndInstallApk(AppReleaseInfo release) async {
     if (_installingApk) return;
     if (_downloadedApkPath != null) {
@@ -320,22 +337,53 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       _appUpdateError = null;
     });
     try {
-      final dl = await runWithDownloadProgressDialog<({String? path, String? error, bool cancelled})>(
-        context: context,
-        autoOpen: false,
-        titleOverride: '正在下载新版安装包...',
-        formatBytes: _formatApkSize,
-        task: (onProgress, cancelToken) => AppUpdateService.downloadApkToCache(
-          apkUrl: release.apkUrl,
-          filename: release.apkName.isNotEmpty
-              ? release.apkName
-              : 'agy-remote-v${release.latestVersion}.apk',
-          onProgress: onProgress,
-          cancelToken: cancelToken,
-        ),
-      );
+      var activeRelease = release;
+      if (activeRelease.isApkUrlExpiredOrExpiring()) {
+        final refreshed = await _refreshSignedReleaseSilently(force: false);
+        if (!mounted) return;
+        if (refreshed != null && refreshed.apkUrl.trim().isNotEmpty) {
+          activeRelease = refreshed;
+        }
+      }
+
+      Future<({String? path, String? error, bool cancelled})> runDownload(
+        AppReleaseInfo target,
+      ) {
+        return runWithDownloadProgressDialog<({String? path, String? error, bool cancelled})>(
+          context: context,
+          autoOpen: false,
+          titleOverride: '正在下载新版安装包...',
+          formatBytes: _formatApkSize,
+          task: (onProgress, cancelToken) => AppUpdateService.downloadApkToCache(
+            apkUrl: target.apkUrl,
+            filename: target.apkName.isNotEmpty
+                ? target.apkName
+                : 'tetrasync-v${target.latestVersion}.apk',
+            onProgress: onProgress,
+            cancelToken: cancelToken,
+          ),
+        );
+      }
+
+      var dl = await runDownload(activeRelease);
       if (!mounted) return;
       if (dl.cancelled) return;
+
+      // Auto-refresh signed URL once if gateway rejected an expired/stale signature (HTTP 403).
+      if ((dl.error != null || dl.path == null) &&
+          (dl.error?.contains('403') ?? false)) {
+        final refreshed = await _refreshSignedReleaseSilently(force: true);
+        if (!mounted) return;
+        if (refreshed != null &&
+            refreshed.apkUrl.trim().isNotEmpty &&
+            refreshed.apkUrl != activeRelease.apkUrl) {
+          activeRelease = refreshed;
+          dl = await runDownload(activeRelease);
+          if (!mounted) return;
+          if (dl.cancelled) return;
+        }
+      }
+
       if (dl.error != null || dl.path == null) {
         setState(() {
           _appUpdateError = dl.error ?? '下载安装包失败，可尝试使用浏览器下载';
@@ -343,7 +391,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         return;
       }
       _downloadedApkPath = dl.path;
-      await _triggerInstallApk(dl.path!, release);
+      await _triggerInstallApk(dl.path!, activeRelease);
     } finally {
       if (mounted) {
         setState(() => _installingApk = false);
@@ -355,30 +403,25 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final res = await AndroidNativeBridge.installApk(apkPath);
     if (!mounted) return;
     if (res.ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已拉起系统安装界面，请按提示完成覆盖升级')),
-      );
+      AppTopToast.show(context, '已拉起系统安装界面，请按提示完成覆盖升级');
       return;
     }
     setState(() {
       _appUpdateError = res.error ?? '拉起安装器失败，可点击「浏览器下载」手动安装';
     });
     if (res.needsPermission) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('请先开启「允许安装未知应用」权限，返回后再次点击「立即安装」'),
-          duration: Duration(seconds: 4),
-        ),
+      AppTopToast.show(
+        context,
+        '请先开启「允许安装未知应用」权限，返回后再次点击「立即安装」',
+        duration: const Duration(seconds: 4),
       );
     } else if (release.htmlUrl.isNotEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_appUpdateError!),
-          action: SnackBarAction(
-            label: '浏览器下载',
-            onPressed: () => PlatformBridge.openExternalUrl(release.htmlUrl),
-          ),
-        ),
+      AppTopToast.show(
+        context,
+        _appUpdateError!,
+        isError: true,
+        actionLabel: '浏览器下载',
+        onAction: () => PlatformBridge.openExternalUrl(release.htmlUrl),
       );
     }
   }
@@ -489,14 +532,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       });
       await ref.read(hubControllerProvider.notifier).refreshNodes();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已保存 $username 的节点权限'), behavior: SnackBarBehavior.floating),
-      );
+      AppTopToast.show(context, '已保存 $username 的节点权限');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('保存失败: $e'), behavior: SnackBarBehavior.floating),
-      );
+      AppTopToast.show(context, '保存失败: $e', isError: true);
     } finally {
       if (mounted) setState(() => _savingUsernames.remove(username));
     }
@@ -506,14 +545,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     try {
       final count = await ref.read(apiClientProvider).revokeAdminUserSessions(username);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已踢下线 $username（撤销 $count 个会话）'), behavior: SnackBarBehavior.floating),
-      );
+      AppTopToast.show(context, '已踢下线 $username（撤销 $count 个会话）');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('操作失败: $e'), behavior: SnackBarBehavior.floating),
-      );
+      AppTopToast.show(context, '操作失败: $e', isError: true);
     }
   }
 
@@ -566,9 +601,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 final u = userCtrl.text.trim();
                 final p = pwdCtrl.text;
                 if (u.isEmpty || p.length < 8) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    const SnackBar(content: Text('请填写用户名且密码至少 8 位')),
-                  );
+                  AppTopToast.show(ctx, '请填写用户名且密码至少 8 位', isError: true);
                   return;
                 }
                 try {
@@ -581,9 +614,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   if (ctx.mounted) Navigator.of(ctx).pop(true);
                 } catch (e) {
                   if (ctx.mounted) {
-                    ScaffoldMessenger.of(ctx).showSnackBar(
-                      SnackBar(content: Text('创建失败: $e')),
-                    );
+                    AppTopToast.show(ctx, '创建失败: $e', isError: true);
                   }
                 }
               },
@@ -651,8 +682,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           _nodeUpdateErrors[node.id] = res.message.isNotEmpty ? res.message : '节点更新指令已发送';
           _nodeUpdateStatuses.remove(node.id);
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(res.message.isNotEmpty ? res.message : '${node.name} 正在重启升级...')),
+        AppTopToast.show(
+          context,
+          res.message.isNotEmpty ? res.message : '${node.name} 正在重启升级...',
         );
         if (res.restarting) {
           Future.delayed(const Duration(seconds: 7), () {
@@ -713,15 +745,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final minRun = double.tryParse(_minRunController.text.trim());
     final askDelay = double.tryParse(_askDelayController.text.trim());
     if (minRun == null || minRun < 0 || minRun > 3600) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('完成提醒阈值需在 0–3600 秒之间')),
-      );
+      AppTopToast.show(context, '完成提醒阈值需在 0–3600 秒之间', isError: true);
       return;
     }
     if (askDelay == null || askDelay < 1 || askDelay > 600) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('交互选项延迟阈值需在 1–600 秒之间')),
-      );
+      AppTopToast.show(context, '交互选项延迟阈值需在 1–600 秒之间', isError: true);
       return;
     }
 
@@ -741,20 +769,16 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         _notifyMinRunSeconds = res.minRunSeconds;
         _notifyAskDelaySeconds = res.askQuestionDelaySeconds;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            res.persisted ? '通知配置已保存并热生效' : '通知配置已在内存生效',
-          ),
-        ),
+      AppTopToast.show(
+        context,
+        res.persisted ? '通知配置已保存并热生效' : '通知配置已在内存生效',
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('保存通知配置失败: ${e.toString().replaceFirst("Exception: ", "")}'),
-          backgroundColor: Colors.redAccent.shade700,
-        ),
+      AppTopToast.show(
+        context,
+        '保存通知配置失败: ${e.toString().replaceFirst("Exception: ", "")}',
+        isError: true,
       );
     } finally {
       if (mounted) {
@@ -786,11 +810,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       });
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('切换通知通道失败: ${e.toString().replaceFirst("Exception: ", "")}'),
-          backgroundColor: Colors.redAccent.shade700,
-        ),
+      AppTopToast.show(
+        context,
+        '切换通知通道失败: ${e.toString().replaceFirst("Exception: ", "")}',
+        isError: true,
       );
     } finally {
       if (mounted) {
@@ -808,20 +831,14 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     try {
       final (ok, msg) = await ref.read(apiClientProvider).sendTestNotification(channel: channel);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(msg.isNotEmpty ? msg : (ok ? '测试通知已发送' : '测试通知发送失败')),
-          backgroundColor: ok ? null : Colors.redAccent.shade700,
-        ),
+      AppTopToast.show(
+        context,
+        msg.isNotEmpty ? msg : (ok ? '测试通知已发送' : '测试通知发送失败'),
+        isError: !ok,
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('测试通知失败: $e'),
-          backgroundColor: Colors.redAccent.shade700,
-        ),
-      );
+      AppTopToast.show(context, '测试通知失败: $e', isError: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -937,9 +954,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     required ComposerPrefs prefs,
     required HubState hubState,
   }) {
-    final bg = isDark ? const Color(0xFF18181B) : Colors.white;
-    final navBg = isDark ? const Color(0xFF111113) : const Color(0xFFF8F8F9);
-    final border = isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7);
+    final bg = isDark ? AppColors.darkBg : AppColors.lightBg;
+    final navBg = isDark ? AppColors.darkRail : AppColors.lightRail;
+    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final activeMeta = _metaFor(_selectedCategory);
     final hasUpdate = _latestRelease != null &&
         isAppUpdateAvailable(_appVersion, _latestRelease!.latestVersion);
@@ -1157,7 +1174,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   );
                   final showDot = meta.category == SettingsCategory.account && hasUpdate;
                   return Material(
-                    color: isDark ? const Color(0xFF18181B) : const Color(0xFFF8F8F9),
+                    color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
                     borderRadius: BorderRadius.circular(12),
                     child: InkWell(
                       key: ValueKey('settings_mobile_item_${meta.category.name}'),
@@ -1173,7 +1190,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7),
+                            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
                           ),
                         ),
                         child: Row(
@@ -1399,7 +1416,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                         child: Icon(
                           Icons.check_rounded,
                           size: 15,
-                          color: isDark ? const Color(0xFF111113) : Colors.white,
+                          color: opt.onPrimaryFor(isDark),
                         ),
                       )
                     : null,
@@ -1531,12 +1548,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 decoration: BoxDecoration(
                   color: selected
                       ? primary.withValues(alpha: isDark ? 0.16 : 0.10)
-                      : (isDark ? const Color(0xFF111113) : const Color(0xFFF4F4F5)),
+                      : (isDark ? AppColors.darkSurface : AppColors.lightSurface),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
                     color: selected
                         ? primary.withValues(alpha: 0.7)
-                        : (isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7)),
+                        : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
                     width: selected ? 1.1 : 1,
                   ),
                 ),
@@ -1607,11 +1624,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 onPressed: () async {
                   await AndroidNativeBridge.requestWidgetRefresh();
                   if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('已触发桌面小组件刷新'),
-                      duration: Duration(seconds: 1),
-                    ),
+                  AppTopToast.show(
+                    context,
+                    '已触发桌面小组件刷新',
+                    duration: const Duration(milliseconds: 1600),
                   );
                 },
                 icon: const Icon(Icons.refresh_rounded, size: 15),
@@ -1868,11 +1884,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                             '服务端暂未提供该字体文件 (${opt.name})，已切换为系统相近字体',
                           _ => '字体加载失败，已切换为系统相近字体 (${opt.name})',
                         };
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(msg),
-                            duration: const Duration(seconds: 3),
-                          ),
+                        AppTopToast.show(
+                          context,
+                          msg,
+                          isError: true,
+                          duration: const Duration(seconds: 3),
                         );
                       }
                     },
@@ -2712,10 +2728,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF111113) : const Color(0xFFF8F8F9),
+            color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7),
+              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
             ),
           ),
           child: Row(
@@ -3056,7 +3072,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             children: [
               Container(
                 decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF111113) : const Color(0xFFF4F4F5),
+                  color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
                   borderRadius: BorderRadius.circular(8),
                 ),
                 padding: const EdgeInsets.all(3),
@@ -3076,7 +3092,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                               if (armed && opt.id != power.action) {
                                 final err = await hubNotifier.scheduleNodePower(action: opt.id);
                                 if (err != null && mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                                  AppTopToast.show(context, err, isError: true);
                                 }
                               }
                             },
@@ -3109,7 +3125,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                       : () async {
                           final err = await hubNotifier.cancelNodePower();
                           if (err != null && mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                            AppTopToast.show(context, err, isError: true);
                           }
                         },
                   icon: Icon(Icons.close_rounded, size: 15, color: AppColors.statusRed(isDark)),
@@ -3129,7 +3145,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                       : () async {
                           final err = await hubNotifier.scheduleNodePower(action: _selectedPowerAction);
                           if (err != null && mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                            AppTopToast.show(context, err, isError: true);
                           }
                         },
                   icon: Icon(
@@ -3192,9 +3208,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Container(
           padding: const EdgeInsets.all(3),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF111113) : const Color(0xFFF4F4F5),
+            color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: isDark ? Colors.white12 : Colors.black12),
+            border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -3206,7 +3222,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
-                    color: active ? (isDark ? const Color(0xFF2C2C32) : Colors.white) : Colors.transparent,
+                    color: active ? (isDark ? AppColors.darkCard : AppColors.lightBg) : Colors.transparent,
                     borderRadius: BorderRadius.circular(14),
                     boxShadow: active && !isDark
                         ? [
