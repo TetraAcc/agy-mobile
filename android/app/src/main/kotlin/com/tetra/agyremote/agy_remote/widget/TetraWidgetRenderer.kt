@@ -5,7 +5,9 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
@@ -19,9 +21,9 @@ import java.util.Date
 import java.util.Locale
 
 object TetraWidgetRenderer {
-    const val EXTRA_WIDGET_ACTION = "agy_widget_action"
-    const val EXTRA_WIDGET_NODE_ID = "agy_widget_node_id"
-    const val EXTRA_WIDGET_SESSION_ID = "agy_widget_session_id"
+    const val EXTRA_WIDGET_ACTION = "tetrasync_widget_action"
+    const val EXTRA_WIDGET_NODE_ID = "tetrasync_widget_node_id"
+    const val EXTRA_WIDGET_SESSION_ID = "tetrasync_widget_session_id"
 
     private fun isPixelMode(context: Context): Boolean {
         return TetraWidgetStore.getClockFont(context) == "pixel"
@@ -35,7 +37,7 @@ object TetraWidgetRenderer {
         sessionId: String = "",
     ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
-            this.action = "com.tetra.agyremote.WIDGET_ACTION_$requestCode"
+            this.action = "com.tetra.agyremote.agy_remote.WIDGET_ACTION_$requestCode"
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra(EXTRA_WIDGET_ACTION, action)
             if (nodeId.isNotEmpty()) putExtra(EXTRA_WIDGET_NODE_ID, nodeId)
@@ -269,6 +271,7 @@ object TetraWidgetRenderer {
         agendaWidthDp: Float,
         singleLineTitle: Boolean = false,
         compact: Boolean = false,
+        maxRows: Int = 3,
     ) {
         val rowIds = intArrayOf(R.id.agenda_row_0, R.id.agenda_row_1, R.id.agenda_row_2)
         val barIds = intArrayOf(R.id.agenda_bar_0, R.id.agenda_bar_1, R.id.agenda_bar_2)
@@ -277,7 +280,7 @@ object TetraWidgetRenderer {
         val timeIds = intArrayOf(R.id.agenda_time_0, R.id.agenda_time_1, R.id.agenda_time_2)
         val imgIds = intArrayOf(R.id.agenda_img_0, R.id.agenda_img_1, R.id.agenda_img_2)
 
-        val count = eventsArr.length().coerceAtMost(3)
+        val count = eventsArr.length().coerceAtMost(maxRows.coerceIn(1, 3))
         if (count == 0) {
             for (i in 0 until 3) views.setViewVisibility(rowIds[i], View.GONE)
             views.setViewVisibility(R.id.agenda_empty, View.VISIBLE)
@@ -412,27 +415,75 @@ object TetraWidgetRenderer {
         }
     }
 
+    @Suppress("DEPRECATION")
     fun buildDashboardViews(
         context: Context,
         options: Bundle? = null,
     ): RemoteViews {
-        val pixelMode = isPixelMode(context)
-        val isLandscape =
-            context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val optMinW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) ?: 0
         val optMaxW = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0) ?: 0
         val optMinH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
         val optMaxH = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0) ?: 0
-        val rawWidthDp = (
-            if (isLandscape) (if (optMaxW > 0) optMaxW else optMinW)
-            else (if (optMinW > 0) optMinW else optMaxW)
-        ).let { if (it > 0) it else 280 }.toFloat()
-        val rawHeightDp = (
-            if (isLandscape) (if (optMinH > 0) optMinH else optMaxH)
-            else (if (optMaxH > 0) optMaxH else optMinH)
-        ).let { if (it > 0) it else 400 }.toFloat()
 
-        val isWide = rawWidthDp >= 500f && rawWidthDp > rawHeightDp * 1.25f
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val sizes: List<SizeF>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                options?.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
+            } else {
+                options?.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+            }
+            if (!sizes.isNullOrEmpty()) {
+                val map = LinkedHashMap<SizeF, RemoteViews>()
+                for (sz in sizes) {
+                    if (sz.width > 0f && sz.height > 0f) {
+                        map[sz] = buildSingleDashboardViews(context, sz.width, sz.height)
+                    }
+                }
+                if (map.isNotEmpty()) {
+                    return RemoteViews(map)
+                }
+            }
+            val landW = (if (optMaxW > 0) optMaxW else optMinW).toFloat()
+            val landH = (if (optMinH > 0) optMinH else optMaxH).toFloat()
+            val portW = (if (optMinW > 0) optMinW else optMaxW).toFloat()
+            val portH = (if (optMaxH > 0) optMaxH else optMinH).toFloat()
+            if (landW > 0f && landH > 0f && portW > 0f && portH > 0f) {
+                val map = LinkedHashMap<SizeF, RemoteViews>()
+                val landSize = SizeF(landW, landH)
+                val portSize = SizeF(portW, portH)
+                map[landSize] = buildSingleDashboardViews(context, landW, landH)
+                if (portSize != landSize) {
+                    map[portSize] = buildSingleDashboardViews(context, portW, portH)
+                }
+                return RemoteViews(map)
+            }
+        }
+
+        val landW = (if (optMaxW > 0) optMaxW else optMinW).let { if (it > 0) it else 520 }.toFloat()
+        val landH = (if (optMinH > 0) optMinH else optMaxH).let { if (it > 0) it else 240 }.toFloat()
+        val portW = (if (optMinW > 0) optMinW else optMaxW).let { if (it > 0) it else 280 }.toFloat()
+        val portH = (if (optMaxH > 0) optMaxH else optMinH).let { if (it > 0) it else 400 }.toFloat()
+        if (optMinW > 0 && optMaxW > 0 && optMinH > 0 && optMaxH > 0 && (landW != portW || landH != portH)) {
+            return RemoteViews(
+                buildSingleDashboardViews(context, landW, landH),
+                buildSingleDashboardViews(context, portW, portH),
+            )
+        }
+
+        val isLandscape =
+            context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val rawWidthDp = if (isLandscape) landW else portW
+        val rawHeightDp = if (isLandscape) landH else portH
+        return buildSingleDashboardViews(context, rawWidthDp, rawHeightDp)
+    }
+
+    private fun buildSingleDashboardViews(
+        context: Context,
+        rawWidthDp: Float,
+        rawHeightDp: Float,
+    ): RemoteViews {
+        val pixelMode = isPixelMode(context)
+        val isWide = rawWidthDp >= 420f && rawWidthDp > rawHeightDp * 1.15f
+        val isUltraShortWide = isWide && rawHeightDp < 195f
         val layoutId = when {
             isWide && pixelMode -> R.layout.widget_dashboard_wide_pixel
             isWide -> R.layout.widget_dashboard_wide_modern
@@ -444,19 +495,24 @@ object TetraWidgetRenderer {
         val now = Calendar.getInstance()
         val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
 
+        val clockSizeSp = when {
+            isWide && rawHeightDp < 260f -> 30f
+            isWide -> 36f
+            else -> 44f
+        }
         views.setImageViewBitmap(
             R.id.widget_clock_img,
             TetraWidgetBitmapRenderer.renderClock(
                 context = context,
                 timeText = timeFmt.format(now.time),
-                sizeSp = if (isWide) 38f else 44f,
+                sizeSp = clockSizeSp,
                 colorRes = R.color.widget_text_primary,
                 fontId = clockFontId,
             ),
         )
 
         val effectiveWidthDp = if (isWide) {
-            rawWidthDp.coerceIn(500f, 1100f)
+            rawWidthDp.coerceIn(420f, 1100f)
         } else {
             rawWidthDp.coerceIn(240f, 640f)
         }
@@ -564,24 +620,43 @@ object TetraWidgetRenderer {
         for (i in 0 until daysArr.length()) {
             eventDays.add(daysArr.optInt(i))
         }
-        if (pixelMode || isWide) {
-            views.setImageViewBitmap(
-                R.id.cal_grid_img,
-                TetraWidgetBitmapRenderer.renderMonthCalendar(
-                    context = context,
-                    year = now.get(Calendar.YEAR),
-                    month0 = now.get(Calendar.MONTH),
-                    today = now.get(Calendar.DAY_OF_MONTH),
-                    eventDays = eventDays,
-                    widthDp = calBoxWidthDp.coerceAtLeast(110f),
-                    usePixelFont = pixelMode,
-                    compactRowHeightDp = if (isWide) 19f else 22f,
-                ),
+        if (isWide) {
+            views.setViewVisibility(
+                R.id.cal_grid_container,
+                if (isUltraShortWide) View.GONE else View.VISIBLE,
             )
-        } else {
-            applyMonthGrid(context, views, eventDays)
+        }
+        if (!isUltraShortWide) {
+            if (pixelMode || isWide) {
+                val calRowHeightDp = when {
+                    isWide && rawHeightDp < 250f -> 14.5f
+                    isWide && rawHeightDp < 310f -> 17f
+                    isWide -> 19f
+                    else -> 22f
+                }
+                views.setImageViewBitmap(
+                    R.id.cal_grid_img,
+                    TetraWidgetBitmapRenderer.renderMonthCalendar(
+                        context = context,
+                        year = now.get(Calendar.YEAR),
+                        month0 = now.get(Calendar.MONTH),
+                        today = now.get(Calendar.DAY_OF_MONTH),
+                        eventDays = eventDays,
+                        widthDp = calBoxWidthDp.coerceAtLeast(110f),
+                        usePixelFont = pixelMode,
+                        compactRowHeightDp = calRowHeightDp,
+                    ),
+                )
+            } else {
+                applyMonthGrid(context, views, eventDays)
+            }
         }
 
+        val maxAgendaRows = when {
+            isWide && rawHeightDp < 260f -> 2
+            !isWide && rawHeightDp < 340f -> 2
+            else -> 3
+        }
         applyAgendaRows(
             context = context,
             views = views,
@@ -590,6 +665,7 @@ object TetraWidgetRenderer {
             agendaWidthDp = agendaBoxWidthDp.coerceAtLeast(110f),
             singleLineTitle = isWide,
             compact = isWide,
+            maxRows = maxAgendaRows,
         )
         applyNodesAndQuotas(
             context = context,
@@ -601,14 +677,15 @@ object TetraWidgetRenderer {
 
         val maxSessions = if (isWide) {
             when {
-                rawHeightDp < 290f -> 2
-                rawHeightDp < 380f -> 3
-                else -> 4
+                rawHeightDp < 210f -> 2
+                rawHeightDp < 280f -> 3
+                rawHeightDp < 350f -> 4
+                else -> 5
             }
         } else {
             when {
-                rawHeightDp < 360f -> 2
-                rawHeightDp < 440f -> 4
+                rawHeightDp < 340f -> 2
+                rawHeightDp < 430f -> 4
                 else -> 5
             }
         }
@@ -792,7 +869,7 @@ object TetraWidgetRenderer {
                 R.id.widget_clock_sub_img,
                 TetraWidgetBitmapRenderer.renderText(
                     context = context,
-                    text = "AGY Remote",
+                    text = "TetraSync",
                     sizeSp = 12f,
                     colorRes = R.color.widget_text_tertiary,
                     maxWidthDp = 100f,
@@ -866,7 +943,7 @@ object TetraWidgetRenderer {
             val ev = events.optJSONObject(0)
             "${ev?.optString("time_label", "")} ${ev?.optString("title", "")}".trim()
         } else {
-            "AGY Remote"
+            "TetraSync"
         }
 
         if (pixelMode) {
@@ -970,7 +1047,7 @@ object TetraWidgetRenderer {
                 R.id.widget_brand_img,
                 TetraWidgetBitmapRenderer.renderText(
                     context = context,
-                    text = "AGY Remote",
+                    text = "TetraSync",
                     sizeSp = 14.5f,
                     colorRes = R.color.widget_text_primary,
                     maxWidthDp = 110f,
