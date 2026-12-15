@@ -26,8 +26,8 @@ import '../hub/hub_controller.dart';
 import 'node_pairing_section.dart';
 
 enum SettingsCategory {
-  appearance,
-  input,
+  general,
+  desktop,
   node,
   network,
   account,
@@ -47,18 +47,18 @@ class _SettingsCategoryMeta {
 
 const List<_SettingsCategoryMeta> _kSettingsCategories = [
   _SettingsCategoryMeta(
-    category: SettingsCategory.appearance,
-    title: '外观与显示',
-    icon: Icons.palette_outlined,
+    category: SettingsCategory.general,
+    title: '通用',
+    icon: Icons.tune_rounded,
   ),
   _SettingsCategoryMeta(
-    category: SettingsCategory.input,
-    title: '消息与输入',
-    icon: Icons.keyboard_outlined,
+    category: SettingsCategory.desktop,
+    title: '桌面与传送门',
+    icon: Icons.desktop_windows_outlined,
   ),
   _SettingsCategoryMeta(
     category: SettingsCategory.node,
-    title: '节点控制',
+    title: '节点与电源',
     icon: Icons.dns_outlined,
   ),
   _SettingsCategoryMeta(
@@ -222,12 +222,21 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
   bool get _isAdmin => widget.user.role == 'admin';
 
-  List<_SettingsCategoryMeta> get _visibleCategories => _kSettingsCategories;
+  List<_SettingsCategoryMeta> get _visibleCategories => _kSettingsCategories.where((m) {
+        if (m.category == SettingsCategory.account) return false;
+        if (m.category == SettingsCategory.desktop && !DesktopWindowService.isWindowsDesktop) {
+          return false;
+        }
+        return true;
+      }).toList();
 
   @override
   void initState() {
     super.initState();
-    _selectedCategory = widget.initialCategory ?? SettingsCategory.appearance;
+    final reqCat = widget.initialCategory ?? SettingsCategory.general;
+    final blockedDesktop =
+        reqCat == SettingsCategory.desktop && !DesktopWindowService.isWindowsDesktop;
+    _selectedCategory = blockedDesktop ? SettingsCategory.general : reqCat;
     _showMobileDetail = !widget.isSplitPane && widget.initialCategory != null;
     _savedUrl = widget.currentUrl;
     _urlController = TextEditingController(text: widget.currentUrl);
@@ -1024,15 +1033,15 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     required HubState hubState,
   }) {
     switch (category) {
-      case SettingsCategory.appearance:
+      case SettingsCategory.general:
         final modeLabel = isDark ? '夜间' : '日间';
         final accentLabel = themeState.accent.name.split(' ').first;
-        final scalePct = '${(themeState.fontScale * 100).round()}%';
-        return '$modeLabel · $accentLabel · ${themeState.cjkFont.name}/${themeState.latinFont.name} · $scalePct';
-      case SettingsCategory.input:
         final queueLabel = prefs.queueMode == ComposerPrefs.queueModeImmediate ? '立即发送' : '排队入列';
-        final sendLabel = prefs.isCtrlEnterToSend ? 'Ctrl+Enter 发送' : 'Enter 发送';
-        return '$queueLabel · $sendLabel';
+        return '$modeLabel · $accentLabel · $queueLabel';
+      case SettingsCategory.desktop:
+        return DesktopWindowService.instance.closeActionNotifier.value == DesktopCloseAction.capsule
+            ? '传送门小胶囊 · 接收目录'
+            : '托盘守护 · 接收目录';
       case SettingsCategory.node:
         final node = hubState.currentNode;
         final power = hubState.nodePowerStatus;
@@ -1040,7 +1049,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         if (power != null && power.enabled) {
           return '$nodeName · 已预约${power.actionLabel}';
         }
-        return nodeName.isNotEmpty ? '当前节点：$nodeName' : '电源控制与节点版本';
+        return nodeName.isNotEmpty ? nodeName : '电源与节点';
       case SettingsCategory.network:
         final anyActive = (_discordConfigured && _discordWebhookEnabled) ||
             (_ntfyConfigured && _ntfyEnabled) ||
@@ -1096,6 +1105,103 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     );
   }
 
+  Widget _buildAccountDockCard({
+    required Key cardKey,
+    required bool isDark,
+    required Color primary,
+    required bool active,
+    required bool hasUpdate,
+    required VoidCallback onTap,
+  }) {
+    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final displayName = widget.user.displayName.trim().isNotEmpty
+        ? widget.user.displayName.trim()
+        : widget.user.username;
+    final initial = displayName.isNotEmpty ? displayName.substring(0, 1).toUpperCase() : 'U';
+
+    return InkWell(
+      key: cardKey,
+      borderRadius: BorderRadius.circular(11),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        decoration: BoxDecoration(
+          color: active
+              ? primary.withValues(alpha: isDark ? 0.16 : 0.11)
+              : (isDark ? AppColors.darkBg : Colors.white),
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(
+            color: active ? primary.withValues(alpha: 0.55) : border,
+          ),
+        ),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 15,
+              backgroundColor: primary.withValues(alpha: 0.16),
+              child: Text(
+                initial,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: primary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Row(
+                    children: [
+                      Text(
+                        'v$_appVersion',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontFamily: 'monospace',
+                          color: isDark ? Colors.white54 : Colors.black54,
+                        ),
+                      ),
+                      if (hasUpdate) ...[
+                        const SizedBox(width: 5),
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.redAccent,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 16,
+              color: isDark ? Colors.white38 : Colors.black38,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildDesktopSplitPane({
     required bool isDark,
     required Color primary,
@@ -1136,7 +1242,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     children: _visibleCategories.map((meta) {
                       final active = _selectedCategory == meta.category;
-                      final showDot = meta.category == SettingsCategory.account && hasUpdate;
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 3),
                         child: InkWell(
@@ -1178,21 +1283,23 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                                     ),
                                   ),
                                 ),
-                                if (showDot)
-                                  Container(
-                                    width: 7,
-                                    height: 7,
-                                    decoration: const BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: Colors.redAccent,
-                                    ),
-                                  ),
                               ],
                             ),
                           ),
                         ),
                       );
                     }).toList(),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+                  child: _buildAccountDockCard(
+                    cardKey: const ValueKey('settings_nav_account'),
+                    isDark: isDark,
+                    primary: primary,
+                    active: _selectedCategory == SettingsCategory.account,
+                    hasUpdate: hasUpdate,
+                    onTap: () => setState(() => _selectedCategory = SettingsCategory.account),
                   ),
                 ),
               ],
@@ -1308,103 +1415,105 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   primary: primary,
                 ),
               )
-            : ListView.separated(
+            : ListView(
                 padding: const EdgeInsets.all(14),
-                itemCount: _visibleCategories.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 8),
-                itemBuilder: (_, idx) {
-                  final meta = _visibleCategories[idx];
-                  final summary = _categorySummary(
-                    meta.category,
-                    isDark: isDark,
-                    themeState: themeState,
-                    prefs: prefs,
-                    hubState: hubState,
-                  );
-                  final showDot = meta.category == SettingsCategory.account && hasUpdate;
-                  return Material(
-                    color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-                    borderRadius: BorderRadius.circular(12),
-                    child: InkWell(
-                      key: ValueKey('settings_mobile_item_${meta.category.name}'),
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: () {
-                        setState(() {
-                          _selectedCategory = meta.category;
-                          _showMobileDetail = true;
-                        });
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                        decoration: BoxDecoration(
+                children: [
+                  for (final meta in _visibleCategories) ...[
+                    Builder(builder: (_) {
+                      final summary = _categorySummary(
+                        meta.category,
+                        isDark: isDark,
+                        themeState: themeState,
+                        prefs: prefs,
+                        hubState: hubState,
+                      );
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Material(
+                          color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 34,
-                              height: 34,
+                          child: InkWell(
+                            key: ValueKey('settings_mobile_item_${meta.category.name}'),
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () {
+                              setState(() {
+                                _selectedCategory = meta.category;
+                                _showMobileDetail = true;
+                              });
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
                               decoration: BoxDecoration(
-                                color: primary.withValues(alpha: isDark ? 0.16 : 0.12),
-                                borderRadius: BorderRadius.circular(9),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                                ),
                               ),
-                              child: Icon(meta.icon, size: 18, color: primary),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                              child: Row(
                                 children: [
-                                  Row(
-                                    children: [
-                                      Text(
-                                        meta.title,
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                          color: isDark ? Colors.white : Colors.black87,
+                                  Container(
+                                    width: 34,
+                                    height: 34,
+                                    decoration: BoxDecoration(
+                                      color: primary.withValues(alpha: isDark ? 0.16 : 0.12),
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                    child: Icon(meta.icon, size: 18, color: primary),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          meta.title,
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w600,
+                                            color: isDark ? Colors.white : Colors.black87,
+                                          ),
                                         ),
-                                      ),
-                                      if (showDot) ...[
-                                        const SizedBox(width: 6),
-                                        Container(
-                                          width: 7,
-                                          height: 7,
-                                          decoration: const BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: Colors.redAccent,
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          summary,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: isDark ? Colors.white54 : Colors.black54,
                                           ),
                                         ),
                                       ],
-                                    ],
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    summary,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      color: isDark ? Colors.white54 : Colors.black54,
                                     ),
+                                  ),
+                                  Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: 20,
+                                    color: isDark ? Colors.white38 : Colors.black38,
                                   ),
                                 ],
                               ),
                             ),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              size: 20,
-                              color: isDark ? Colors.white38 : Colors.black38,
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
-                  );
-                },
+                      );
+                    }),
+                  ],
+                  const SizedBox(height: 8),
+                  _buildAccountDockCard(
+                    cardKey: const ValueKey('settings_mobile_item_account'),
+                    isDark: isDark,
+                    primary: primary,
+                    active: false,
+                    hasUpdate: hasUpdate,
+                    onTap: () {
+                      setState(() {
+                        _selectedCategory = SettingsCategory.account;
+                        _showMobileDetail = true;
+                      });
+                    },
+                  ),
+                ],
               ),
       ),
     );
@@ -1416,10 +1525,19 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     required Color primary,
   }) {
     switch (category) {
-      case SettingsCategory.appearance:
-        return _buildAppearanceSection(isDark, primary);
-      case SettingsCategory.input:
-        return _buildInputSection(isDark, primary);
+      case SettingsCategory.general:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildAppearanceSection(isDark, primary),
+            const SizedBox(height: 18),
+            Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
+            const SizedBox(height: 14),
+            _buildInputSection(isDark, primary),
+          ],
+        );
+      case SettingsCategory.desktop:
+        return _buildDesktopSection(isDark, primary);
       case SettingsCategory.node:
         return _buildNodeSection(isDark, primary);
       case SettingsCategory.network:
@@ -1438,11 +1556,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       children: [
         _buildSegmented(
           title: '主题模式',
-          subtitle: switch (themeState.themeMode) {
-            ThemeMode.system => '跟随系统（当前${isDark ? '夜间' : '日间'}）',
-            ThemeMode.light => '浅色清爽模式',
-            ThemeMode.dark => '深色护眼模式',
-          },
           options: const [
             (id: 'system', label: '跟随系统'),
             (id: 'light', label: '日间'),
@@ -1462,7 +1575,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         ),
         const SizedBox(height: 14),
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: isDark ? Colors.white.withValues(alpha: 0.03) : Colors.black.withValues(alpha: 0.025),
             borderRadius: BorderRadius.circular(10),
@@ -1473,28 +1586,13 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           child: Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '启动开屏动画',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      themeState.splashAnimationEnabled
-                          ? '开启呼吸灯启动过渡'
-                          : '关闭动画，启动后直接进入',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  '启动开屏动画',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                  ),
                 ),
               ),
               Switch.adaptive(
@@ -1505,38 +1603,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             ],
           ),
         ),
-        if (DesktopWindowService.isWindowsDesktop) ...[
-          const SizedBox(height: 14),
-          ValueListenableBuilder<DesktopCloseAction>(
-            valueListenable: DesktopWindowService.instance.closeActionNotifier,
-            builder: (_, closeAction, __) => _buildSegmented(
-              title: '关闭主窗口时',
-              subtitle: switch (closeAction) {
-                DesktopCloseAction.capsule => '收起为可拖动传送门小胶囊（保留托盘与节点）',
-                DesktopCloseAction.trayExit => '彻底退出前端释放内存（仅留托盘守护本机节点）',
-                DesktopCloseAction.ask => '每次点击右上角关闭时弹出选择',
-              },
-              options: const [
-                (id: 'capsule', label: '传送门小胶囊'),
-                (id: 'trayExit', label: '仅留托盘'),
-                (id: 'ask', label: '每次询问'),
-              ],
-              selectedId: closeAction.name,
-              onSelected: (id) {
-                final next = switch (id) {
-                  'capsule' => DesktopCloseAction.capsule,
-                  'trayExit' => DesktopCloseAction.trayExit,
-                  _ => DesktopCloseAction.ask,
-                };
-                unawaited(DesktopWindowService.instance.setCloseAction(next));
-              },
-              isDark: isDark,
-              primary: primary,
-            ),
-          ),
-          const SizedBox(height: 16),
-          _buildPortalSettingsCard(isDark, primary),
-        ],
         const SizedBox(height: 18),
         Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
         const SizedBox(height: 14),
@@ -1626,11 +1692,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Text(
           '次语言字体（英文 / 数字）',
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          '纯英文与数字字符优先使用该字体，中/日文字自动回退到主语言字体',
-          style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black45),
         ),
         const SizedBox(height: 8),
         _buildFontGrid(
@@ -1823,7 +1884,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         ),
         const SizedBox(height: 6),
         Text(
-          '桌面时钟字体（切换为点阵像素时将启用全卡片缝合像素体）',
+          '桌面时钟字体',
           style: TextStyle(fontSize: 11.5, color: textSecondary),
         ),
         const SizedBox(height: 8),
@@ -1878,22 +1939,13 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           }).toList(),
         ),
         const SizedBox(height: 14),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              '已关注的桌面会话 (${widgetPrefs.pinnedSessions.length}/${WidgetPrefsState.maxPinnedSessions})',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: textPrimary,
-              ),
-            ),
-            Text(
-              '在左侧会话菜单可固定/取消',
-              style: TextStyle(fontSize: 11, color: textSecondary),
-            ),
-          ],
+        Text(
+          '已关注的桌面会话 (${widgetPrefs.pinnedSessions.length}/${WidgetPrefsState.maxPinnedSessions})',
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: textPrimary,
+          ),
         ),
         const SizedBox(height: 8),
         if (widgetPrefs.pinnedSessions.isEmpty)
@@ -1906,7 +1958,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               border: Border.all(color: borderColor),
             ),
             child: Text(
-              '暂未关注任何会话。打开左侧会话列表，点击会话右侧「⋮」选择「固定到桌面小组件」，即可在手机桌面点击直达。',
+              '暂未固定会话',
               style: TextStyle(fontSize: 11.5, color: textSecondary, height: 1.4),
             ),
           )
@@ -1985,25 +2037,13 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             child: Row(
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '后台保活 / 忽略电池优化',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        _ignoringBatteryOpt == true
-                            ? '已允许后台运行（像素时钟分钟跳分更稳定）'
-                            : '防止系统省电延迟像素时钟跳分与离线通知',
-                        style: TextStyle(fontSize: 11, color: textSecondary),
-                      ),
-                    ],
+                  child: Text(
+                    '后台保活 / 忽略电池优化',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: textPrimary,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -2091,33 +2131,17 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            opt.name,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                              color: isSelected
-                                  ? primary
-                                  : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            opt.description,
-                            style: TextStyle(
-                              fontSize: 10,
-                              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
+                      child: Text(
+                        opt.name,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                          color: isSelected
+                              ? primary
+                              : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     if (isLoading)
@@ -2138,6 +2162,38 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     );
   }
 
+  Widget _buildDesktopSection(bool isDark, Color primary) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ValueListenableBuilder<DesktopCloseAction>(
+          valueListenable: DesktopWindowService.instance.closeActionNotifier,
+          builder: (_, closeAction, __) => _buildSegmented(
+            title: '关闭主窗口时',
+            options: const [
+              (id: 'capsule', label: '传送门小胶囊'),
+              (id: 'trayExit', label: '仅留托盘'),
+              (id: 'ask', label: '每次询问'),
+            ],
+            selectedId: closeAction.name,
+            onSelected: (id) {
+              final next = switch (id) {
+                'capsule' => DesktopCloseAction.capsule,
+                'trayExit' => DesktopCloseAction.trayExit,
+                _ => DesktopCloseAction.ask,
+              };
+              unawaited(DesktopWindowService.instance.setCloseAction(next));
+            },
+            isDark: isDark,
+            primary: primary,
+          ),
+        ),
+        const SizedBox(height: 16),
+        _buildPortalSettingsCard(isDark, primary),
+      ],
+    );
+  }
+
   Widget _buildInputSection(bool isDark, Color primary) {
     final prefs = ref.watch(composerPrefsProvider);
     final prefsNotifier = ref.read(composerPrefsProvider.notifier);
@@ -2152,7 +2208,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         const SizedBox(height: 12),
         _buildSegmented(
           title: '运行中发送策略',
-          subtitle: '配置 Agent 运行期间发送新消息的行为',
           options: const [
             (id: ComposerPrefs.queueModeQueue, label: '排队入列'),
             (id: ComposerPrefs.queueModeImmediate, label: '立即发送'),
@@ -2599,7 +2654,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
         ),
         const SizedBox(height: 8),
-        if (kIsWeb) ...[
+        if (kIsWeb)
           Text(
             widget.currentUrl,
             style: TextStyle(
@@ -2607,13 +2662,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               fontFamily: 'monospace',
               color: isDark ? Colors.white70 : Colors.black87,
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Web 版自动连接当前同源网关。',
-            style: TextStyle(fontSize: 11, color: isDark ? Colors.white38 : Colors.black45),
-          ),
-        ] else ...[
+          )
+        else ...[
           Row(
             children: [
               Expanded(
@@ -2651,11 +2701,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '修改网关地址后将在下次重连生效；若填写直连地址，启动时将优先极速并发探测内网/Tailnet 链路。',
-            style: TextStyle(fontSize: 11, color: isDark ? Colors.white38 : Colors.black45),
           ),
         ],
         const SizedBox(height: 18),
@@ -2829,11 +2874,13 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               ),
             ),
         ],
-        const SizedBox(height: 6),
-        Text(
-          '离线时运行 >= ${_notifyMinRunSeconds.toInt()}s 完成、报错或等待确认超过 ${_notifyAskDelaySeconds.toInt()}s 自动推送。',
-          style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black54),
-        ),
+        if (!_isAdmin) ...[
+          const SizedBox(height: 6),
+          Text(
+            '完成 ≥ ${_notifyMinRunSeconds.toInt()}s / 确认超时 ≥ ${_notifyAskDelaySeconds.toInt()}s',
+            style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black54),
+          ),
+        ],
         if (_isAdmin) ...[
           const SizedBox(height: 12),
           Row(
@@ -3214,6 +3261,100 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     );
   }
 
+  Future<void> _confirmAndExecuteImmediatePower(
+    String action, {
+    required HostNode node,
+    required HubState hubState,
+    required HubController hubNotifier,
+  }) async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isReboot = action == 'reboot';
+    final label = isReboot ? '重启' : '关机';
+    final power = hubState.nodePowerStatus;
+    final runningCount = hubState.runningSessionIds.length > (power?.runningSessions ?? 0)
+        ? hubState.runningSessionIds.length
+        : (power?.runningSessions ?? 0);
+    final pendingApprovals = hubState.pendingApprovals.length > (power?.pendingApprovals ?? 0)
+        ? hubState.pendingApprovals.length
+        : (power?.pendingApprovals ?? 0);
+    final queuedCount = hubState.sessionQueue.items.length > (power?.queuedMessages ?? 0)
+        ? hubState.sessionQueue.items.length
+        : (power?.queuedMessages ?? 0);
+
+    final busyParts = <String>[];
+    if (runningCount > 0) busyParts.add('$runningCount 个运行中会话');
+    if (pendingApprovals > 0) busyParts.add('$pendingApprovals 个待审批');
+    if (queuedCount > 0) busyParts.add('$queuedCount 条排队消息');
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          '立即$label ${node.name}？',
+          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (busyParts.isNotEmpty) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                margin: const EdgeInsets.only(bottom: 10),
+                decoration: BoxDecoration(
+                  color: AppColors.statusRed(isDark).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: AppColors.statusRed(isDark).withValues(alpha: 0.40),
+                  ),
+                ),
+                child: Text(
+                  '警告：检测到 ${busyParts.join('、')}，立即执行将中断任务。',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.statusRed(isDark),
+                  ),
+                ),
+              ),
+            ],
+            Text(
+              isReboot
+                  ? '确认后将在约 5 秒后重启 ${node.name}。'
+                  : '确认后将在约 5 秒后关闭 ${node.name}。',
+              style: const TextStyle(fontSize: 13),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: isReboot
+                  ? AppColors.statusAmber(isDark)
+                  : AppColors.statusRed(isDark),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text('确认立即$label'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final err = await hubNotifier.executeNodePowerNow(action: action);
+    if (!mounted) return;
+    if (err != null) {
+      AppTopToast.show(context, err, isError: true);
+    } else {
+      AppTopToast.show(context, '已向 ${node.name} 下发立即$label指令（约 5 秒后执行）');
+    }
+  }
+
   Widget _buildNodePowerSection(bool isDark, Color primary) {
     final hubState = ref.watch(hubControllerProvider);
     final hubNotifier = ref.read(hubControllerProvider.notifier);
@@ -3222,6 +3363,14 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final armed = power != null && power.enabled;
     final activeAction = armed ? power.action : _selectedPowerAction;
     final nodeName = node?.name ?? hubState.selectedNodeId;
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final cardBg = isDark ? const Color(0xFF111113) : const Color(0xFFF8F8F9);
+
+    String actionWord(String act) => switch (act) {
+          'sleep' => '睡眠',
+          'reboot' => '重启',
+          _ => '关机',
+        };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3229,7 +3378,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Row(
           children: [
             Text(
-              '完成后自动电源',
+              '节点电源控制',
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
             ),
             const Spacer(),
@@ -3251,40 +3400,38 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         if (node == null)
           Text(
-            '请先选择一个可用节点。',
+            '请先选择可用节点',
             style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white54 : Colors.black54),
           )
         else if (node.isLocal)
           Text(
-            '当前为网关宿主机（${node.name}），系统策略禁止远程关机或睡眠。',
+            '网关宿主机（${node.name}）不支持远程电源控制',
             style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white54 : Colors.black54),
           )
         else if (!node.canWrite)
           Text(
-            '当前账号对 ${node.name} 为只读权限，无法预约关机或睡眠。',
+            '当前账号对 ${node.name} 为只读权限',
             style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white54 : Colors.black54),
           )
         else if (power != null && !power.supported)
           Text(
-            power.message.isNotEmpty ? power.message : '该节点未开启远程电源控制支持。',
+            power.message.isNotEmpty ? power.message : '该节点未开启远程电源控制',
             style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white54 : Colors.black54),
           )
         else ...[
-          Text(
-            armed && power.message.isNotEmpty
-                ? power.message
-                : '当该节点所有会话、排队队列和工具审批全部清空后，静默确认 20s 并进入 60s 可取消倒计时。',
-            style: TextStyle(
-              fontSize: 11,
-              color: armed
-                  ? AppColors.statusAmber(isDark)
-                  : (isDark ? Colors.white54 : Colors.black54),
+          if (armed && power.message.isNotEmpty) ...[
+            Text(
+              power.message,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: AppColors.statusAmber(isDark),
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
+            const SizedBox(height: 8),
+          ],
           Row(
             children: [
               Container(
@@ -3297,6 +3444,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   mainAxisSize: MainAxisSize.min,
                   children: const [
                     (id: 'shutdown', label: '关机'),
+                    (id: 'reboot', label: '重启'),
                     (id: 'sleep', label: '睡眠'),
                   ].map((opt) {
                     final selected = activeAction == opt.id;
@@ -3366,15 +3514,17 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                           }
                         },
                   icon: Icon(
-                    _selectedPowerAction == 'sleep'
-                        ? Icons.bedtime_rounded
-                        : Icons.power_settings_new_rounded,
+                    switch (_selectedPowerAction) {
+                      'sleep' => Icons.bedtime_rounded,
+                      'reboot' => Icons.restart_alt_rounded,
+                      _ => Icons.power_settings_new_rounded,
+                    },
                     size: 15,
                   ),
                   label: Text(
                     hubState.isUpdatingNodePower
                         ? '提交中...'
-                        : '开启完成后${_selectedPowerAction == 'sleep' ? '睡眠' : '关机'}',
+                        : '开启完成后${actionWord(_selectedPowerAction)}',
                     style: const TextStyle(fontSize: 11.5),
                   ),
                   style: FilledButton.styleFrom(
@@ -3384,6 +3534,78 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 ),
             ],
           ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: borderColor),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '立即电源操作',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('node_power_reboot_now_btn'),
+                  onPressed: hubState.isUpdatingNodePower
+                      ? null
+                      : () => unawaited(
+                            _confirmAndExecuteImmediatePower(
+                              'reboot',
+                              node: node,
+                              hubState: hubState,
+                              hubNotifier: hubNotifier,
+                            ),
+                          ),
+                  icon: Icon(Icons.restart_alt_rounded, size: 15, color: AppColors.statusAmber(isDark)),
+                  label: Text(
+                    '立即重启',
+                    style: TextStyle(fontSize: 11.5, color: AppColors.statusAmber(isDark)),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    backgroundColor: AppColors.statusAmber(isDark).withValues(alpha: 0.10),
+                    side: BorderSide(color: AppColors.statusAmber(isDark).withValues(alpha: 0.45)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  key: const ValueKey('node_power_shutdown_now_btn'),
+                  onPressed: hubState.isUpdatingNodePower
+                      ? null
+                      : () => unawaited(
+                            _confirmAndExecuteImmediatePower(
+                              'shutdown',
+                              node: node,
+                              hubState: hubState,
+                              hubNotifier: hubNotifier,
+                            ),
+                          ),
+                  icon: Icon(Icons.power_settings_new_rounded, size: 15, color: AppColors.statusRed(isDark)),
+                  label: Text(
+                    '立即关机',
+                    style: TextStyle(fontSize: 11.5, color: AppColors.statusRed(isDark)),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    backgroundColor: AppColors.statusRed(isDark).withValues(alpha: 0.10),
+                    side: BorderSide(color: AppColors.statusRed(isDark).withValues(alpha: 0.45)),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ],
     );
@@ -3391,13 +3613,14 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
   Widget _buildSegmented({
     required String title,
-    required String subtitle,
+    String? subtitle,
     required List<({String id, String label})> options,
     required String selectedId,
     required ValueChanged<String> onSelected,
     required bool isDark,
     required Color primary,
   }) {
+    final hasSub = subtitle != null && subtitle.trim().isNotEmpty;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -3413,11 +3636,13 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   color: isDark ? Colors.white : Colors.black87,
                 ),
               ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black54),
-              ),
+              if (hasSub) ...[
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black54),
+                ),
+              ],
             ],
           ),
         ),
@@ -3521,12 +3746,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          Text(
-            '其他节点拖入传送门发送过来的文件将自动保存在此目录（默认 Downloads\\TetraSync）：',
-            style: TextStyle(fontSize: 11.5, color: textSecondary),
-          ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           InkWell(
             onTap: displayDir.isEmpty
                 ? null
@@ -3622,19 +3842,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '收到跨节点文字自动写入剪贴板',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: textPrimary),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '开启后，其他节点发来文字时可直接 Ctrl+V 粘贴',
-                      style: TextStyle(fontSize: 11, color: textSecondary),
-                    ),
-                  ],
+                child: Text(
+                  '收到跨节点文字自动写入剪贴板',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: textPrimary),
                 ),
               ),
               Switch.adaptive(
@@ -3659,7 +3869,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '共 $_portalLogCount 条收发记录（重启保留，最多保留 200 条）',
+                      '共 $_portalLogCount 条记录',
                       style: TextStyle(fontSize: 11, color: textSecondary),
                     ),
                   ],

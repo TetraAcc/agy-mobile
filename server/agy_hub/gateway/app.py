@@ -1059,7 +1059,7 @@ def create_gateway_app(
                     node_id,
                     require_write=True,
                 )
-            elif clean_subpath in ("power/status", "power/schedule", "power/cancel"):
+            elif clean_subpath in ("power/status", "power/schedule", "power/cancel", "power/execute"):
                 require_write = request.method != "GET"
                 perms = auth_service.check_node_access(
                     user,

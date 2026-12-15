@@ -422,7 +422,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
     });
 
-    testWidgets('进入末尾含超长 AI 回复的已有会话时直接定位到对话末尾，切走再切回保留上次阅读位置', (tester) async {
+    testWidgets('进入末尾含超长 AI 回复的已有会话时默认定位到最后一次用户提示词，切走再切回同样定位且与定位条最下锚点一致', (tester) async {
       tester.view.physicalSize = const Size(420, 760);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -433,8 +433,10 @@ void main() {
       final msgs = [
         _makeUserMsg(1, '问题1'),
         _makeAiMsg(2, '简短回复1\n第二行\n第三行'),
-        _makeUserMsg(3, '请给我一份完整总结'),
-        _makeAiMsg(4, makeLongText('【末条超长总结开头】', lines: 90)),
+        _makeUserMsg(3, '问题2'),
+        _makeAiMsg(4, '简短回复2\n第二行\n第三行'),
+        _makeUserMsg(5, '请给我一份完整总结'),
+        _makeAiMsg(6, makeLongText('【末条超长总结开头】', lines: 90)),
       ];
       final fakeHub = _FakeHubController(
         HubState(
@@ -456,10 +458,15 @@ void main() {
 
       final controller = tester.widget<ListView>(find.byType(ListView).first).controller!;
       expect(controller.position.maxScrollExtent, greaterThan(600));
-      expect((controller.position.maxScrollExtent - controller.position.pixels).abs(), lessThanOrEqualTo(4.0));
+      expect(find.text('请给我一份完整总结'), findsOneWidget);
+      expect(find.textContaining('【末条超长总结开头】'), findsOneWidget);
+      expect(controller.position.pixels, lessThan(controller.position.maxScrollExtent - 300));
+      expect(find.byKey(const ValueKey('chat_scroll_floating_btn')), findsOneWidget);
 
-      // 用户上翻历史到 180 处，切去 sess-other 再切回 sess-4，应精准恢复到 180
-      controller.jumpTo(180);
+      final initialOffset = controller.position.pixels;
+
+      // 用户滑回顶部 0 后，切去 sess-other 再切回 sess-4：不记忆旧位置，重新定位到最后一次用户提示词
+      controller.jumpTo(0);
       await tester.pumpAndSettle();
 
       fakeHub.state = fakeHub.state.copyWith(
@@ -476,7 +483,23 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(controller.position.pixels, closeTo(180, 2.0));
+      expect(controller.position.pixels, closeTo(initialOffset, 2.0));
+      expect(find.text('请给我一份完整总结'), findsOneWidget);
+      expect(find.textContaining('【末条超长总结开头】'), findsOneWidget);
+
+      // 再次滑回顶部 0，并拖动右侧定位条到最下一个锚点，验证默认定位与定位条最下锚点一致
+      controller.jumpTo(0);
+      await tester.pumpAndSettle();
+
+      final railRect = tester.getRect(find.byType(PromptJumpRail));
+      final gesture = await tester.startGesture(Offset(railRect.right - 20, railRect.center.dy));
+      await tester.pump(const Duration(milliseconds: 32));
+      await gesture.moveTo(Offset(railRect.right - 20, railRect.center.dy + 22));
+      await tester.pump(const Duration(milliseconds: 32));
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(controller.position.pixels, closeTo(initialOffset, 2.0));
       await tester.pump(const Duration(seconds: 2));
     });
 
@@ -530,7 +553,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 初始在会话最底部，前两轮早已滚出视口被 ListView 卸载
+      // 初始定位在最后一轮用户提示词，前两轮早已滚出视口被 ListView 卸载
       expect(find.text('【第二轮关键锚点】'), findsNothing);
       expect(find.byType(PromptJumpRail), findsOneWidget);
 

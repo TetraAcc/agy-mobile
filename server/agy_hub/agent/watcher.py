@@ -186,6 +186,16 @@ class SessionEventHub:
             if emitted_error_steps:
                 initial_step = max(initial_step, max(emitted_error_steps))
             initial_running = await self.provider.is_session_running(sid)
+            initial_approvals: list[ToolApprovalItem] = []
+            initial_approvals_sig = ""
+            initial_approval_check_at = 0.0
+            if self.provider.supports_tool_approval:
+                try:
+                    initial_approvals = await self.provider.get_pending_approvals(sid)
+                except Exception as exc:
+                    logger.debug("Initial approval fetch failed for %s: %s", sid, exc)
+                initial_approvals_sig = _approvals_signature(initial_approvals)
+                initial_approval_check_at = time.monotonic()
             state = _SessionWatchState(
                 session_id=sid,
                 watched_path=watched_path,
@@ -196,9 +206,14 @@ class SessionEventHub:
                 last_conv_db_size=conv_size,
                 emitted_error_steps=emitted_error_steps,
                 emitted_error_sigs=emitted_error_sigs,
+                last_approvals_sig=initial_approvals_sig,
+                last_approval_check_at=initial_approval_check_at,
             )
             self._sessions[sid] = state
             state.task = asyncio.create_task(self._watch_session(sid))
+            created_new = True
+        else:
+            created_new = False
 
         state.subscribers.add(ws)
         self._ws_subscriptions.setdefault(ws, set()).add(sid)
@@ -258,13 +273,16 @@ class SessionEventHub:
             WsEventSessionStatus(session_id=sid, is_running=current_running).model_dump_json(),
         )
         if self.provider.supports_tool_approval:
-            try:
-                approvals = await self.provider.get_pending_approvals(sid)
-            except Exception as exc:
-                logger.debug("Initial approval fetch failed for %s: %s", sid, exc)
-                approvals = []
-            state.last_approvals_sig = _approvals_signature(approvals)
-            state.last_approval_check_at = time.monotonic()
+            if created_new:
+                approvals = initial_approvals
+            else:
+                try:
+                    approvals = await self.provider.get_pending_approvals(sid)
+                except Exception as exc:
+                    logger.debug("Initial approval fetch failed for %s: %s", sid, exc)
+                    approvals = []
+                state.last_approvals_sig = _approvals_signature(approvals)
+                state.last_approval_check_at = time.monotonic()
             if approvals:
                 await self._send_safe(
                     ws,
@@ -461,13 +479,16 @@ class SessionEventHub:
 
                 if self.provider.supports_tool_approval:
                     now = time.monotonic()
+                    approval_interval = (
+                        self.poll_interval
+                        if self.poll_interval < 0.25
+                        else (0.8 if (is_running or bool(state.last_approvals_sig)) else 1.5)
+                    )
                     should_check_approvals = (
-                        is_running
-                        or bool(state.last_approvals_sig)
-                        or bool(steps)
+                        bool(steps)
                         or conv_changed
                         or just_finished
-                        or (now - state.last_approval_check_at) >= 1.5
+                        or (now - state.last_approval_check_at) >= approval_interval
                     )
                     if should_check_approvals:
                         try:
@@ -490,9 +511,9 @@ class SessionEventHub:
                                 )
 
                 if is_running or bool(steps):
-                    sleep_sec = min(self.poll_interval, 0.1)
+                    sleep_sec = min(self.poll_interval, 0.35)
                 elif self.poll_interval >= 0.25:
-                    sleep_sec = 0.4
+                    sleep_sec = 0.5
                 else:
                     sleep_sec = self.poll_interval
                 await asyncio.sleep(sleep_sec)

@@ -89,7 +89,6 @@ class ContextMenuSheet extends StatelessWidget {
                   context,
                   icon: Icons.bolt_rounded,
                   title: '快捷指令',
-                  subtitle: '选用、管理或一键发送常用 Prompt 指令',
                   onTap: () {
                     Navigator.pop(context);
                     onOpenQuickCommands!();
@@ -100,7 +99,6 @@ class ContextMenuSheet extends StatelessWidget {
                   context,
                   icon: Icons.upload_file_rounded,
                   title: '添加本地文件',
-                  subtitle: '选择本地代码、文档或配置批量上传（支持多选）',
                   onTap: () {
                     Navigator.pop(context);
                     onPickFile();
@@ -110,7 +108,6 @@ class ContextMenuSheet extends StatelessWidget {
                   context,
                   icon: Icons.image_outlined,
                   title: '上传图片',
-                  subtitle: '选择本地图片批量上传 (支持多选，Web 支持 Ctrl+V / 拖拽)',
                   onTap: () {
                     Navigator.pop(context);
                     onPickImage();
@@ -121,7 +118,6 @@ class ContextMenuSheet extends StatelessWidget {
                     context,
                     icon: Icons.photo_camera_outlined,
                     title: '拍照上传',
-                    subtitle: '调用系统相机拍照并直接添加为附件',
                     onTap: () {
                       Navigator.pop(context);
                       onTakePhoto!();
@@ -133,7 +129,6 @@ class ContextMenuSheet extends StatelessWidget {
                   context,
                   icon: Icons.folder_open_rounded,
                   title: '工作区文件',
-                  subtitle: '浏览受控工程文件、在线预览 PDF/图片与下载',
                   onTap: () {
                     Navigator.pop(context);
                     onOpenWorkspaceFiles!();
@@ -143,7 +138,6 @@ class ContextMenuSheet extends StatelessWidget {
                 context,
                 icon: Icons.difference_rounded,
                 title: '变更评审 (Diff)',
-                subtitle: '查看本会话文件修改与工程 Git 变更，划选文字可引用或标注',
                 onTap: () {
                   Navigator.pop(context);
                   onRequestGitDiff();
@@ -154,7 +148,6 @@ class ContextMenuSheet extends StatelessWidget {
                   context,
                   icon: Icons.auto_awesome_mosaic_outlined,
                   title: '会话文档 (Artifacts)',
-                  subtitle: '查看并审阅本会话产出的方案、脚本与图片文件',
                   onTap: () {
                     Navigator.pop(context);
                     onOpenSessionArtifacts!();
@@ -171,7 +164,6 @@ class ContextMenuSheet extends StatelessWidget {
     BuildContext context, {
     required IconData icon,
     required String title,
-    required String subtitle,
     required VoidCallback onTap,
   }) {
     return ListTile(
@@ -181,15 +173,8 @@ class ContextMenuSheet extends StatelessWidget {
         title,
         style: TextStyle(
           color: isDark ? Colors.white : Colors.black87,
-          fontSize: 13,
-          fontWeight: FontWeight.bold,
-        ),
-      ),
-      subtitle: Text(
-        subtitle,
-        style: TextStyle(
-          color: isDark ? Colors.white38 : Colors.black38,
-          fontSize: 11,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
         ),
       ),
       onTap: onTap,

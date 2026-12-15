@@ -312,10 +312,6 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                     contentPadding: EdgeInsets.zero,
                     dense: true,
                     title: const Text('开机自动启动托盘守护', style: TextStyle(fontSize: 12)),
-                    subtitle: Text(
-                      '关闭前端窗口时保留低占用后台节点运行',
-                      style: TextStyle(fontSize: 11, color: muted),
-                    ),
                     value: _autostart,
                     onChanged: (v) async {
                       final ok = await DesktopWindowService.instance.setTrayAutostartEnabled(v);
@@ -386,7 +382,7 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        '5 分钟内单次有效',
+                        '5 分钟有效',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 11, color: muted),

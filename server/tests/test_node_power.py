@@ -112,7 +112,7 @@ async def test_power_manager_waits_for_all_tasks_approvals_queues_and_settle(tmp
     mgr = NodePowerManager(provider, queue, enabled=True, poll_interval=0.02, executor=fake_exec)
     try:
         # 1. Arm while idle -> waiting_for_activity, never shuts down before a task starts
-        st = await mgr.schedule(action="sleep", armed_by="alice", settle_seconds=0.08, countdown_seconds=0.1)
+        st = await mgr.schedule(action="sleep", armed_by="simeng", settle_seconds=0.08, countdown_seconds=0.1)
         assert st.state == "waiting_for_activity"
         await asyncio.sleep(0.15)
         assert executed == []
@@ -300,6 +300,17 @@ def test_gateway_power_blocks_local_gateway_and_allows_normal_node_members(tmp_p
         r_ro = client.post("/api/v2/nodes/win/power/schedule", headers=ro_hdr, json={"action": "shutdown"})
         assert r_ro.status_code == 403
 
+        # Immediate execute: blocked on local gateway (403) & RO member (403), allowed on remote RW node
+        r_deck_exec = client.post("/api/v2/nodes/deck/power/execute", headers=admin_hdr, json={"action": "reboot"})
+        assert r_deck_exec.status_code == 403
+        r_ro_exec = client.post("/api/v2/nodes/win/power/execute", headers=ro_hdr, json={"action": "shutdown"})
+        assert r_ro_exec.status_code == 403
+        r_rw_exec = client.post("/api/v2/nodes/win/power/execute", headers=rw_hdr, json={"action": "reboot"})
+        assert r_rw_exec.status_code == 200
+        assert r_rw_exec.json()["action"] == "reboot"
+        assert r_rw_exec.json()["enabled"] is False
+        assert ("windows", "reboot") in executed
+
 
 @pytest.mark.asyncio
 async def test_default_power_executor_dispatches_by_host_os_not_provider_platform(
@@ -321,12 +332,17 @@ async def test_default_power_executor_dispatches_by_host_os_not_provider_platfor
 
     monkeypatch.setattr(power_mod.asyncio, "create_subprocess_exec", _fake_exec)
 
-    # Even if a Windows host runs the CLI provider ("deck"), shutdown must use Windows commands.
+    # Even if a Windows host runs the CLI provider ("deck"), shutdown/reboot must use Windows commands.
     monkeypatch.setattr(power_mod.sys, "platform", "win32")
     await power_mod.default_power_executor("deck", "shutdown")
     assert launched[-1][0][0] == "shutdown"
+    assert "/s" in launched[-1][0]
     assert launched[-1][1]["stdin"] == power_mod.asyncio.subprocess.DEVNULL
     assert "creationflags" in launched[-1][1]
+
+    await power_mod.default_power_executor("deck", "reboot")
+    assert launched[-1][0][0] == "shutdown"
+    assert "/r" in launched[-1][0]
 
     # Even if a Linux host receives "windows" as platform_name, it must use systemctl.
     monkeypatch.setattr(power_mod.sys, "platform", "linux")
@@ -334,3 +350,6 @@ async def test_default_power_executor_dispatches_by_host_os_not_provider_platfor
     assert launched[-1][0] == ("systemctl", "suspend")
     assert launched[-1][1]["stdin"] == power_mod.asyncio.subprocess.DEVNULL
     assert "creationflags" not in launched[-1][1]
+
+    await power_mod.default_power_executor("windows", "reboot")
+    assert launched[-1][0] == ("systemctl", "reboot")
