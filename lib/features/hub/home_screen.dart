@@ -172,7 +172,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   Timer? _sessionKeepAliveTimer;
   final Map<String, List<BtwMessageItem>> _btwHistoryByKey = <String, List<BtwMessageItem>>{};
   final Set<String> _btwBusyKeys = <String>{};
-  final Map<String, ({bool isAtBottom, double offset})> _sessionScrollMemory = {};
   String _mentionCategory = 'all';
   int _dismissedMentionAnchor = -1;
   bool _dismissedSlashMenu = false;
@@ -431,6 +430,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     });
   }
 
+  void _jumpToPromptAnchor({
+    required List<AgentMessage> messages,
+    required List<PromptRailAnchor> promptAnchors,
+    required PromptRailAnchor anchor,
+    required bool hasThinking,
+    required bool hasLoadMore,
+    bool highlightJump = true,
+    bool animated = true,
+  }) {
+    final anchorIdx = promptAnchors.indexWhere((a) => a.msgIdx == anchor.msgIdx);
+    if (anchorIdx >= 0 && mounted && _activePromptAnchorIdx != anchorIdx) {
+      setState(() => _activePromptAnchorIdx = anchorIdx);
+    }
+    _scrollToMatchedMessage(
+      allMessages: messages,
+      msgIdx: anchor.msgIdx,
+      hasThinking: hasThinking,
+      hasLoadMore: hasLoadMore,
+      alignment: 0.06,
+      highlightJump: highlightJump,
+      animated: animated,
+    );
+  }
+
   void _scrollToMatchedMessage({
     required List<AgentMessage> allMessages,
     required int msgIdx,
@@ -442,6 +465,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     double? searchHighOffset,
     double alignment = 0.35,
     bool highlightJump = false,
+    bool animated = true,
+    bool refined = false,
   }) {
     if (msgIdx < 0 || msgIdx >= allMessages.length) return;
     final hubSnapshot = ref.read(hubControllerProvider);
@@ -468,20 +493,70 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       if (!mounted || jumpSeq != _searchJumpSeq) return;
       final ctx = targetKey.currentContext;
       if (ctx != null) {
+        if (animated) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: Duration(milliseconds: attempt == 0 ? 220 : 150),
+            alignment: alignment,
+            curve: Curves.easeOutCubic,
+          ).whenComplete(() {
+            if (mounted && jumpSeq == _searchJumpSeq) {
+              _syncScrollIndicators();
+              _syncActivePromptAnchor();
+            }
+          });
+          if (highlightJump) _flashJumpHighlight(msgKey);
+          return;
+        }
         Scrollable.ensureVisible(
           ctx,
-          duration: Duration(milliseconds: attempt == 0 ? 220 : 150),
+          duration: Duration.zero,
           alignment: alignment,
-          curve: Curves.easeOutCubic,
         );
         if (highlightJump) _flashJumpHighlight(msgKey);
+        if (!refined) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || jumpSeq != _searchJumpSeq) return;
+            final ctx2 = targetKey.currentContext;
+            if (ctx2 != null) {
+              Scrollable.ensureVisible(
+                ctx2,
+                duration: Duration.zero,
+                alignment: alignment,
+              );
+            }
+            _syncScrollIndicators();
+            _syncActivePromptAnchor();
+          });
+        } else {
+          _syncScrollIndicators();
+          _syncActivePromptAnchor();
+        }
         return;
       }
       if (!_scrollController.hasClients || attempt >= 16) return;
 
       final pos = _scrollController.position;
       final maxExtent = pos.maxScrollExtent;
-      if (maxExtent <= 0) return;
+      if (maxExtent <= 0) {
+        if (attempt < 3) {
+          _scrollToMatchedMessage(
+            allMessages: allMessages,
+            msgIdx: msgIdx,
+            hasThinking: hasThinking,
+            hasLoadMore: hasLoadMore,
+            attempt: attempt + 1,
+            seq: jumpSeq,
+            alignment: alignment,
+            highlightJump: highlightJump,
+            animated: animated,
+            refined: refined,
+          );
+        } else {
+          _syncScrollIndicators();
+        }
+        return;
+      }
       final vpExtent = pos.viewportDimension.clamp(120.0, 4000.0);
 
       // Locate currently mounted message index range in the live viewport/cache
@@ -583,6 +658,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         searchHighOffset: high,
         alignment: alignment,
         highlightJump: highlightJump,
+        animated: animated,
+        refined: refined,
       );
     });
   }
@@ -1001,23 +1078,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       if (curState.activeSessionId != state.activeSessionId || curState.messages.isEmpty) {
         return;
       }
-      final pos = _scrollController.position;
-      final memKey = '${curState.selectedNodeId}:${curState.activeSessionId}';
-      final mem = _sessionScrollMemory[memKey];
-
-      if (mem != null && !mem.isAtBottom) {
-        final target = mem.offset.clamp(0.0, pos.maxScrollExtent);
-        if ((pos.pixels - target).abs() > 2.0) {
-          _scrollController.jumpTo(target);
-        }
-        if (attempt < 3 && pos.maxScrollExtent < mem.offset) {
-          _positionInitialSession(curState, attempt: attempt + 1, seq: opSeq);
-          return;
-        }
-        _syncScrollIndicators();
+      _ensureMessagesDerivedMemo(curState.messages);
+      final anchors = _memoPromptAnchors;
+      if (anchors.isNotEmpty) {
+        _jumpToPromptAnchor(
+          messages: curState.messages,
+          promptAnchors: anchors,
+          anchor: anchors.last,
+          hasThinking: curState.isActiveSessionRunning,
+          hasLoadMore: curState.hasMoreMessages,
+          highlightJump: false,
+          animated: false,
+        );
         return;
       }
 
+      // 兜底：极少数不含任何用户提示词的会话直接落到底部
+      final pos = _scrollController.position;
       if ((pos.maxScrollExtent - pos.pixels).abs() > 4.0 || pos.maxScrollExtent == 0) {
         _scrollController.jumpTo(pos.maxScrollExtent);
         if (attempt < 4) {
@@ -1085,17 +1162,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final nextMsgs = next.messages;
 
     if (prevSid != nextSid) {
-      if (prevSid.isNotEmpty && prevMsgs.isNotEmpty && _scrollController.hasClients) {
-        final prevNode = prev?.selectedNodeId ?? next.selectedNodeId;
-        if (prevNode.isNotEmpty) {
-          final pos = _scrollController.position;
-          _sessionScrollMemory['$prevNode:$prevSid'] = (
-            isAtBottom: (pos.maxScrollExtent - pos.pixels) <= 48.0,
-            offset: pos.pixels,
-          );
-        }
-      }
       _scrollOpSeq++;
+      _searchJumpSeq++;
       _pendingPrependBaseMaxExtent = null;
       _pendingPrependBaseOffset = null;
       _hasInitializedSessionScroll = nextMsgs.isNotEmpty;
@@ -1658,7 +1726,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   Future<void> _handleWidgetAction(WidgetActionEvent evt) async {
     if (!mounted) return;
     if (evt.action == 'manage_widgets') {
-      _showSettingsDialog(initialCategory: SettingsCategory.appearance);
+      _showSettingsDialog(initialCategory: SettingsCategory.general);
       return;
     }
     if (evt.action == 'open_node' && evt.nodeId.isNotEmpty) {
@@ -5423,20 +5491,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                 isMobile: !ResponsiveLayout.isTabletOrLarger(context),
                                 isScrolling: _isRailScrolling,
                                 onLoadMoreHistory: () => _handleLoadEarlierMessages(hubNotifier),
-                                onJumpToAnchor: (anchor) {
-                                  final anchorIdx = promptAnchors.indexWhere((a) => a.msgIdx == anchor.msgIdx);
-                                  if (anchorIdx >= 0) {
-                                    setState(() => _activePromptAnchorIdx = anchorIdx);
-                                  }
-                                  _scrollToMatchedMessage(
-                                    allMessages: messages,
-                                    msgIdx: anchor.msgIdx,
-                                    hasThinking: hasThinking,
-                                    hasLoadMore: hasLoadMore,
-                                    alignment: 0.06,
-                                    highlightJump: true,
-                                  );
-                                },
+                                onJumpToAnchor: (anchor) => _jumpToPromptAnchor(
+                                  messages: messages,
+                                  promptAnchors: promptAnchors,
+                                  anchor: anchor,
+                                  hasThinking: hasThinking,
+                                  hasLoadMore: hasLoadMore,
+                                  highlightJump: true,
+                                  animated: true,
+                                ),
                               ),
                             Positioned(
                               bottom: 14,

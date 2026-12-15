@@ -3471,7 +3471,7 @@ class HubController extends Notifier<HubState> {
             supported: false,
             enabled: false,
             state: 'off',
-            message: '网关宿主机不支持远程关机/睡眠',
+            message: '网关宿主机不支持远程电源控制',
           ),
         );
         _syncPowerPollTimer();
@@ -3493,7 +3493,7 @@ class HubController extends Notifier<HubState> {
     if (nodeId.isEmpty) return '请先选择节点';
     final node = state.currentNode;
     if (node != null && node.isLocal) {
-      return '网关宿主机不支持远程关机或睡眠';
+      return '网关宿主机不支持远程电源控制';
     }
     if (node != null && !node.canWrite) {
       return '当前账号对该节点为只读权限';
@@ -3544,6 +3544,42 @@ class HubController extends Notifier<HubState> {
         state = state.copyWith(isUpdatingNodePower: false);
       }
       return '取消失败: $e';
+    }
+  }
+
+  Future<String?> executeNodePowerNow({required String action}) async {
+    final nodeId = state.selectedNodeId;
+    if (nodeId.isEmpty) return '请先选择节点';
+    final node = state.currentNode;
+    if (node != null && node.isLocal) {
+      return '网关宿主机不支持远程电源控制';
+    }
+    if (node != null && !node.canWrite) {
+      return '当前账号对该节点为只读权限';
+    }
+    state = state.copyWith(isUpdatingNodePower: true);
+    try {
+      final status = await _api.executeNodePower(nodeId, action: action);
+      if (_disposed) return null;
+      state = state.copyWith(
+        nodePowerStatus: status,
+        isUpdatingNodePower: false,
+      );
+      _syncPowerPollTimer();
+      return null;
+    } on ApiException catch (e) {
+      if (!_disposed) {
+        state = state.copyWith(isUpdatingNodePower: false);
+      }
+      if (e.statusCode == 404 || e.statusCode == 422) {
+        return '该节点 Agent 版本较旧，请先更新节点后重试';
+      }
+      return e.message;
+    } catch (e) {
+      if (!_disposed) {
+        state = state.copyWith(isUpdatingNodePower: false);
+      }
+      return '执行失败: $e';
     }
   }
 }

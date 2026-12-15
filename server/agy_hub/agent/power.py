@@ -16,13 +16,13 @@ from agy_hub.common.schemas import NodePowerStatusResponse
 
 logger = logging.getLogger(__name__)
 
-PowerAction = Literal["shutdown", "sleep"]
+PowerAction = Literal["shutdown", "sleep", "reboot"]
 PowerState = Literal["off", "waiting_for_activity", "armed", "settling", "countdown", "executing"]
 PowerExecutor = Callable[[str, PowerAction], Awaitable[None]]
 
 
 async def default_power_executor(platform_name: str, action: PowerAction) -> None:
-    """Invoke native OS shutdown/sleep command based on the actual host OS."""
+    """Invoke native OS shutdown/reboot/sleep command based on the actual host OS."""
     is_windows = sys.platform == "win32"
     if is_windows:
         if action == "sleep":
@@ -33,6 +33,15 @@ async def default_power_executor(platform_name: str, action: PowerAction) -> Non
                 "Add-Type -AssemblyName System.Windows.Forms; "
                 "[System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)",
             ]
+        elif action == "reboot":
+            cmd = [
+                "shutdown",
+                "/r",
+                "/t",
+                "5",
+                "/c",
+                "AGY Remote Hub: reboot requested",
+            ]
         else:
             cmd = [
                 "shutdown",
@@ -40,10 +49,15 @@ async def default_power_executor(platform_name: str, action: PowerAction) -> Non
                 "/t",
                 "5",
                 "/c",
-                "AGY Remote Hub: all tasks completed",
+                "AGY Remote Hub: shutdown requested",
             ]
     else:
-        cmd = ["systemctl", "suspend"] if action == "sleep" else ["systemctl", "poweroff"]
+        if action == "sleep":
+            cmd = ["systemctl", "suspend"]
+        elif action == "reboot":
+            cmd = ["systemctl", "reboot"]
+        else:
+            cmd = ["systemctl", "poweroff"]
 
     logger.warning(
         "Executing node power action=%s provider_platform=%s os=%s cmd=%s",
@@ -103,7 +117,11 @@ class NodePowerManager:
 
     @staticmethod
     def _action_label(action: PowerAction) -> str:
-        return "睡眠" if action == "sleep" else "关机"
+        if action == "sleep":
+            return "睡眠"
+        if action == "reboot":
+            return "重启"
+        return "关机"
 
     async def _sample_busy_state(self) -> tuple[set[str], int, int]:
         running_ids: set[str] = set()
@@ -226,7 +244,7 @@ class NodePowerManager:
                 self._message = f"已确认节点空闲，将在 {math.ceil(self._countdown_seconds)}s 后自动{label}"
             else:
                 left = max(1, math.ceil(self._settle_seconds - (now - self._idle_since)))
-                self._message = f"已确认节点空闲，防抖确认剩余 {left}s 后进入关机倒计时"
+                self._message = f"已确认节点空闲，防抖确认剩余 {left}s 后进入{label}倒计时"
             return False
 
         if self._state == "countdown":
@@ -323,6 +341,49 @@ class NodePowerManager:
             except asyncio.CancelledError:
                 pass
         return resp
+
+    async def execute_now(
+        self,
+        action: PowerAction = "shutdown",
+        *,
+        requested_by: str = "",
+    ) -> NodePowerStatusResponse:
+        """Immediately trigger a host power action while cancelling any pending watcher."""
+        if not self.enabled:
+            raise PermissionError("Remote power control is disabled on this node")
+
+        label = self._action_label(action)
+        task_to_wait: asyncio.Task[None] | None = None
+        async with self._lock:
+            if self._task is not None and not self._task.done():
+                self._task.cancel()
+                task_to_wait = self._task
+            self._task = None
+            self._action = action
+            self._state = "executing"
+            self._idle_since = 0.0
+            self._trigger_at = 0.0
+            self._armed_by = requested_by
+            self._armed_at = time.time()
+            self._message = f"已由 {requested_by or '用户'} 触发立即{label}（约 5 秒后执行）"
+
+        if task_to_wait is not None:
+            try:
+                await task_to_wait
+            except asyncio.CancelledError:
+                pass
+
+        try:
+            await self._executor(self.provider.platform_name, action)
+        except Exception as exc:
+            async with self._lock:
+                self._state = "off"
+                self._message = f"执行系统{label}失败: {exc}"
+            raise
+
+        async with self._lock:
+            self._state = "off"
+            return self._build_status()
 
     async def shutdown(self) -> None:
         await self.cancel(reason="Node agent shutting down")

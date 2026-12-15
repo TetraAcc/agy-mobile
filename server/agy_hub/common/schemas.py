@@ -117,15 +117,19 @@ class NodeUpdateApplyResponse(BaseModel):
 
 
 class NodePowerScheduleRequest(BaseModel):
-    action: Literal["shutdown", "sleep"] = "shutdown"
+    action: Literal["shutdown", "sleep", "reboot"] = "shutdown"
     settle_seconds: int = Field(default=20, ge=0, le=600)
     countdown_seconds: int = Field(default=60, ge=5, le=3600)
+
+
+class NodePowerExecuteRequest(BaseModel):
+    action: Literal["shutdown", "reboot", "sleep"] = "shutdown"
 
 
 class NodePowerStatusResponse(BaseModel):
     supported: bool = True
     enabled: bool = False
-    action: Literal["shutdown", "sleep"] = "shutdown"
+    action: Literal["shutdown", "sleep", "reboot"] = "shutdown"
     state: Literal["off", "waiting_for_activity", "armed", "settling", "countdown", "executing"] = "off"
     running_sessions: int = 0
     queued_messages: int = 0

@@ -485,3 +485,98 @@ async def test_discord_notifier_sends_tool_approval_alert(tmp_path: Path) -> Non
         clock[0] = 115.0
         await monitor.poll_once()
         assert len(posted) == 1
+
+
+@pytest.mark.asyncio
+async def test_session_watcher_throttles_approval_polls_while_running(tmp_path: Path) -> None:
+    import asyncio
+
+    from agy_hub.agent.providers.base import BaseEngineProvider
+    from agy_hub.agent.watcher import SessionEventHub
+    from agy_hub.common.schemas import SessionMessagesResponse, SessionTreeResponse
+
+    class _CountingProvider(BaseEngineProvider):
+        platform_name = "windows"
+        supports_tool_approval = True
+
+        def __init__(self) -> None:
+            self._ws = tmp_path / "ws"
+            self._ws.mkdir(parents=True, exist_ok=True)
+            self._tpath = tmp_path / "transcript.jsonl"
+            self._tpath.write_text("", encoding="utf-8")
+            self._conv = tmp_path / "conv.pb"
+            self._conv.write_bytes(b"pb")
+            cfg = AgentConfig(platform="windows", internal_secret=TEST_INTERNAL_SECRET)
+            super().__init__(cfg, RootRegistry({"scratch": self._ws}))
+            self.approval_calls = 0
+
+        @property
+        def default_workspace(self) -> Path:
+            return self._ws
+
+        @property
+        def brain_dir(self) -> Path:
+            return self._ws
+
+        @property
+        def db_path(self) -> Path:
+            return tmp_path / "db.sqlite"
+
+        def get_transcript_path(self, session_id: str) -> Path:
+            return self._tpath
+
+        def get_conversation_db_path(self, session_id: str) -> Path:
+            return self._conv
+
+        async def is_engine_alive(self) -> bool:
+            return True
+
+        async def get_session_tree(self) -> SessionTreeResponse:
+            return SessionTreeResponse(engine_alive=True, running_session_ids=["s-throttle"])
+
+        async def is_session_running(self, session_id: str) -> bool:
+            return True
+
+        async def get_session_messages(self, session_id: str, limit: int = 60, before_step: int | None = None) -> SessionMessagesResponse:
+            return SessionMessagesResponse(session_id=session_id)
+
+        async def get_pending_approvals(self, session_id: str) -> list[ToolApprovalItem]:
+            self.approval_calls += 1
+            return []
+
+        async def create_session(self, *args: Any, **kwargs: Any) -> Any:
+            raise NotImplementedError
+
+        async def send_message(self, *args: Any, **kwargs: Any) -> Any:
+            raise NotImplementedError
+
+        async def stop_session(self, *args: Any, **kwargs: Any) -> Any:
+            raise NotImplementedError
+
+        async def delete_session(self, *args: Any, **kwargs: Any) -> Any:
+            raise NotImplementedError
+
+        async def set_session_pinned(self, *args: Any, **kwargs: Any) -> Any:
+            raise NotImplementedError
+
+        async def fetch_quota(self, *args: Any, **kwargs: Any) -> Any:
+            raise NotImplementedError
+
+        async def get_models(self, *args: Any, **kwargs: Any) -> Any:
+            raise NotImplementedError
+
+    provider = _CountingProvider()
+    watcher = SessionEventHub(provider, poll_interval=0.5)
+
+    class _DummyWs:
+        async def send_text(self, data: str) -> None:
+            return None
+
+    ws = _DummyWs()
+    await watcher.subscribe(ws, "s-throttle")  # type: ignore[arg-type]
+    try:
+        # 0.9s window with 0.35s watch sleep -> at most 2-3 loop iterations and <=2 approval checks (throttled at 0.8s)
+        await asyncio.sleep(0.9)
+        assert 1 <= provider.approval_calls <= 2
+    finally:
+        await watcher.shutdown()

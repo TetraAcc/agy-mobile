@@ -26,6 +26,7 @@ import 'package:agy_remote/features/chat/session_queue_bar.dart';
 import 'package:agy_remote/features/chat/session_steps_bar.dart';
 import 'package:agy_remote/features/chat/tool_approval_card.dart';
 import 'package:agy_remote/features/hub/download_progress_dialog.dart';
+import 'package:agy_remote/features/hub/hub_controller.dart';
 import 'package:agy_remote/features/hub/node_power_banner.dart';
 import 'package:agy_remote/features/sessions/archived_sessions_dialog.dart';
 import 'package:agy_remote/features/sessions/quota_drawer.dart';
@@ -381,6 +382,17 @@ void main() {
 
     expect(find.text('1 个文件'), findsOneWidget);
     expect(find.text('审查变更 (1)'), findsOneWidget);
+
+    final barRect = tester.getRect(find.byType(SessionChangesBar));
+    final btnRect = tester.getRect(
+      find.ancestor(
+        of: find.text('审查变更 (1)'),
+        matching: find.byWidgetPredicate((w) => w is OutlinedButton),
+      ),
+    );
+    expect(btnRect.right, lessThanOrEqualTo(barRect.right));
+    expect((barRect.right - btnRect.right).abs(), lessThanOrEqualTo(16.0));
+
     await tester.tap(find.text('审查变更 (1)'));
     await tester.pump();
     expect(reviewTapped, true);
@@ -3375,19 +3387,18 @@ void main() {
     await tester.tap(find.text('OpenSettings'));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('settings_nav_appearance')), findsOneWidget);
-    expect(find.byKey(const ValueKey('settings_nav_input')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings_nav_general')), findsOneWidget);
     expect(find.byKey(const ValueKey('settings_nav_node')), findsOneWidget);
     expect(find.byKey(const ValueKey('settings_nav_network')), findsOneWidget);
     expect(find.byKey(const ValueKey('settings_nav_account')), findsOneWidget);
     expect(find.text('护眼强调色'), findsOneWidget);
-    expect(find.text('Input Box'), findsNothing);
-
-    await tester.tap(find.byKey(const ValueKey('settings_nav_input')));
-    await tester.pumpAndSettle();
     expect(find.text('运行中发送策略'), findsOneWidget);
     expect(find.text('发送快捷键'), findsOneWidget);
     expect(find.text('Input Box'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('settings_nav_account')));
+    await tester.pumpAndSettle();
+    expect(find.text('退出登录'), findsOneWidget);
 
     await tester.tap(find.byTooltip('关闭设置'));
     await tester.pumpAndSettle();
@@ -3400,18 +3411,19 @@ void main() {
     await tester.tap(find.text('OpenSettings'));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('settings_mobile_item_appearance')), findsOneWidget);
-    expect(find.byKey(const ValueKey('settings_mobile_item_input')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings_mobile_item_general')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings_mobile_item_node')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings_mobile_item_network')), findsOneWidget);
     expect(find.byKey(const ValueKey('settings_mobile_item_account')), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('settings_mobile_item_input')));
+    await tester.tap(find.byKey(const ValueKey('settings_mobile_item_general')));
     await tester.pumpAndSettle();
     expect(find.text('运行中发送策略'), findsOneWidget);
     expect(find.text('Input Box'), findsNothing);
 
     await tester.tap(find.byTooltip('返回分类列表'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('settings_mobile_item_appearance')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings_mobile_item_general')), findsOneWidget);
   });
 
   testWidgets('SettingsView 管理员可在连接与通知中配置通知且不显示过时 Discord 教程', (tester) async {
@@ -4263,6 +4275,118 @@ void main() {
     expect(find.text('目录树'), findsOneWidget);
     expect(find.text('Workspace'), findsNothing);
   });
+
+  testWidgets('SettingsView 节点控制支持立即重启/关机二次确认及宿主机拦截', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    const testUser = UserProfile(
+      id: 1,
+      username: 'tetra',
+      displayName: 'Tetra',
+      role: 'member',
+      defaultNode: 'win',
+    );
+    final remoteNode = const HostNode(
+      id: 'win',
+      name: 'Windows PC',
+      isOnline: true,
+      engineAlive: true,
+      isLocal: false,
+      canWrite: true,
+    );
+    final localNode = const HostNode(
+      id: 'deck',
+      name: 'Steam Deck',
+      isOnline: true,
+      engineAlive: true,
+      isLocal: true,
+      canWrite: true,
+    );
+
+    final fakeHub = _FakePowerHubController(
+      HubState(
+        nodes: [remoteNode, localNode],
+        selectedNodeId: 'win',
+        runningSessionIds: const {'s1'},
+        nodePowerStatus: const NodePowerStatus(supported: true, enabled: false),
+      ),
+    );
+
+    tester.view.physicalSize = const Size(1024, 768);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [hubControllerProvider.overrideWith(() => fakeHub)],
+        child: MaterialApp(
+          home: Scaffold(
+            body: SettingsView(
+              user: testUser,
+              currentUrl: 'https://agy.tetraacc.me',
+              isSplitPane: true,
+              onSaveUrl: (_) async {},
+              onLogout: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('settings_nav_node')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('节点电源控制'), findsOneWidget);
+    expect(find.text('重启'), findsOneWidget);
+    expect(find.byKey(const ValueKey('node_power_reboot_now_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('node_power_shutdown_now_btn')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('node_power_reboot_now_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('立即重启 Windows PC？'), findsOneWidget);
+    expect(find.textContaining('1 个运行中会话'), findsOneWidget);
+
+    await tester.tap(find.text('确认立即重启'));
+    await tester.pumpAndSettle();
+    expect(fakeHub.executedActions, ['reboot']);
+
+    // 切换为网关宿主机时禁用远程电源控制
+    fakeHub.setTestState(
+      HubState(
+        nodes: [remoteNode, localNode],
+        selectedNodeId: 'deck',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('node_power_reboot_now_btn')), findsNothing);
+    expect(find.text('网关宿主机（Steam Deck）不支持远程电源控制'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+  });
+}
+
+class _FakePowerHubController extends HubController {
+  final HubState _initial;
+  final List<String> executedActions = [];
+
+  _FakePowerHubController(this._initial);
+
+  @override
+  HubState build() => _initial;
+
+  void setTestState(HubState next) => state = next;
+
+  @override
+  Future<void> refreshNodePowerStatus() async {}
+
+  @override
+  Future<String?> executeNodePowerNow({required String action}) async {
+    executedActions.add(action);
+    return null;
+  }
 }
 
 class _FakeTerminalWsSink extends Fake implements WebSocketSink {

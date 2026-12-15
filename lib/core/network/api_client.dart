@@ -1553,6 +1553,19 @@ class ApiClient {
     );
   }
 
+  Future<NodePowerStatus> executeNodePower(
+    String nodeId, {
+    String action = 'shutdown',
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/power/execute',
+        data: {'action': action},
+      ),
+      (data) => NodePowerStatus.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
   Future<AutomationListResponse> getAutomations(String nodeId) async {
     return _exec(
       () => _dio.get<dynamic>('/api/v2/nodes/$nodeId/automations'),

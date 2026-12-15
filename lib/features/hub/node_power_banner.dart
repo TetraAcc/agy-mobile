@@ -25,6 +25,9 @@ class NodePowerBanner extends StatelessWidget {
   String _summaryText() {
     final target = nodeName.isNotEmpty ? nodeName : '当前节点';
     final act = status.actionLabel;
+    if (status.isExecuting) {
+      return '$target 正在执行$act...';
+    }
     if (status.isCountdown) {
       return '$target 已空闲，将在 ${status.remainingSeconds}s 后自动$act';
     }
@@ -62,9 +65,11 @@ class NodePowerBanner extends StatelessWidget {
           child: Row(
             children: [
               Icon(
-                status.action == 'sleep'
-                    ? Icons.bedtime_rounded
-                    : Icons.power_settings_new_rounded,
+                switch (status.action) {
+                  'sleep' => Icons.bedtime_rounded,
+                  'reboot' => Icons.restart_alt_rounded,
+                  _ => Icons.power_settings_new_rounded,
+                },
                 size: 16,
                 color: accent,
               ),

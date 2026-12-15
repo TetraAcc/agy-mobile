@@ -270,71 +270,77 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               child: Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: primary.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(5),
-                    ),
-                    child: Text(
-                      widget.badgeText,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        color: primary,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 7),
-                  Flexible(
-                    child: Text(
-                      '${changes.totalFiles} 个文件',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                        color: textPrimary,
-                      ),
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: primary.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            widget.badgeText,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 7),
+                        Flexible(
+                          child: Text(
+                            '${changes.totalFiles} 个文件',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                              color: textPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '+${changes.totalAdded}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontFamily: AppFonts.codeFontFamily,
+                            fontFamilyFallback: AppFonts.codeFallbacks,
+                            fontWeight: FontWeight.bold,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: addFg,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '-${changes.totalRemoved}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontFamily: AppFonts.codeFontFamily,
+                            fontFamilyFallback: AppFonts.codeFallbacks,
+                            fontWeight: FontWeight.bold,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: delFg,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        AnimatedRotation(
+                          turns: _expanded ? 0.5 : 0.0,
+                          duration: const Duration(milliseconds: 200),
+                          curve: Curves.easeOutCubic,
+                          child: Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 16,
+                            color: textSecondary,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    '+${changes.totalAdded}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontFamily: AppFonts.codeFontFamily,
-                      fontFamilyFallback: AppFonts.codeFallbacks,
-                      fontWeight: FontWeight.bold,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                      color: addFg,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    '-${changes.totalRemoved}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontFamily: AppFonts.codeFontFamily,
-                      fontFamilyFallback: AppFonts.codeFallbacks,
-                      fontWeight: FontWeight.bold,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                      color: delFg,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  AnimatedRotation(
-                    turns: _expanded ? 0.5 : 0.0,
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOutCubic,
-                    child: Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 16,
-                      color: textSecondary,
-                    ),
-                  ),
-                  const Spacer(),
                   OutlinedButton.icon(
                     onPressed: widget.onOpenReview,
                     style: OutlinedButton.styleFrom(

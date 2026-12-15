@@ -73,6 +73,7 @@ from agy_hub.common.schemas import (
     McpToggleRequest,
     ModelsResponse,
     NodeExtensionsResponse,
+    NodePowerExecuteRequest,
     NodePowerScheduleRequest,
     NodePowerStatusResponse,
     NodeUpdateApplyRequest,
@@ -1883,6 +1884,21 @@ def create_agent_app(
         caller: GatewayCaller = Depends(require_write_caller),
     ) -> NodePowerStatusResponse:
         return await node_power_manager.cancel(reason=f"已由 {caller.username or '用户'} 取消自动电源预约")
+
+    @app.post("/agent/power/execute", response_model=NodePowerStatusResponse)
+    async def execute_power_action(
+        payload: NodePowerExecuteRequest,
+        caller: GatewayCaller = Depends(require_write_caller),
+    ) -> NodePowerStatusResponse:
+        try:
+            return await node_power_manager.execute_now(
+                action=payload.action,
+                requested_by=caller.username,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
 
     @app.get("/agent/automations", response_model=AutomationListResponse)
     async def list_automations(

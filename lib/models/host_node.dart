@@ -164,7 +164,7 @@ class NodeUpdateApplyResult {
 class NodePowerStatus {
   final bool supported;
   final bool enabled;
-  final String action; // "shutdown" | "sleep"
+  final String action; // "shutdown" | "sleep" | "reboot"
   final String state; // "off" | "waiting_for_activity" | "armed" | "settling" | "countdown" | "executing"
   final int runningSessions;
   final int queuedMessages;
@@ -194,7 +194,11 @@ class NodePowerStatus {
     this.message = '',
   });
 
-  String get actionLabel => action == 'sleep' ? '睡眠' : '关机';
+  String get actionLabel => switch (action) {
+        'sleep' => '睡眠',
+        'reboot' => '重启',
+        _ => '关机',
+      };
   bool get isWaitingForActivity => state == 'waiting_for_activity';
   bool get isArmed => state == 'armed';
   bool get isSettling => state == 'settling';
@@ -202,10 +206,16 @@ class NodePowerStatus {
   bool get isExecuting => state == 'executing';
 
   factory NodePowerStatus.fromJson(Map<String, dynamic> json) {
+    final rawAct = json['action']?.toString() ?? '';
+    final normalizedAct = switch (rawAct) {
+      'sleep' => 'sleep',
+      'reboot' => 'reboot',
+      _ => 'shutdown',
+    };
     return NodePowerStatus(
       supported: json['supported'] != false,
       enabled: json['enabled'] == true,
-      action: json['action']?.toString() == 'sleep' ? 'sleep' : 'shutdown',
+      action: normalizedAct,
       state: json['state']?.toString() ?? 'off',
       runningSessions: (json['running_sessions'] as num?)?.toInt() ?? 0,
       queuedMessages: (json['queued_messages'] as num?)?.toInt() ?? 0,
