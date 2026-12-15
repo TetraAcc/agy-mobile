@@ -6,8 +6,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../platform/android_native_bridge.dart';
 import '../platform/platform_bridge.dart';
+import '../platform/windows_updater.dart';
 
-const String kFallbackAppVersion = '2.6.7';
+const String kFallbackAppVersion = '2.9.0';
 const String kAppVersionDefine = String.fromEnvironment('APP_VERSION', defaultValue: '');
 
 class AppReleaseInfo {
@@ -18,6 +19,9 @@ class AppReleaseInfo {
   final String apkUrl;
   final String apkName;
   final int apkSize;
+  final String windowsUrl;
+  final String windowsName;
+  final int windowsSize;
   final String htmlUrl;
   final String publishedAt;
   final String source;
@@ -31,6 +35,9 @@ class AppReleaseInfo {
     this.apkUrl = '',
     this.apkName = '',
     this.apkSize = 0,
+    this.windowsUrl = '',
+    this.windowsName = '',
+    this.windowsSize = 0,
     this.htmlUrl = '',
     this.publishedAt = '',
     this.source = 'github',
@@ -46,6 +53,9 @@ class AppReleaseInfo {
       apkUrl: json['apk_url']?.toString() ?? '',
       apkName: json['apk_name']?.toString() ?? '',
       apkSize: (json['apk_size'] as num?)?.toInt() ?? 0,
+      windowsUrl: json['windows_url']?.toString() ?? '',
+      windowsName: json['windows_name']?.toString() ?? '',
+      windowsSize: (json['windows_size'] as num?)?.toInt() ?? 0,
       htmlUrl: json['html_url']?.toString() ?? '',
       publishedAt: json['published_at']?.toString() ?? '',
       source: json['source']?.toString() ?? 'github',
@@ -53,10 +63,12 @@ class AppReleaseInfo {
     );
   }
 
-  /// Returns true when [apkUrl] carries a signed `exp` query timestamp that has
-  /// already expired or will expire within [bufferSeconds].
-  bool isApkUrlExpiredOrExpiring({DateTime? now, int bufferSeconds = 60}) {
-    final trimmed = apkUrl.trim();
+  static bool _isSignedUrlExpiredOrExpiring(
+    String rawUrl, {
+    DateTime? now,
+    int bufferSeconds = 60,
+  }) {
+    final trimmed = rawUrl.trim();
     if (trimmed.isEmpty) return false;
     final uri = Uri.tryParse(trimmed);
     if (uri == null) return false;
@@ -66,6 +78,23 @@ class AppReleaseInfo {
     if (expSeconds == null || expSeconds <= 0) return false;
     final nowSeconds = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
     return (nowSeconds + bufferSeconds) >= expSeconds;
+  }
+
+  /// Returns true when [apkUrl] carries a signed `exp` query timestamp that has
+  /// already expired or will expire within [bufferSeconds].
+  bool isApkUrlExpiredOrExpiring({DateTime? now, int bufferSeconds = 60}) {
+    return _isSignedUrlExpiredOrExpiring(apkUrl, now: now, bufferSeconds: bufferSeconds);
+  }
+
+  bool isWindowsUrlExpiredOrExpiring({DateTime? now, int bufferSeconds = 60}) {
+    return _isSignedUrlExpiredOrExpiring(windowsUrl, now: now, bufferSeconds: bufferSeconds);
+  }
+
+  bool isPlatformDownloadUrlExpiredOrExpiring({DateTime? now, int bufferSeconds = 60}) {
+    if (WindowsUpdater.isWindowsNative) {
+      return isWindowsUrlExpiredOrExpiring(now: now, bufferSeconds: bufferSeconds);
+    }
+    return isApkUrlExpiredOrExpiring(now: now, bufferSeconds: bufferSeconds);
   }
 }
 
@@ -108,6 +137,9 @@ bool isAppUpdateAvailable(String currentVersion, String latestVersion) {
 class AppUpdateService {
   static const String _ignoredVersionKey = 'agy_ignored_app_update_version';
   static String? _cachedWebVersion;
+
+  static bool get isSelfUpdateSupported =>
+      AndroidNativeBridge.isAndroidNative || WindowsUpdater.isWindowsNative;
 
   static Future<String> resolveCurrentVersion() async {
     if (AndroidNativeBridge.isAndroidNative) {
@@ -204,6 +236,40 @@ class AppUpdateService {
     }
     if (!dl.ok) {
       return (path: null, error: dl.error ?? '下载安装包失败', cancelled: false);
+    }
+    return (path: savePath, error: null, cancelled: false);
+  }
+
+  static Future<({String? path, String? error, bool cancelled})> downloadWindowsZipToTemp({
+    required String windowsUrl,
+    required String filename,
+    void Function(int received, int total)? onProgress,
+    Object? cancelToken,
+  }) async {
+    if (!WindowsUpdater.isWindowsNative) {
+      return (path: null, error: '仅支持 Windows 原生客户端内下载更新', cancelled: false);
+    }
+    if (windowsUrl.trim().isEmpty) {
+      return (path: null, error: '当前 Release 暂未附带 Windows 便携版压缩包', cancelled: false);
+    }
+    final dir = await WindowsUpdater.getUpdateTempDir();
+    if (dir == null || dir.isEmpty) {
+      return (path: null, error: '无法访问临时更新目录', cancelled: false);
+    }
+    final rawName = filename.trim().isEmpty ? 'tetrasync-windows-update.zip' : filename.trim();
+    final safeName = rawName.replaceAll(RegExp(r'[/\\:*?"<>|]+'), '_');
+    final savePath = '$dir\\$safeName';
+    final dl = await PlatformBridge.downloadUrlToLocalFile(
+      url: windowsUrl,
+      savePath: savePath,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+    if (dl.cancelled) {
+      return (path: null, error: null, cancelled: true);
+    }
+    if (!dl.ok) {
+      return (path: null, error: dl.error ?? '下载更新包失败', cancelled: false);
     }
     return (path: savePath, error: null, cancelled: false);
   }

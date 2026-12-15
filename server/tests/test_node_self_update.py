@@ -342,3 +342,106 @@ async def test_node_self_updater_fetch_failure_without_cached_commits(
     res = await updater.apply_update(running_sessions=0, force=False)
     assert res.ok is False
     assert "连接远端仓库失败" in res.message
+
+
+@pytest.mark.asyncio
+async def test_node_self_updater_portable_windows_detection_and_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    portable = tmp_path / "TetraSync"
+    (portable / "agent").mkdir(parents=True)
+    (portable / "TetraSync.exe").write_bytes(b"mz")
+    agent_exe = portable / "agent" / "TetraSyncAgent.exe"
+    agent_exe.write_bytes(b"mz")
+
+    updater = NodeSelfUpdater(repo_dir=portable, exit_callback=lambda: None)
+    monkeypatch.setattr(updater, "_detect_portable_root", lambda: portable)
+    monkeypatch.setattr(
+        updater,
+        "_fetch_latest_portable_release",
+        lambda: ("9.9.9", "https://example.com/win.zip", "tetrasync-windows-x64-v9.9.9.zip", ""),
+    )
+
+    st = await updater.check_update(fetch=True, running_sessions=0)
+    assert st.git_available is False
+    assert st.branch == "portable"
+    assert st.update_available is True
+    assert st.can_update is True
+    assert "9.9.9" in st.message
+
+
+def test_win32_tray_host_dispatch_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agy_hub.agent import win_tray
+
+    class _DummyRunner:
+        def ensure_started(self, *, force_restart: bool = False) -> None:
+            pass
+
+        def stop(self) -> None:
+            pass
+
+        def status_label(self) -> str:
+            return "ok"
+
+    host = win_tray.Win32TrayHost(_DummyRunner())  # type: ignore[arg-type]
+
+    launched: list[str] = []
+    closed: list[bool] = []
+    autostart_vals: list[bool] = []
+    monkeypatch.setattr(win_tray, "launch_or_focus_frontend", lambda mode="full": launched.append(mode) or True)
+    monkeypatch.setattr(win_tray, "close_frontend_window", lambda: closed.append(True) or True)
+    monkeypatch.setattr(win_tray, "is_autostart_enabled", lambda: False)
+    monkeypatch.setattr(win_tray, "set_autostart_enabled", lambda v: autostart_vals.append(v) or True)
+
+    host.dispatch_command(win_tray.Win32TrayHost.ID_OPEN_FULL)
+    host.dispatch_command(win_tray.Win32TrayHost.ID_OPEN_CAPSULE)
+    host.dispatch_command(win_tray.Win32TrayHost.ID_CLOSE_FRONTEND)
+    host.dispatch_command(win_tray.Win32TrayHost.ID_AUTOSTART)
+    assert launched == ["full", "capsule"]
+    assert closed == [True]
+    assert autostart_vals == [True]
+
+
+def test_portable_update_encoded_command_handles_chinese_user_paths(tmp_path: Path) -> None:
+    import sys
+    import zipfile
+    from agy_hub.agent.updater import _build_portable_update_encoded_command
+
+    user_dir = tmp_path / "侯"
+    app_dir = user_dir / "AppData" / "Local" / "Programs" / "TetraSync"
+    temp_dir = user_dir / "AppData" / "Local" / "Temp" / "TetraSyncUpdate"
+    (app_dir / "agent").mkdir(parents=True)
+    temp_dir.mkdir(parents=True)
+
+    zip_path = temp_dir / "tetrasync-win.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("TetraSync.exe", b"new-frontend-v2.8.2")
+        zf.writestr("agent/TetraSyncAgent.exe", b"new-agent-v2.8.2")
+
+    encoded = _build_portable_update_encoded_command(
+        zip_path=zip_path,
+        app_dir=app_dir,
+        agent_exe=app_dir / "agent" / "TetraSyncAgent.exe",
+        kill_processes=False,
+        relaunch_agent=False,
+    )
+    if sys.platform == "win32":
+        res = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-EncodedCommand",
+                encoded,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            check=False,
+        )
+        assert res.returncode == 0, res.stderr
+        assert (app_dir / "TetraSync.exe").read_bytes() == b"new-frontend-v2.8.2"
+        assert (app_dir / "agent" / "TetraSyncAgent.exe").read_bytes() == b"new-agent-v2.8.2"
+        assert not zip_path.exists()

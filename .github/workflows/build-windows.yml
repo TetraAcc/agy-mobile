@@ -1,0 +1,129 @@
+name: Build Windows Desktop
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows x64 Portable
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Enable Windows desktop & install dependencies
+        shell: pwsh
+        run: |
+          flutter config --enable-windows-desktop
+          flutter pub get
+
+      - name: Extract app version
+        id: version
+        shell: pwsh
+        run: |
+          $line = (Get-Content pubspec.yaml | Select-String -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value
+          $parts = $line -split '\+'
+          $appVersion = if ($parts[0]) { $parts[0] } else { "2.7.4" }
+          $baseBuild = if ($parts.Length -gt 1 -and $parts[1] -match '^\d+$') { [int]$parts[1] } else { 5000 }
+          $buildNumber = $baseBuild + [int]$env:GITHUB_RUN_NUMBER
+          "app_version=$appVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "build_number=$buildNumber" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Resolved version: v${appVersion}+${buildNumber}"
+
+      - name: Build Windows Release
+        shell: pwsh
+        env:
+          DEFAULT_GATEWAY_URL: ${{ secrets.DEFAULT_GATEWAY_URL || vars.DEFAULT_GATEWAY_URL }}
+        run: |
+          $version = "${{ steps.version.outputs.app_version }}"
+          $buildNumber = "${{ steps.version.outputs.build_number }}"
+          $argsList = @(
+            "build", "windows", "--release",
+            "--build-name=$version",
+            "--build-number=$buildNumber",
+            "--dart-define=APP_VERSION=v$version+$buildNumber"
+          )
+          if ($env:DEFAULT_GATEWAY_URL) {
+            $argsList += "--dart-define=DEFAULT_GATEWAY_URL=$($env:DEFAULT_GATEWAY_URL)"
+          }
+          & flutter @argsList
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Setup Python for Agent daemon
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build TetraSyncAgent Tray Daemon (PyInstaller)
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ./server pyinstaller
+          pyinstaller --noconfirm --clean --onedir --windowed `
+            --name TetraSyncAgent `
+            --icon windows\runner\resources\app_icon.ico `
+            --paths server `
+            --collect-submodules agy_hub `
+            --collect-submodules uvicorn `
+            --collect-submodules websockets `
+            --collect-submodules multipart `
+            --hidden-import python_multipart `
+            --collect-all winpty `
+            server\tray_main.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path ".\dist\TetraSyncAgent\_internal\winpty\OpenConsole.exe")) {
+            throw "winpty OpenConsole.exe missing in PyInstaller bundle"
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $p = Start-Process -FilePath ".\dist\TetraSyncAgent\TetraSyncAgent.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "TetraSyncAgent --self-test failed with exit code $($p.ExitCode)" }
+
+      - name: Package portable ZIP and generate checksum
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.app_version }}"
+          $buildNumber = "${{ steps.version.outputs.build_number }}"
+          $releaseDir = "build\windows\x64\runner\Release"
+          if (-not (Test-Path "$releaseDir\TetraSync.exe")) {
+            throw "TetraSync.exe not found in $releaseDir"
+          }
+          $agentDest = Join-Path $releaseDir "agent"
+          if (Test-Path $agentDest) { Remove-Item -Recurse -Force $agentDest }
+          Copy-Item -Recurse -Force "dist\TetraSyncAgent" $agentDest
+          Copy-Item -Force "windows\runner\resources\app_icon.ico" (Join-Path $agentDest "app_icon.ico")
+          if (-not (Test-Path "$agentDest\TetraSyncAgent.exe")) {
+            throw "TetraSyncAgent.exe not copied into $agentDest"
+          }
+          New-Item -ItemType Directory -Force -Path "dist\windows" | Out-Null
+          $zipName = "agy-remote-windows-x64-v${version}-b${buildNumber}.zip"
+          $zipPath = "dist\windows\$zipName"
+          Compress-Archive -Path "$releaseDir\*" -DestinationPath $zipPath -Force
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zipName" | Out-File -FilePath "dist\windows\SHA256SUMS.txt" -Encoding ascii
+          Get-ChildItem "dist\windows"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agy-remote-windows-v${{ steps.version.outputs.app_version }}-b${{ steps.version.outputs.build_number }}
+          path: dist/windows/**
+          retention-days: 30
+
+      - name: Publish GitHub Release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/windows/*
+          generate_release_notes: true

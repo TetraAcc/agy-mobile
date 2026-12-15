@@ -41,6 +41,7 @@ class MessageCard extends StatelessWidget {
   final bool isProcessStep;
 
   final VoidCallback? onRewindHere;
+  final VoidCallback? onRetryHere;
   final Future<bool> Function(PluginCardInfo info)? onRemotePluginSignIn;
   final QuoteDraftCallback? onAddQuote;
 
@@ -70,6 +71,7 @@ class MessageCard extends StatelessWidget {
     this.showFooterMeta = true,
     this.isProcessStep = false,
     this.onRewindHere,
+    this.onRetryHere,
     this.onRemotePluginSignIn,
     this.onAddQuote,
   });
@@ -125,15 +127,22 @@ class MessageCard extends StatelessWidget {
           isDark: isDark,
           iconColor: primary,
         ),
-      if (onRewindHere != null)
+      if (isUserBubble && onRewindHere != null)
         buildAppContextMenuItem<String>(
           value: 'rewind',
           icon: Icons.undo_rounded,
           label: '回退到此步',
           isDark: isDark,
         ),
+      if (!isUserBubble && onRetryHere != null)
+        buildAppContextMenuItem<String>(
+          value: 'retry',
+          icon: Icons.refresh_rounded,
+          label: '重做此轮回复',
+          isDark: isDark,
+        ),
       if (!isUserBubble && cleanModel.isNotEmpty) ...[
-        if (hasCopy || hasReview || onRewindHere != null)
+        if (hasCopy || hasReview || onRetryHere != null)
           const PopupMenuDivider(height: 8),
         buildAppContextMenuItem<String>(
           value: 'copy_model',
@@ -161,6 +170,9 @@ class MessageCard extends StatelessWidget {
         break;
       case 'rewind':
         onRewindHere?.call();
+        break;
+      case 'retry':
+        onRetryHere?.call();
         break;
       case 'copy_model':
         Clipboard.setData(ClipboardData(text: cleanModel));
@@ -266,17 +278,33 @@ class MessageCard extends StatelessWidget {
               ),
               ),
               ),
-              if (timeLabel.isNotEmpty)
+              if (timeLabel.isNotEmpty || onRewindHere != null)
                 Padding(
-                  padding: const EdgeInsets.only(top: 4, right: 4),
-                  child: Text(
-                    timeLabel,
-                    key: const ValueKey('user_msg_timestamp'),
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: mutedColor,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+                  padding: const EdgeInsets.only(top: 5, right: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (onRewindHere != null) ...[
+                        _miniActionButton(
+                          key: const ValueKey('user_rewind_btn'),
+                          icon: Icons.undo_rounded,
+                          label: '回退',
+                          color: mutedColor,
+                          onTap: onRewindHere!,
+                        ),
+                        if (timeLabel.isNotEmpty) const SizedBox(width: 8),
+                      ],
+                      if (timeLabel.isNotEmpty)
+                        Text(
+                          timeLabel,
+                          key: const ValueKey('user_msg_timestamp'),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: mutedColor,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                    ],
                   ),
                 ),
             ],
@@ -417,7 +445,11 @@ class MessageCard extends StatelessWidget {
                       const SizedBox(width: 4),
                       Text(
                         '耗时 $durationLabel',
-                        style: TextStyle(fontSize: 11.5, color: mutedColor),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: mutedColor,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ]);
                   }
@@ -492,12 +524,13 @@ class MessageCard extends StatelessWidget {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (onRewindHere != null) ...[
+                          if (onRetryHere != null) ...[
                             _miniActionButton(
-                              icon: Icons.undo_rounded,
-                              label: '回退',
+                              key: const ValueKey('assistant_retry_btn'),
+                              icon: Icons.refresh_rounded,
+                              label: '重做',
                               color: mutedColor,
-                              onTap: onRewindHere!,
+                              onTap: onRetryHere!,
                             ),
                             const SizedBox(width: 6),
                           ],
@@ -558,12 +591,14 @@ class MessageCard extends StatelessWidget {
   }
 
   Widget _miniActionButton({
+    Key? key,
     required IconData icon,
     required String label,
     required Color color,
     required VoidCallback onTap,
   }) {
     return InkWell(
+      key: key,
       onTap: onTap,
       borderRadius: BorderRadius.circular(4),
       child: Padding(
@@ -841,7 +876,11 @@ class MessageCard extends StatelessWidget {
                         const SizedBox(width: 3),
                         Text(
                           '耗时 $durationLabel',
-                          style: TextStyle(fontSize: 10.5, color: mutedColor),
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: mutedColor,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ],
                       if (durationLabel.isNotEmpty && timeLabel.isNotEmpty)
@@ -998,114 +1037,105 @@ class MessageCard extends StatelessWidget {
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
     final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
 
-    return InkWell(
-      onTap: canPreview
-          ? () => onOpenFile!(filePath, filename: fileName)
-          : () => onDownloadFile(cleanPath, filename: fileName),
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        margin: const EdgeInsets.only(top: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: surfaceBg,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: border, width: 0.8),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              FileUtils.getFileIconData(fileName, false),
-              size: 18,
-              color: FileUtils.getFileIconColor(fileName, false, context),
-            ),
-            const SizedBox(width: 9),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    fileName,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: textPrimary,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Text(
-                    cleanPath,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontFamily: 'monospace',
-                      color: textTertiary,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
+    return Tooltip(
+      message: cleanPath,
+      waitDuration: const Duration(milliseconds: 350),
+      child: InkWell(
+        onTap: canPreview
+            ? () => onOpenFile!(filePath, filename: fileName)
+            : () => onDownloadFile(cleanPath, filename: fileName),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          margin: const EdgeInsets.only(top: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: surfaceBg,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: border, width: 1.0),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                FileUtils.getFileIconData(fileName, false),
+                size: 18,
+                color: FileUtils.getFileIconColor(fileName, false, context),
               ),
-            ),
-            const SizedBox(width: 8),
-            if (canPreview) ...[
-              InkWell(
-                onTap: () => onOpenFile!(filePath, filename: fileName),
-                borderRadius: BorderRadius.circular(7),
-                child: Container(
-                  height: 28,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: primary.withValues(alpha: isDark ? 0.12 : 0.08),
-                    borderRadius: BorderRadius.circular(7),
-                    border: Border.all(
-                      color: primary.withValues(alpha: isDark ? 0.34 : 0.28),
-                      width: 0.8,
-                    ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  fileName,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: AppFonts.codeFontFamily,
+                    fontFamilyFallback: AppFonts.codeFallbacks,
+                    color: textPrimary,
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.visibility_outlined, size: 13.5, color: primary),
-                      const SizedBox(width: 4),
-                      Text(
-                        '预览',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: primary,
-                        ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (canPreview) ...[
+                InkWell(
+                  onTap: () => onOpenFile!(filePath, filename: fileName),
+                  borderRadius: BorderRadius.circular(7),
+                  child: Container(
+                    height: 28,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: primary.withValues(alpha: isDark ? 0.12 : 0.08),
+                      borderRadius: BorderRadius.circular(7),
+                      border: Border.all(
+                        color: primary.withValues(alpha: isDark ? 0.34 : 0.28),
+                        width: 1.0,
                       ),
-                    ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.visibility_outlined, size: 13.5, color: primary),
+                        const SizedBox(width: 4),
+                        Text(
+                          '预览',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: primary,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 4),
-              IconButton(
-                tooltip: '下载文件',
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                padding: EdgeInsets.zero,
-                onPressed: () => onDownloadFile(cleanPath, filename: fileName),
-                icon: Icon(
-                  Icons.download_rounded,
-                  size: 17,
-                  color: textSecondary,
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: '下载文件',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                  padding: EdgeInsets.zero,
+                  onPressed: () => onDownloadFile(cleanPath, filename: fileName),
+                  icon: Icon(
+                    Icons.download_rounded,
+                    size: 17,
+                    color: textSecondary,
+                  ),
                 ),
-              ),
-            ] else
-              OutlinedButton.icon(
-                onPressed: () => onDownloadFile(cleanPath, filename: fileName),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: primary,
-                  side: BorderSide(color: primary.withValues(alpha: 0.35), width: 0.8),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  minimumSize: const Size(0, 28),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+              ] else
+                OutlinedButton.icon(
+                  onPressed: () => onDownloadFile(cleanPath, filename: fileName),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: primary,
+                    side: BorderSide(color: primary.withValues(alpha: 0.35), width: 1.0),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    minimumSize: const Size(0, 28),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+                  ),
+                  icon: const Icon(Icons.download_rounded, size: 13.5),
+                  label: const Text('下载', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                 ),
-                icon: const Icon(Icons.download_rounded, size: 13.5),
-                label: const Text('下载', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1325,12 +1355,13 @@ class _AskQuestionCardState extends State<_AskQuestionCard> {
 }
 
 /// Collapsible container that aggregates intermediate AI process steps for a turn.
-class TurnProcessFoldCard extends StatelessWidget {
+class TurnProcessFoldCard extends StatefulWidget {
   final int stepCount;
   final int toolCount;
   final String previewText;
   final bool isExpanded;
   final bool isDark;
+  final bool isRunning;
   final bool highlightMatch;
   final VoidCallback onToggle;
   final List<Widget> children;
@@ -1342,36 +1373,131 @@ class TurnProcessFoldCard extends StatelessWidget {
     required this.previewText,
     required this.isExpanded,
     required this.isDark,
+    this.isRunning = false,
     this.highlightMatch = false,
     required this.onToggle,
     required this.children,
   });
 
   @override
+  State<TurnProcessFoldCard> createState() => _TurnProcessFoldCardState();
+}
+
+class _TurnProcessFoldCardState extends State<TurnProcessFoldCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shimmerCtrl;
+
+  bool get _isWidgetTest => WidgetsBinding.instance.runtimeType
+      .toString()
+      .contains('TestWidgetsFlutterBinding');
+
+  @override
+  void initState() {
+    super.initState();
+    _shimmerCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    );
+    _syncShimmer();
+  }
+
+  @override
+  void didUpdateWidget(covariant TurnProcessFoldCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isRunning != widget.isRunning) {
+      _syncShimmer();
+    }
+  }
+
+  void _syncShimmer() {
+    if (widget.isRunning && !_isWidgetTest) {
+      if (!_shimmerCtrl.isAnimating) {
+        _shimmerCtrl.repeat();
+      }
+    } else {
+      if (_shimmerCtrl.isAnimating) {
+        _shimmerCtrl.stop();
+      }
+      _shimmerCtrl.value = 0.0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _shimmerCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final borderColor = highlightMatch
-        ? SearchHighlightColors.cardBorder(isDark: isDark)
-        : (isDark ? AppColors.darkBorder : AppColors.lightBorder);
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final surface = widget.isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final borderColor = widget.highlightMatch
+        ? SearchHighlightColors.cardBorder(isDark: widget.isDark)
+        : (widget.isDark ? AppColors.darkBorder : AppColors.lightBorder);
+    final textPrimary = widget.isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textTertiary = widget.isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
 
-    final titleParts = <String>['执行过程', '$stepCount 步'];
-    if (toolCount > 0) {
-      titleParts.add('$toolCount 个工具');
+    final titleParts = <String>['执行过程', '${widget.stepCount} 步'];
+    if (widget.toolCount > 0) {
+      titleParts.add('${widget.toolCount} 个工具');
     }
     final titleText = titleParts.join(' · ');
+
+    final headerBody = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      child: Row(
+        children: [
+          Icon(Icons.auto_awesome_outlined, size: 14, color: primary),
+          const SizedBox(width: 8),
+          Text(
+            titleText,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: textPrimary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          if (widget.previewText.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                widget.previewText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: textTertiary,
+                ),
+              ),
+            ),
+          ] else
+            const Spacer(),
+          const SizedBox(width: 6),
+          AnimatedRotation(
+            turns: widget.isExpanded ? 0.5 : 0.0,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            child: Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 16,
+              color: textTertiary,
+            ),
+          ),
+        ],
+      ),
+    );
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: borderColor),
+        border: Border.all(color: borderColor, width: 1.0),
       ),
       child: Material(
         color: surface,
-        borderRadius: BorderRadius.circular(9.5),
+        borderRadius: BorderRadius.circular(9.0),
         clipBehavior: Clip.antiAlias,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1381,65 +1507,48 @@ class TurnProcessFoldCard extends StatelessWidget {
               mouseCursor: SystemMouseCursors.click,
               onTap: () {
                 HapticFeedback.selectionClick();
-                onToggle();
+                widget.onToggle();
               },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                child: Row(
-                  children: [
-                    Icon(Icons.auto_awesome_outlined, size: 14, color: primary),
-                    const SizedBox(width: 8),
-                    Text(
-                      titleText,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: textPrimary,
-                      ),
-                    ),
-                    if (previewText.isNotEmpty) ...[
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          previewText,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: textTertiary,
+              child: widget.isRunning
+                  ? AnimatedBuilder(
+                      animation: _shimmerCtrl,
+                      builder: (_, child) {
+                        final shift = -1.6 + _shimmerCtrl.value * 3.2;
+                        final glintColor = widget.isDark
+                            ? Colors.white.withValues(alpha: 0.05)
+                            : primary.withValues(alpha: 0.06);
+                        return DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment(shift - 0.6, 0),
+                              end: Alignment(shift + 0.6, 0),
+                              colors: [
+                                Colors.transparent,
+                                glintColor,
+                                Colors.transparent,
+                              ],
+                            ),
                           ),
-                        ),
-                      ),
-                    ] else
-                      const Spacer(),
-                    const SizedBox(width: 6),
-                    AnimatedRotation(
-                      turns: isExpanded ? 0.5 : 0.0,
-                      duration: const Duration(milliseconds: 200),
-                      curve: Curves.easeOutCubic,
-                      child: Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        size: 16,
-                        color: textTertiary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+                          child: child,
+                        );
+                      },
+                      child: headerBody,
+                    )
+                  : headerBody,
             ),
             AnimatedSize(
               duration: const Duration(milliseconds: 200),
               curve: Curves.easeOutCubic,
               alignment: Alignment.topCenter,
-              child: isExpanded
+              child: widget.isExpanded
                   ? Container(
                       decoration: BoxDecoration(
-                        border: Border(top: BorderSide(color: borderColor)),
+                        border: Border(top: BorderSide(color: borderColor, width: 1.0)),
                       ),
                       padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: children,
+                        children: widget.children,
                       ),
                     )
                   : const SizedBox(width: double.infinity),

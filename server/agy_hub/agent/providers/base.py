@@ -52,6 +52,7 @@ from agy_hub.common.transcript import (
     parse_transcript_line,
     read_conversation_db_error_steps,
     read_conversation_db_latest_user_models,
+    read_conversation_db_max_step_index,
 )
 
 logger = logging.getLogger(__name__)
@@ -224,6 +225,11 @@ class BaseEngineProvider(ABC):
             if alt.exists():
                 return alt
         return primary
+
+    def read_authoritative_max_step_index_sync(self, session_id: str) -> int | None:
+        """Return authoritative MAX(step_index) from conversations/<sid>.db, or None if unavailable."""
+        sid = self.validate_session_id(session_id)
+        return read_conversation_db_max_step_index(self.get_conversation_db_path(sid))
 
     def get_synthetic_error_steps(
         self,
@@ -864,13 +870,19 @@ class BaseEngineProvider(ABC):
         tpath = self.get_transcript_path(sid)
         is_running = self._is_session_running_sync(sid)
 
-        all_steps: list[TranscriptStep] = []
+        auth_max_step = self.read_authoritative_max_step_index_sync(sid)
+        step_map: dict[int, TranscriptStep] = {}
         if tpath.exists():
             with open(tpath, "r", encoding="utf-8", errors="replace") as f:
                 for line in f:
                     evt = parse_transcript_line(line)
-                    if evt is not None:
-                        all_steps.append(evt)
+                    if evt is None:
+                        continue
+                    if auth_max_step is not None and evt.step_index > auth_max_step:
+                        continue
+                    # Overwrite earlier entry for the same step_index (e.g. post-rewind continuation)
+                    step_map[evt.step_index] = evt
+        all_steps: list[TranscriptStep] = list(step_map.values())
 
         existing_error_steps = {
             s.step_index
@@ -883,6 +895,8 @@ class BaseEngineProvider(ABC):
             existing_error_steps=existing_error_steps,
             max_existing_step=max_existing_step,
         )
+        if auth_max_step is not None:
+            supp_steps = [s for s in supp_steps if s.step_index <= auth_max_step]
 
         merged = all_steps + supp_steps
         merged.sort(key=lambda s: s.step_index)
@@ -1435,6 +1449,10 @@ class BaseEngineProvider(ABC):
         """Return (engine_alive, engine_status, engine_message)."""
         alive = await self.is_engine_alive()
         return alive, ("ok" if alive else "offline"), ""
+
+    async def ensure_engine_started(self, *, wait_ready: bool = False, reason: str = "startup") -> bool:
+        """Best-effort hook to ensure the backing engine is started when supported."""
+        return await self.is_engine_alive()
 
     @abstractmethod
     async def send_message(

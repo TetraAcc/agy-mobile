@@ -422,9 +422,12 @@ class ApiClient {
   // ---------------------------------------------------------------------------
   // Nodes
   // ---------------------------------------------------------------------------
-  Future<(List<HostNode>, String)> getNodes() async {
+  Future<(List<HostNode>, String)> getNodes({bool forceRefresh = false}) async {
     return _exec(
-      () => _dio.get<dynamic>('/api/v2/nodes'),
+      () => _dio.get<dynamic>(
+        '/api/v2/nodes',
+        queryParameters: forceRefresh ? {'refresh': true} : null,
+      ),
       (data) {
         final map = Map<String, dynamic>.from(data as Map);
         final rawNodes = map['nodes'] as List<dynamic>? ?? const [];
@@ -435,6 +438,29 @@ class ApiClient {
         return (nodes, map['default_node']?.toString() ?? '');
       },
     );
+  }
+
+  Future<bool> probeGatewayHealth(
+    String candidateBaseUrl, {
+    Duration timeout = const Duration(milliseconds: 350),
+  }) async {
+    final cleanUrl = candidateBaseUrl.trim();
+    if (cleanUrl.isEmpty) return false;
+    final probeDio = Dio(
+      BaseOptions(
+        baseUrl: cleanUrl,
+        connectTimeout: timeout,
+        receiveTimeout: timeout,
+      ),
+    );
+    try {
+      final resp = await probeDio.get<dynamic>('/api/v2/health');
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    } finally {
+      probeDio.close(force: true);
+    }
   }
 
   Future<List<HostNode>> getAdminNodes({bool includeAll = false}) async {
@@ -1213,6 +1239,72 @@ class ApiClient {
     );
   }
 
+  Future<NodePairBootstrapResult> pairAdminNode({
+    required String nodeId,
+    required String name,
+    required String baseUrl,
+    bool grantToSelf = true,
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/admin/nodes/pair',
+        data: {
+          'node_id': nodeId,
+          'name': name,
+          'base_url': baseUrl,
+          'grant_to_self': grantToSelf,
+        },
+      ),
+      (data) => NodePairBootstrapResult.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<AdminPairCodeResult> createAdminPairCode({int ttlSeconds = 300}) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/admin/nodes/pair-code',
+        data: {'ttl_seconds': ttlSeconds},
+      ),
+      (data) => AdminPairCodeResult.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<Map<String, dynamic>> uploadLocalFileToNodeRoot({
+    required String nodeId,
+    required String rootId,
+    String subPath = '',
+    required String filename,
+    required Stream<List<int>> dataStream,
+    required int contentLength,
+    bool overwrite = false,
+    String fromNode = '',
+    void Function(int sent, int total)? onSendProgress,
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/files/receive-transfer',
+        queryParameters: {
+          'root_id': rootId,
+          'sub_path': subPath,
+          'filename': filename,
+          'overwrite': overwrite,
+          if (fromNode.isNotEmpty) 'from_node': fromNode,
+        },
+        data: dataStream,
+        options: Options(
+          headers: {
+            Headers.contentTypeHeader: 'application/octet-stream',
+            Headers.contentLengthHeader: contentLength,
+          },
+          sendTimeout: const Duration(minutes: 10),
+          receiveTimeout: const Duration(minutes: 10),
+        ),
+        onSendProgress: onSendProgress,
+      ),
+      (data) => Map<String, dynamic>.from(data as Map),
+    );
+  }
+
   Future<FileTreeData> getFileTree(String nodeId, String rootId, {String path = ''}) async {
     return _exec(
       () => _dio.get<dynamic>(
@@ -1622,5 +1714,94 @@ class ApiClient {
     } catch (_) {
       return null;
     }
+  }
+
+  Future<Map<String, dynamic>> getPortalInbox(
+    String nodeId, {
+    int limit = 100,
+    String direction = '',
+  }) async {
+    return _exec(
+      () => _dio.get<dynamic>(
+        '/api/v2/nodes/$nodeId/portal/inbox',
+        queryParameters: {
+          'limit': limit,
+          if (direction.isNotEmpty) 'direction': direction,
+        },
+      ),
+      (data) => Map<String, dynamic>.from(data as Map),
+    );
+  }
+
+  Future<Map<String, dynamic>> getPortalConfig(String nodeId) async {
+    return _exec(
+      () => _dio.get<dynamic>('/api/v2/nodes/$nodeId/portal/config'),
+      (data) => Map<String, dynamic>.from(data as Map),
+    );
+  }
+
+  Future<Map<String, dynamic>> updatePortalConfig(
+    String nodeId, {
+    required String transferInboxDir,
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/portal/config',
+        data: {'transfer_inbox_dir': transferInboxDir},
+      ),
+      (data) => Map<String, dynamic>.from(data as Map),
+    );
+  }
+
+  Future<Map<String, dynamic>> appendPortalLog(
+    String nodeId,
+    Map<String, dynamic> record,
+  ) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/portal/log',
+        data: record,
+      ),
+      (data) => Map<String, dynamic>.from(data as Map),
+    );
+  }
+
+  Future<Map<String, dynamic>> clearPortalHistory(String nodeId) async {
+    return _exec(
+      () => _dio.post<dynamic>('/api/v2/nodes/$nodeId/portal/history/clear'),
+      (data) => Map<String, dynamic>.from(data as Map),
+    );
+  }
+
+  Future<Map<String, dynamic>> sendPortalText({
+    required String nodeId,
+    required String text,
+    String fromNode = '',
+    String title = '',
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/portal/inbox/text',
+        data: {
+          'text': text,
+          if (fromNode.isNotEmpty) 'from_node': fromNode,
+          if (title.isNotEmpty) 'title': title,
+        },
+      ),
+      (data) => Map<String, dynamic>.from(data as Map),
+    );
+  }
+
+  Future<Map<String, dynamic>> markPortalInboxRead(
+    String nodeId, {
+    String itemId = '',
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/portal/inbox/read',
+        data: {'item_id': itemId},
+      ),
+      (data) => Map<String, dynamic>.from(data as Map),
+    );
   }
 }

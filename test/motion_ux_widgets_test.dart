@@ -48,7 +48,7 @@ class _TabletHeaderFakeHub extends HubController {
   }) async {}
 
   @override
-  Future<List<HostNode>> refreshNodes() async => state.nodes;
+  Future<List<HostNode>> refreshNodes({bool force = false}) async => state.nodes;
 
   @override
   Future<String?> fetchQuota({bool force = false}) async => null;

@@ -74,12 +74,22 @@ async def proxy_http_to_node(
     )
 
     fwd_headers = dict(signed_headers)
+    is_stream_upload = upstream_path == "/agent/files/receive-transfer"
     for k, v in request.headers.items():
-        if k.lower() in _FORWARD_REQ_HEADERS:
+        kl = k.lower()
+        if kl in _FORWARD_REQ_HEADERS or (is_stream_upload and kl == "content-length"):
             fwd_headers[k] = v
 
-    body = await request.body()
-    max_attempts = 2 if request.method == "GET" else 1
+    if is_stream_upload:
+        req_content: Any = request.stream()
+        req_timeout: httpx.Timeout | None = httpx.Timeout(connect=10.0, read=600.0, write=600.0, pool=15.0)
+        max_attempts = 1
+    else:
+        body = await request.body()
+        req_content = body if body else None
+        req_timeout = None
+        max_attempts = 2 if request.method == "GET" else 1
+
     upstream_resp: httpx.Response | None = None
     last_exc: Exception | None = None
     for attempt in range(max_attempts):
@@ -88,9 +98,12 @@ async def proxy_http_to_node(
                 method=request.method,
                 url=target_url,
                 headers=fwd_headers,
-                content=body if body else None,
+                content=req_content,
             )
-            upstream_resp = await http_client.send(upstream_req, stream=True)
+            send_kwargs: dict[str, Any] = {"stream": True}
+            if req_timeout is not None:
+                send_kwargs["timeout"] = req_timeout
+            upstream_resp = await http_client.send(upstream_req, **send_kwargs)
             break
         except (httpx.RemoteProtocolError, httpx.ConnectTimeout) as exc:
             last_exc = exc

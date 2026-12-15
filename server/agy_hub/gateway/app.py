@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import time
 import urllib.parse
 from contextlib import asynccontextmanager
@@ -21,7 +22,10 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from agy_hub import __version__
 from agy_hub.common.schemas import (
     AdminNodeMutateResponse,
+    AdminNodePairRequest,
     AdminNodeUpsertRequest,
+    AdminPairCodeCreateRequest,
+    AdminPairCodeResponse,
     AppReleaseResponse,
     DownloadTicketRequest,
     DownloadTicketResponse,
@@ -29,6 +33,8 @@ from agy_hub.common.schemas import (
     LoginResponse,
     NodeFileTransferRequest,
     NodeFileTransferResponse,
+    NodePairBootstrapResponse,
+    NodePairRedeemRequest,
     NodePowerStatusResponse,
     NodesResponse,
     RefreshRequest,
@@ -191,16 +197,16 @@ def create_gateway_app(
     async def health() -> dict[str, Any]:
         return {"status": "healthy", "service": "gateway", "version": __version__}
 
-    _release_cache: dict[str, Any] = {"ts": 0.0, "data": None, "apk_asset_id": 0}
+    _release_cache: dict[str, Any] = {"ts": 0.0, "data": None, "apk_asset_id": 0, "windows_asset_id": 0}
     _release_cache_ttl = 600.0
     _apk_sig_ttl_seconds = 43200
 
-    def _sign_apk_download(asset_id: int, exp: int) -> str:
-        msg = f"apk:{asset_id}:{exp}".encode("utf-8")
+    def _sign_asset_download(kind: str, asset_id: int, exp: int) -> str:
+        msg = f"{kind}:{asset_id}:{exp}".encode("utf-8")
         return hmac.new(config.signing_secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
 
-    def _verify_apk_download(asset_id: int, exp: int, sig: str) -> bool:
-        expected = _sign_apk_download(asset_id, exp)
+    def _verify_asset_download(kind: str, asset_id: int, exp: int, sig: str) -> bool:
+        expected = _sign_asset_download(kind, asset_id, exp)
         return hmac.compare_digest(expected, sig.strip().lower())
 
     def _resolve_external_base_url(request: Request) -> str:
@@ -217,18 +223,21 @@ def create_gateway_app(
     def _decorate_release_for_request(
         request: Request,
         info: AppReleaseResponse,
-        asset_id: int,
+        apk_asset_id: int,
+        windows_asset_id: int,
         gh_token: str,
     ) -> AppReleaseResponse:
-        if gh_token and asset_id > 0:
+        updates: dict[str, Any] = {}
+        base = _resolve_external_base_url(request)
+        if gh_token and apk_asset_id > 0:
             exp = int(time.time()) + _apk_sig_ttl_seconds
-            sig = _sign_apk_download(asset_id, exp)
-            signed_url = (
-                f"{_resolve_external_base_url(request)}/api/v2/app/latest/apk"
-                f"?asset_id={asset_id}&exp={exp}&sig={sig}"
-            )
-            return info.model_copy(update={"apk_url": signed_url})
-        return info
+            sig = _sign_asset_download("apk", apk_asset_id, exp)
+            updates["apk_url"] = f"{base}/api/v2/app/latest/apk?asset_id={apk_asset_id}&exp={exp}&sig={sig}"
+        if gh_token and windows_asset_id > 0:
+            exp = int(time.time()) + _apk_sig_ttl_seconds
+            sig = _sign_asset_download("win", windows_asset_id, exp)
+            updates["windows_url"] = f"{base}/api/v2/app/latest/windows?asset_id={windows_asset_id}&exp={exp}&sig={sig}"
+        return info.model_copy(update=updates) if updates else info
 
     @app.get("/api/v2/app/latest", response_model=AppReleaseResponse)
     async def get_latest_app_release(
@@ -239,11 +248,12 @@ def create_gateway_app(
         now = time.monotonic()
         gh_token = (os.environ.get("AGY_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
         cached_data = _release_cache.get("data")
-        cached_asset_id = int(_release_cache.get("apk_asset_id") or 0)
+        cached_apk_id = int(_release_cache.get("apk_asset_id") or 0)
+        cached_win_id = int(_release_cache.get("windows_asset_id") or 0)
         if not force and isinstance(cached_data, AppReleaseResponse) and (now - float(_release_cache.get("ts", 0.0))) < _release_cache_ttl:
-            return _decorate_release_for_request(request, cached_data, cached_asset_id, gh_token)
+            return _decorate_release_for_request(request, cached_data, cached_apk_id, cached_win_id, gh_token)
 
-        repo = (config.github_repo or "TetraAcc/TetraSync").strip().strip("/")
+        repo = (config.github_repo or "TetraAcc/agy-mobile").strip().strip("/")
         api_url = f"https://api.github.com/repos/{repo}/releases/latest"
         headers = {
             "Accept": "application/vnd.github+json",
@@ -268,14 +278,21 @@ def create_gateway_app(
             apk_name = ""
             apk_size = 0
             apk_asset_id = 0
+            windows_url = ""
+            windows_name = ""
+            windows_size = 0
+            windows_asset_id = 0
             assets = payload.get("assets")
             if isinstance(assets, list):
                 for asset in assets:
                     if not isinstance(asset, dict):
                         continue
                     name = str(asset.get("name") or "").strip()
+                    low = name.lower()
                     dl_url = str(asset.get("browser_download_url") or "").strip()
-                    if name.lower().endswith(".apk") and dl_url:
+                    if not dl_url:
+                        continue
+                    if low.endswith(".apk") and not apk_url:
                         apk_name = name
                         apk_url = dl_url
                         try:
@@ -286,7 +303,17 @@ def create_gateway_app(
                             apk_asset_id = int(asset.get("id") or 0)
                         except (TypeError, ValueError):
                             apk_asset_id = 0
-                        break
+                    elif low.endswith(".zip") and "windows" in low and not windows_url:
+                        windows_name = name
+                        windows_url = dl_url
+                        try:
+                            windows_size = int(asset.get("size") or 0)
+                        except (TypeError, ValueError):
+                            windows_size = 0
+                        try:
+                            windows_asset_id = int(asset.get("id") or 0)
+                        except (TypeError, ValueError):
+                            windows_asset_id = 0
 
             release_notes = str(payload.get("body") or "").strip()
             if len(release_notes) > 2000:
@@ -300,6 +327,9 @@ def create_gateway_app(
                 apk_url=apk_url,
                 apk_name=apk_name,
                 apk_size=apk_size,
+                windows_url=windows_url,
+                windows_name=windows_name,
+                windows_size=windows_size,
                 html_url=str(payload.get("html_url") or f"https://github.com/{repo}/releases").strip(),
                 published_at=str(payload.get("published_at") or "").strip(),
                 source="github",
@@ -308,10 +338,11 @@ def create_gateway_app(
             _release_cache["ts"] = now
             _release_cache["data"] = release_info
             _release_cache["apk_asset_id"] = apk_asset_id
-            return _decorate_release_for_request(request, release_info, apk_asset_id, gh_token)
+            _release_cache["windows_asset_id"] = windows_asset_id
+            return _decorate_release_for_request(request, release_info, apk_asset_id, windows_asset_id, gh_token)
         except Exception as exc:
             if isinstance(cached_data, AppReleaseResponse):
-                return _decorate_release_for_request(request, cached_data, cached_asset_id, gh_token)
+                return _decorate_release_for_request(request, cached_data, cached_apk_id, cached_win_id, gh_token)
             return AppReleaseResponse(
                 latest_version=__version__,
                 tag_name=f"v{__version__}",
@@ -321,21 +352,16 @@ def create_gateway_app(
                 error=str(exc),
             )
 
-    @app.get("/api/v2/app/latest/apk")
-    async def download_latest_app_apk(
-        asset_id: int = Query(..., gt=0),
-        exp: int = Query(..., gt=0),
-        sig: str = Query(..., min_length=16),
-    ) -> Response:
+    async def _redirect_github_asset(kind: str, asset_id: int, exp: int, sig: str) -> Response:
         if int(time.time()) > exp:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Download link expired")
-        if not _verify_apk_download(asset_id, exp, sig):
+        if not _verify_asset_download(kind, asset_id, exp, sig):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid download signature")
         gh_token = (os.environ.get("AGY_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
         if not gh_token:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="GitHub token not configured")
 
-        repo = (config.github_repo or "TetraAcc/TetraSync").strip().strip("/")
+        repo = (config.github_repo or "TetraAcc/agy-mobile").strip().strip("/")
         asset_api_url = f"https://api.github.com/repos/{repo}/releases/assets/{asset_id}"
         headers = {
             "Accept": "application/octet-stream",
@@ -363,6 +389,22 @@ def create_gateway_app(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Unexpected GitHub asset response: HTTP {resp.status_code}",
         )
+
+    @app.get("/api/v2/app/latest/apk")
+    async def download_latest_app_apk(
+        asset_id: int = Query(..., gt=0),
+        exp: int = Query(..., gt=0),
+        sig: str = Query(..., min_length=16),
+    ) -> Response:
+        return await _redirect_github_asset("apk", asset_id, exp, sig)
+
+    @app.get("/api/v2/app/latest/windows")
+    async def download_latest_app_windows(
+        asset_id: int = Query(..., gt=0),
+        exp: int = Query(..., gt=0),
+        sig: str = Query(..., min_length=16),
+    ) -> Response:
+        return await _redirect_github_asset("win", asset_id, exp, sig)
 
     @app.post("/api/v2/auth/login", response_model=LoginResponse)
     async def login(payload: LoginRequest, request: Request, response: Response) -> LoginResponse:
@@ -398,16 +440,25 @@ def create_gateway_app(
         return user
 
     @app.get("/api/v2/nodes", response_model=NodesResponse)
-    async def list_nodes(user: UserProfile = Depends(get_current_user)) -> NodesResponse:
+    async def list_nodes(
+        refresh: bool = False,
+        user: UserProfile = Depends(get_current_user),
+    ) -> NodesResponse:
         if enable_monitor:
-            await registry.probe_all()
+            if refresh or not registry.has_initial_probe:
+                await registry.probe_all()
+            else:
+                registry.trigger_background_probe()
         visible = registry.get_visible_nodes(user)
         return NodesResponse(nodes=visible, default_node=user.default_node)
 
     @app.get("/api/v2/widget/summary", response_model=WidgetSummaryResponse)
     async def get_widget_summary(user: UserProfile = Depends(get_current_user)) -> WidgetSummaryResponse:
         if enable_monitor:
-            await registry.probe_all()
+            if not registry.has_initial_probe:
+                await registry.probe_all()
+            else:
+                registry.trigger_background_probe()
         return await build_widget_summary(
             user=user,
             pinned_refs=[],
@@ -422,7 +473,10 @@ def create_gateway_app(
         user: UserProfile = Depends(get_current_user),
     ) -> WidgetSummaryResponse:
         if enable_monitor:
-            await registry.probe_all()
+            if not registry.has_initial_probe:
+                await registry.probe_all()
+            else:
+                registry.trigger_background_probe()
         return await build_widget_summary(
             user=user,
             pinned_refs=payload.pinned_sessions,
@@ -558,6 +612,116 @@ def create_gateway_app(
 
     # Admin user & node governance endpoints
     _NODE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$")
+    _pair_codes: dict[str, dict[str, Any]] = {}
+    _pair_redeem_failures: dict[str, list[float]] = {}
+
+    def _register_paired_node(
+        *,
+        node_id: str,
+        name: str,
+        base_url: str,
+        grant_username: str,
+    ) -> tuple[str, str, str]:
+        clean_id = node_id.strip()
+        if not _NODE_ID_RE.match(clean_id):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid node_id format (use 1-48 chars: A-Z, a-z, 0-9, _ or -)",
+            )
+        existing = config.nodes.get(clean_id)
+        if existing is not None and existing.is_local:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot overwrite local gateway node via pairing",
+            )
+        node_cfg = NodeConfig(name=name.strip() or clean_id, base_url=base_url, is_local=False)
+        config.nodes[clean_id] = node_cfg
+        registry.upsert_node(clean_id, node_cfg)
+        persist_gateway_nodes(config)
+        if grant_username:
+            hub_db.grant_node(grant_username, clean_id, can_write=True, can_delete=True)
+        return clean_id, node_cfg.name, node_cfg.base_url
+
+    @app.post("/api/v2/admin/nodes/pair", response_model=NodePairBootstrapResponse)
+    async def admin_pair_node(
+        payload: AdminNodePairRequest,
+        request: Request,
+        admin: UserProfile = Depends(require_admin),
+    ) -> NodePairBootstrapResponse:
+        grant_user = admin.username if payload.grant_to_self else ""
+        clean_id, clean_name, norm_url = _register_paired_node(
+            node_id=payload.node_id,
+            name=payload.name,
+            base_url=payload.base_url,
+            grant_username=grant_user,
+        )
+        return NodePairBootstrapResponse(
+            ok=True,
+            node_id=clean_id,
+            name=clean_name,
+            base_url=norm_url,
+            internal_secret=config.internal_secret,
+            gateway_url=_resolve_external_base_url(request),
+            message="节点已登记并生成密钥",
+        )
+
+    @app.post("/api/v2/admin/nodes/pair-code", response_model=AdminPairCodeResponse)
+    async def admin_create_pair_code(
+        payload: AdminPairCodeCreateRequest | None = None,
+        admin: UserProfile = Depends(require_admin),
+    ) -> AdminPairCodeResponse:
+        now = time.time()
+        for existing_code, info in list(_pair_codes.items()):
+            if float(info.get("exp", 0.0)) <= now:
+                _pair_codes.pop(existing_code, None)
+        while len(_pair_codes) >= 20:
+            oldest = next(iter(_pair_codes))
+            _pair_codes.pop(oldest, None)
+
+        ttl = int(payload.ttl_seconds) if payload is not None else 300
+        code = f"{secrets.randbelow(900000) + 100000:06d}"
+        exp = now + ttl
+        _pair_codes[code] = {"exp": exp, "admin_username": admin.username}
+        return AdminPairCodeResponse(code=code, expires_in=ttl, expires_at=exp)
+
+    @app.post("/api/v2/pair/redeem", response_model=NodePairBootstrapResponse)
+    async def redeem_node_pair_code(
+        payload: NodePairRedeemRequest,
+        request: Request,
+    ) -> NodePairBootstrapResponse:
+        client_ip = _resolve_client_ip(request)
+        now = time.time()
+        recent = [t for t in _pair_redeem_failures.get(client_ip, []) if now - t < 60.0]
+        if len(recent) >= 10:
+            _pair_redeem_failures[client_ip] = recent
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="配对尝试过于频繁，请 1 分钟后再试")
+
+        clean_code = payload.code.strip()
+        entry = _pair_codes.get(clean_code)
+        if not entry or float(entry.get("exp", 0.0)) <= now:
+            _pair_codes.pop(clean_code, None)
+            recent.append(now)
+            _pair_redeem_failures[client_ip] = recent
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="配对码无效或已过期")
+
+        _pair_codes.pop(clean_code, None)
+        _pair_redeem_failures.pop(client_ip, None)
+        admin_username = str(entry.get("admin_username") or "")
+        clean_id, clean_name, norm_url = _register_paired_node(
+            node_id=payload.node_id,
+            name=payload.name,
+            base_url=payload.base_url,
+            grant_username=admin_username,
+        )
+        return NodePairBootstrapResponse(
+            ok=True,
+            node_id=clean_id,
+            name=clean_name,
+            base_url=norm_url,
+            internal_secret=config.internal_secret,
+            gateway_url=_resolve_external_base_url(request),
+            message="一次性配对码兑换成功",
+        )
 
     @app.get("/api/v2/admin/nodes", response_model=NodesResponse)
     async def admin_list_nodes(

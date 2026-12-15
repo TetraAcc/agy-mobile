@@ -3,13 +3,24 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class ServerConfig {
   static const String _prefKey = 'v2_server_base_url';
+  static const String _directPrefKey = 'v2_server_direct_url';
+  static const String _fastActivePrefKey = 'v2_server_fast_active_url';
   static const String defaultNativeUrl = 'http://127.0.0.1:8768';
   static const String _envDefaultGatewayUrl =
       String.fromEnvironment('DEFAULT_GATEWAY_URL');
 
   final String baseUrl;
+  final String directBaseUrl;
+  final String configuredBaseUrl;
 
-  const ServerConfig(this.baseUrl);
+  const ServerConfig(
+    this.baseUrl, {
+    this.directBaseUrl = '',
+    this.configuredBaseUrl = '',
+  });
+
+  String get effectivePrimaryUrl =>
+      configuredBaseUrl.isNotEmpty ? configuredBaseUrl : baseUrl;
 
   String get wsBaseUrl {
     if (baseUrl.startsWith('https://')) {
@@ -58,16 +69,56 @@ class ServerConfig {
   static Future<ServerConfig> load() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString(_prefKey);
-    if (saved != null && saved.trim().isNotEmpty) {
-      return ServerConfig(normalizeBaseUrl(saved));
-    }
-    return ServerConfig(defaultBaseUrl());
+    final primary = (saved != null && saved.trim().isNotEmpty)
+        ? normalizeBaseUrl(saved)
+        : defaultBaseUrl();
+    final savedDirect = (prefs.getString(_directPrefKey) ?? '').trim();
+    final direct = savedDirect.isNotEmpty ? normalizeBaseUrl(savedDirect) : '';
+    final lastFast = (prefs.getString(_fastActivePrefKey) ?? '').trim();
+    final active = (!kIsWeb && direct.isNotEmpty && lastFast == direct)
+        ? direct
+        : primary;
+    return ServerConfig(
+      active,
+      directBaseUrl: direct,
+      configuredBaseUrl: primary,
+    );
   }
 
-  static Future<ServerConfig> save(String rawUrl) async {
+  static Future<ServerConfig> save(
+    String rawUrl, {
+    String? directUrl,
+  }) async {
     final normalized = normalizeBaseUrl(rawUrl);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefKey, normalized);
-    return ServerConfig(normalized);
+    String direct;
+    if (directUrl != null) {
+      final cleanDirect = directUrl.trim();
+      if (cleanDirect.isEmpty) {
+        await prefs.remove(_directPrefKey);
+        direct = '';
+      } else {
+        direct = normalizeBaseUrl(cleanDirect);
+        await prefs.setString(_directPrefKey, direct);
+      }
+    } else {
+      final existing = (prefs.getString(_directPrefKey) ?? '').trim();
+      direct = existing.isNotEmpty ? normalizeBaseUrl(existing) : '';
+    }
+    return ServerConfig(
+      normalized,
+      directBaseUrl: direct,
+      configuredBaseUrl: normalized,
+    );
+  }
+
+  static Future<void> saveFastActiveUrl(String url) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (url.trim().isEmpty) {
+      await prefs.remove(_fastActivePrefKey);
+    } else {
+      await prefs.setString(_fastActivePrefKey, normalizeBaseUrl(url));
+    }
   }
 }

@@ -8,6 +8,25 @@
 
 ---
 
+## [2.9.0] - 2026-12-15
+
+### Added
+- **Windows 原生桌面端与一体式托盘守护进程（`TetraSyncAgent` + `build-windows.yml`）**：
+  - 支持 Windows 原生独立客户端与系统托盘合一托管，关闭主窗口可保留低占用后台 Agent 运行，内置托盘右键菜单与应用内静默便携版自更新；
+  - 新增 `TitleBarStyle.hidden` 无边框浅色一体化顶栏、窗口拖拽与双击最大化，以及左侧节点菜单收口与视觉微动效优化。
+- **跨节点悬浮传送门（Portal Capsule）：互传文件 / 文字、边缘自适应与传输日志**：
+  - 支持独立悬浮窗与边缘停靠（左右贴边为竖向药丸、上下贴边为横向药丸、闲置缩隐为边缘柔和呼吸光条），支持将本地文件拖入即刻通过内网直传至目标节点，以及在传送门直接向对端发送短文本/剪贴板内容；
+  - 接收文件（Emerald）或文字（Amber）时触发 Win32 `UpdateLayeredWindow` 边缘渐隐光环提醒与托盘气泡通知；
+  - 支持多文件串行排队与独立异常隔离，网关 `/agent/files/receive-transfer` 流式转发（`600s` 超时）避免大文件卡死；
+  - 默认接收目录设为 `Downloads\TetraSync`（支持设置页一键打开与自定义），并支持持久化最多 200 条跨节点收发历史与失败原因排查。
+- **6 位一次性节点配对码与 CLI 注册**：
+  - 网关新增 `/api/v2/admin/nodes/pair-code` 与 `/api/v2/pair/redeem`，配合 Node Agent `pair_cli.py` 简化新节点零手填接入。
+- **官方级对话回退与重做、直连提速与终端修复**：
+  - 在用户消息下方提供官方 `Revert & Edit` 回退入口与重做交互；优化 WebSocket 事件流首帧直连加速；
+  - 修复 Windows `ConPTY` (`winpty/OpenConsole.exe` 打包) 退码与物理键盘输入/粘贴冲突，统一 Win32 单实例互斥锁桌面隔离；修复托盘守护 `cfg_path` 启动异常、桌面端外层拦截 `Ctrl+V` 导致文本框无法粘贴文本以及 Windows 无边框最大化遮挡系统任务栏的问题，同时加固剪贴板图片/文件回退读取。
+
+---
+
 ## [2.6.7] - 2026-12-10
 
 ### Fixed
@@ -175,7 +194,7 @@
 - **独立课表 + 教室 & WebClass 未交作业 DDL 融合（方案 A）**：
   - 网关新增 `timetable.json` 与 `webclass-assignments.json`（`未提出` 作业 DDL）聚合，桌面小组件右侧日程区置顶显示今日课程与教室（含周五连续实验合并与 `9807 研究室` / `211 教室` 标注），并保留 WebClass 蓝条 DDL 与月历蓝点干净隔离。
 - **管理员全节点维护更新**：
-  - 网关新增 `/api/v2/admin/nodes/{node_id}/update/{status,apply}`，设置页「节点控制」支持管理员直接查看并一键远程升级包括 `Simeng PC` 在内的全部在线节点。
+  - 网关新增 `/api/v2/admin/nodes/{node_id}/update/{status,apply}`，设置页「节点控制」支持管理员直接查看并一键远程升级全部受控在线节点。
 - **App 内新增「缝合像素」中文字体**（通过网关静态字体按需加载）。
 - **Android 原生增强**：
   - 设置页「Android 桌面小组件」新增「后台保活 / 忽略电池优化」状态检测与一键跳转入口；

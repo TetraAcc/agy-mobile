@@ -206,3 +206,144 @@ def test_parse_transcript_line_decodes_json_string_ask_question_args() -> None:
     assert step.tool_calls[0].name == "ask_question"
     assert isinstance(step.tool_calls[0].args["questions"], list)
     assert step.tool_calls[0].args["questions"][0]["question"] == "先确认最顶层的第 1 个分叉点？"
+
+
+def test_read_conversation_db_max_step_index(tmp_path: Path) -> None:
+    from agy_hub.common.transcript import read_conversation_db_max_step_index
+
+    missing = tmp_path / "missing.db"
+    assert read_conversation_db_max_step_index(missing) is None
+
+    db_path = tmp_path / "conv.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)")
+    conn.commit()
+    conn.close()
+    assert read_conversation_db_max_step_index(db_path) == -1
+
+    conn = sqlite3.connect(db_path)
+    conn.execute("INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X''), (194, 15, X'')")
+    conn.commit()
+    conn.close()
+    assert read_conversation_db_max_step_index(db_path) == 194
+
+
+def test_get_session_messages_truncates_rewound_ghost_steps_and_dedups(tmp_path: Path) -> None:
+    from agy_hub.agent.config import AgentConfig
+    from agy_hub.agent.providers.base import BaseEngineProvider
+    from agy_hub.common.sandbox import RootRegistry
+
+    class _DummyProvider(BaseEngineProvider):
+        engine_type = "ide"
+
+        @property
+        def brain_dir(self) -> Path:
+            return Path(self.config.brain_dir)
+
+        @property
+        def db_path(self) -> Path:
+            return Path(self.config.db_path)
+
+        @property
+        def default_workspace(self) -> Path:
+            return self.brain_dir
+
+        def _is_engine_alive_sync(self) -> bool:
+            return True
+
+        def _is_session_running_sync(self, session_id: str) -> bool:
+            return False
+
+        async def is_engine_alive(self) -> bool:
+            return True
+
+        async def fetch_quota(self):
+            raise NotImplementedError
+
+        async def stop_session(self, session_id: str):
+            raise NotImplementedError
+
+        async def send_message(self, *args, **kwargs):
+            raise NotImplementedError
+
+        async def create_session(self, *args, **kwargs):
+            raise NotImplementedError
+
+    sid = "a03d552c-6573-4b42-aa9a-b3fb290f5a5f"
+    antigravity_dir = tmp_path / ".gemini" / "antigravity"
+    logs_dir = antigravity_dir / "brain" / sid / ".system_generated" / "logs"
+    logs_dir.mkdir(parents=True)
+    conv_dir = antigravity_dir / "conversations"
+    conv_dir.mkdir(parents=True)
+
+    # Simulate append-only transcript containing:
+    # - step 1 (old), step 1 (rewritten after rewind), step 2 (valid), step 3 & 4 (rewound ghost steps)
+    lines = [
+        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "hi"},
+        {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "old answer"},
+        {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "new answer"},
+        {"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "keep me"},
+        {"step_index": 3, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "ghost user"},
+        {"step_index": 4, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "ghost reply"},
+    ]
+    (logs_dir / "transcript.jsonl").write_text(
+        "\n".join(json.dumps(x) for x in lines) + "\n",
+        encoding="utf-8",
+    )
+
+    # Authoritative conversation DB only has steps 0..2
+    conv_db = conv_dir / f"{sid}.db"
+    conn = sqlite3.connect(conv_db)
+    conn.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)")
+    conn.executemany(
+        "INSERT INTO steps (idx, step_type, step_payload) VALUES (?, 14, X'')",
+        [(0,), (1,), (2,)],
+    )
+    conn.commit()
+    conn.close()
+
+    cfg = AgentConfig(
+        node_id="test",
+        internal_secret="test-secret-0123456789abcdef0123456789",
+        db_path=str(antigravity_dir / "state.vscdb"),
+        brain_dir=str(antigravity_dir / "brain"),
+    )
+    provider = _DummyProvider(cfg, RootRegistry([]))
+    resp = provider._get_session_messages_sync(sid, limit=60)
+    assert [m.step_index for m in resp.messages] == [0, 1, 2]
+    assert resp.messages[1].content == "new answer"
+
+
+def test_extract_session_changes_respects_max_step_index(tmp_path: Path) -> None:
+    from agy_hub.common.session_diff import extract_session_changes
+
+    sid = "b03d552c-6573-4b42-aa9a-b3fb290f5a5f"
+    brain_dir = tmp_path / "brain"
+    logs_dir = brain_dir / sid / ".system_generated" / "logs"
+    logs_dir.mkdir(parents=True)
+    target_file = str(tmp_path / "demo.py")
+    ghost_file = str(tmp_path / "ghost.py")
+    lines = [
+        {"step_index": 1, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "edit 1"},
+        {
+            "step_index": 2,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "tool_calls": [{"name": "write_file", "args": {"Path": target_file, "Content": "print(1)\n"}}],
+        },
+        {"step_index": 3, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "ghost edit"},
+        {
+            "step_index": 4,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "tool_calls": [{"name": "write_file", "args": {"Path": ghost_file, "Content": "print(2)\n"}}],
+        },
+    ]
+    (logs_dir / "transcript_full.jsonl").write_text(
+        "\n".join(json.dumps(x) for x in lines) + "\n",
+        encoding="utf-8",
+    )
+
+    res = extract_session_changes(brain_dir, sid, max_step_index=2)
+    assert len(res.files) == 1
+    assert res.files[0].file_name == "demo.py"

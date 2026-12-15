@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/config/composer_prefs.dart';
 import '../../core/config/responsive_layout.dart';
+import '../../core/platform/desktop_window_service.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/tactile_scale.dart';
@@ -34,6 +35,7 @@ class BottomInputBar extends StatefulWidget {
   final VoidCallback onSendMessage;
   final VoidCallback onStopTask;
   final ValueChanged<PickedLocalFile>? onInsertRichContent;
+  final VoidCallback? onPasteRichFromDesktop;
   final String activeModelLabel;
   final String activeModelBrand;
   final bool isOrchestratorModel;
@@ -67,6 +69,7 @@ class BottomInputBar extends StatefulWidget {
     required this.onSendMessage,
     required this.onStopTask,
     this.onInsertRichContent,
+    this.onPasteRichFromDesktop,
     this.activeModelLabel = '',
     this.activeModelBrand = '',
     this.isOrchestratorModel = false,
@@ -130,15 +133,25 @@ class _BottomInputBarState extends State<BottomInputBar> {
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (!widget.isConnected || !widget.canWrite) return KeyEventResult.ignored;
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    if (event.logicalKey != LogicalKeyboardKey.enter &&
-        event.logicalKey != LogicalKeyboardKey.numpadEnter) {
-      return KeyEventResult.ignored;
-    }
 
     final kb = HardwareKeyboard.instance;
     final shift = kb.isShiftPressed;
     final ctrl = kb.isControlPressed || kb.isMetaPressed;
     final alt = kb.isAltPressed;
+
+    if (DesktopWindowService.isWindowsDesktop &&
+        event.logicalKey == LogicalKeyboardKey.keyV &&
+        ctrl &&
+        !shift &&
+        !alt) {
+      widget.onPasteRichFromDesktop?.call();
+      return KeyEventResult.ignored;
+    }
+
+    if (event.logicalKey != LogicalKeyboardKey.enter &&
+        event.logicalKey != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
 
     final shouldSend = _isCtrlEnter ? (ctrl && !alt) : (!shift && !ctrl && !alt);
     if (shouldSend) {
@@ -177,7 +190,7 @@ class _BottomInputBarState extends State<BottomInputBar> {
     final composerBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
     final composerBorder = _isFocused
         ? primary.withValues(alpha: isDark ? 0.50 : 0.45)
-        : (isDark ? AppColors.darkBorderStrong : AppColors.lightBorderStrong);
+        : (isDark ? AppColors.darkBorder : AppColors.lightBorder);
     final isCompactKeyboard = ResponsiveLayout.isCompactHeightKeyboardOpen(context);
     final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
     final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
@@ -227,14 +240,14 @@ class _BottomInputBarState extends State<BottomInputBar> {
                   clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
                     color: composerBg,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: composerBorder, width: 1),
-                    boxShadow: isWide
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: composerBorder, width: 1.0),
+                    boxShadow: isWide && !isDark
                         ? [
                             BoxShadow(
-                              color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
-                              blurRadius: 28,
-                              offset: const Offset(0, 10),
+                              color: Colors.black.withValues(alpha: 0.03),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
                             ),
                           ]
                         : null,
@@ -483,8 +496,8 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                         widget.hasPendingQuotes;
                                     final canSendNow = inputEnabled && hasTextOrAttach;
                                     return AnimatedSwitcher(
-                                      duration: const Duration(milliseconds: 160),
-                                      switchInCurve: Curves.easeOutBack,
+                                      duration: const Duration(milliseconds: 200),
+                                      switchInCurve: Curves.easeOutCubic,
                                       switchOutCurve: Curves.easeInCubic,
                                       transitionBuilder: (child, anim) => FadeTransition(
                                         opacity: anim,
@@ -588,24 +601,30 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                                     child: Tooltip(
                                                       message: '停止当前任务',
                                                       child: InkWell(
-                                                        borderRadius: BorderRadius.circular(10),
+                                                        borderRadius: BorderRadius.circular(999),
                                                         onTap: inputEnabled ? widget.onStopTask : null,
                                                         child: Container(
                                                           width: 32,
                                                           height: 32,
                                                           decoration: BoxDecoration(
-                                                            color: Colors.redAccent.withValues(alpha: 0.12),
-                                                            borderRadius: BorderRadius.circular(10),
+                                                            color: isDark
+                                                                ? Colors.white.withValues(alpha: 0.06)
+                                                                : Colors.black.withValues(alpha: 0.04),
+                                                            shape: BoxShape.circle,
                                                             border: Border.all(
-                                                              color: Colors.redAccent.withValues(alpha: 0.6),
+                                                              color: isDark
+                                                                  ? AppColors.darkBorderStrong
+                                                                  : AppColors.lightTextSecondary,
                                                               width: 1.2,
                                                             ),
                                                           ),
-                                                          child: const Center(
+                                                          child: Center(
                                                             child: Icon(
                                                               Icons.stop_rounded,
-                                                              color: Colors.redAccent,
-                                                              size: 18,
+                                                              color: isDark
+                                                                  ? AppColors.darkTextPrimary
+                                                                  : AppColors.lightTextPrimary,
+                                                              size: 16,
                                                             ),
                                                           ),
                                                         ),

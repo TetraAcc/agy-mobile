@@ -379,7 +379,7 @@ async def test_start_switch_ignores_transient_not_signed_in_flash_and_logs_out(
             async def _delayed_redraw():
                 await asyncio.sleep(0.15)
                 if not self._closed:
-                    on_output("\nAntigravity CLI 1.5.26\nlimember417@gmail.com\n>\n? for shortcuts\n")
+                    on_output("\nAntigravity CLI 1.5.26\ndemo@example.com\n>\n? for shortcuts\n")
 
             loop.create_task(_delayed_redraw())
 
@@ -493,3 +493,142 @@ async def test_complete_switch_requires_positive_auth_confirmation_before_restar
     res_ok = await mgr2.complete_switch("4/0A_code_2", on_restart_engine=_restart)
     assert res_ok.ok is True
     assert restarted == 1
+
+
+@pytest.mark.asyncio
+async def test_ensure_engine_started_skips_alive_and_enforces_cooldown(tmp_path, monkeypatch) -> None:
+    from agy_hub.agent.config import AgentConfig
+    from agy_hub.agent.providers import windows as win_mod
+    from agy_hub.agent.providers.windows import WindowsEngineProvider
+    from agy_hub.common.sandbox import RootRegistry
+
+    cfg = AgentConfig(
+        internal_secret="test_secret_0123456789abcdef0123456789",
+        brain_dir=str(tmp_path / "brain"),
+        db_path=str(tmp_path / "missing.db"),
+        default_workspace=str(tmp_path),
+        daemon_dir=str(tmp_path / "daemon"),
+        auto_launch_ide=True,
+    )
+    provider = WindowsEngineProvider(cfg, RootRegistry())
+    fake_exe = tmp_path / "Antigravity.exe"
+    fake_exe.write_text("exe", encoding="utf-8")
+
+    monkeypatch.setattr(win_mod.sys, "platform", "win32")
+    monkeypatch.setattr(provider, "_discover_antigravity_desktop_exe", lambda: fake_exe)
+    monkeypatch.setattr(WindowsEngineProvider, "_is_antigravity_running_sync", classmethod(lambda cls: False))
+
+    spawned: list[Path] = []
+    monkeypatch.setattr(WindowsEngineProvider, "_spawn_antigravity_exe_sync", staticmethod(lambda p: spawned.append(p)))
+
+    alive = True
+
+    async def _is_alive() -> bool:
+        return alive
+
+    monkeypatch.setattr(provider, "is_engine_alive", _is_alive)
+
+    try:
+        # 1. Already alive -> skips spawn.
+        assert await provider.ensure_engine_started(wait_ready=False, reason="startup") is True
+        assert spawned == []
+
+        # 2. Not alive -> spawns once, second immediate call hits cooldown.
+        alive = False
+        assert await provider.ensure_engine_started(wait_ready=False, reason="startup") is False
+        assert spawned == [fake_exe]
+        assert await provider.ensure_engine_started(wait_ready=False, reason="startup") is False
+        assert spawned == [fake_exe]
+    finally:
+        await provider.aclose()
+
+
+def test_win_tray_probe_rejects_outdated_external_agent(monkeypatch) -> None:
+    from agy_hub.agent import win_tray
+
+    class _Resp:
+        def __init__(self, version: str) -> None:
+            self.status_code = 200
+            self._version = version
+
+        def json(self) -> dict:
+            return {"status": "healthy", "version": self._version}
+
+    monkeypatch.setattr(win_tray, "__version__", "2.8.10")
+
+    # 1. Outdated external agent (e.g. lingering 2.7.4) is rejected.
+    monkeypatch.setattr(win_tray.httpx, "get", lambda *a, **kw: _Resp("2.7.4"))
+    assert win_tray.EmbeddedAgentRunner._probe_external_health("127.0.0.1", 8765) is False
+
+    # 2. Matching or newer external agent is accepted.
+    monkeypatch.setattr(win_tray.httpx, "get", lambda *a, **kw: _Resp("2.8.10"))
+    assert win_tray.EmbeddedAgentRunner._probe_external_health("127.0.0.1", 8765) is True
+
+
+def test_win_tray_resolve_bind_host_fallback(monkeypatch) -> None:
+    import socket
+    from agy_hub.agent import win_tray
+
+    class _FailSock:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def bind(self, addr):
+            raise OSError(10049, "The requested address is not valid in its context")
+
+    monkeypatch.setattr(win_tray.socket, "socket", lambda *a, **kw: _FailSock())
+    assert win_tray._resolve_bind_host("100.64.0.10") == "0.0.0.0"
+    assert win_tray._resolve_bind_host("127.0.0.1") == "127.0.0.1"
+    # Unmocked check doesn't crash on loopback
+    monkeypatch.undo()
+    assert win_tray._resolve_bind_host("127.0.0.1") == "127.0.0.1"
+    assert socket.AF_INET > 0
+
+
+def test_embedded_agent_runner_ensure_started_passes_cfg_path(tmp_path: Path, monkeypatch) -> None:
+    import json
+    from agy_hub.agent import win_tray
+
+    cfg_path = tmp_path / "agent_config.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "platform": "windows",
+                "host": "127.0.0.1",
+                "port": 18765,
+                "internal_secret": "test-internal-secret-0123456789abcdef",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    captured: dict[str, object] = {}
+
+    def fake_create_app(cfg, *, config_path=None):
+        captured["cfg"] = cfg
+        captured["config_path"] = config_path
+        return object()
+
+    class _FakeServer:
+        def __init__(self, uv_cfg):
+            self.should_exit = False
+            captured["uv_cfg"] = uv_cfg
+
+        async def serve(self):
+            return None
+
+    monkeypatch.setattr(win_tray, "resolve_tray_config_path", lambda: cfg_path)
+    monkeypatch.setattr(win_tray.EmbeddedAgentRunner, "_probe_external_health", staticmethod(lambda _h, _p: False))
+    monkeypatch.setattr(win_tray, "create_agent_app", fake_create_app)
+    monkeypatch.setattr(win_tray.uvicorn, "Server", _FakeServer)
+
+    runner = win_tray.EmbeddedAgentRunner()
+    runner.ensure_started(force_restart=False)
+    try:
+        assert captured.get("config_path") == cfg_path
+        assert runner.last_error == ""
+    finally:
+        runner.stop()

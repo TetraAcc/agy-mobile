@@ -147,6 +147,9 @@ class AppReleaseResponse(BaseModel):
     apk_url: str = ""
     apk_name: str = ""
     apk_size: int = 0
+    windows_url: str = ""
+    windows_name: str = ""
+    windows_size: int = 0
     html_url: str = ""
     published_at: str = ""
     source: str = "github"
@@ -750,6 +753,12 @@ class WsEventSessionStatus(BaseModel):
     is_running: bool
 
 
+class WsEventSessionRewound(BaseModel):
+    type: Literal["session_rewound"] = "session_rewound"
+    session_id: str
+    max_step_index: int
+
+
 class WsEventSessionTreeChanged(BaseModel):
     type: Literal["session_tree_changed"] = "session_tree_changed"
 
@@ -987,3 +996,99 @@ class NodeFileTransferResponse(BaseModel):
     filename: str
     size: int
     elapsed_ms: int = 0
+
+
+class AdminNodePairRequest(BaseModel):
+    node_id: str = Field(..., min_length=1, max_length=48)
+    name: str = Field(..., min_length=1, max_length=64)
+    base_url: str = Field(..., min_length=1)
+    grant_to_self: bool = True
+
+
+class AdminPairCodeCreateRequest(BaseModel):
+    ttl_seconds: int = Field(default=300, ge=60, le=1800)
+
+
+class AdminPairCodeResponse(BaseModel):
+    code: str
+    expires_in: int
+    expires_at: float
+
+
+class NodePairRedeemRequest(BaseModel):
+    code: str = Field(..., min_length=4, max_length=16)
+    node_id: str = Field(..., min_length=1, max_length=48)
+    name: str = Field(..., min_length=1, max_length=64)
+    base_url: str = Field(..., min_length=1)
+
+
+class NodePairBootstrapResponse(BaseModel):
+    ok: bool = True
+    node_id: str
+    name: str
+    base_url: str
+    internal_secret: str
+    gateway_url: str = ""
+    message: str = ""
+
+
+class PortalInboxItem(BaseModel):
+    id: str
+    direction: Literal["received", "sent"] = "received"
+    kind: Literal["file", "text"]
+    from_node: str = ""
+    to_node: str = ""
+    title: str = ""
+    content: str = ""
+    file_path: str = ""
+    abs_path: str = ""
+    root_id: str = ""
+    size: int = 0
+    status: Literal["ok", "error"] = "ok"
+    error: str = ""
+    created_at: float
+    read: bool = False
+
+
+class PortalInboxSendTextRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=262144)
+    from_node: str = ""
+    title: str = ""
+
+
+class PortalInboxReadRequest(BaseModel):
+    item_id: str = ""
+
+
+class PortalInboxResponse(BaseModel):
+    items: list[PortalInboxItem] = Field(default_factory=list)
+    unread_count: int = 0
+    latest_unread_kind: Literal["none", "file", "text"] = "none"
+    transfer_inbox_dir: str = ""
+
+
+class PortalLogRecordRequest(BaseModel):
+    direction: Literal["received", "sent"] = "sent"
+    kind: Literal["file", "text"]
+    from_node: str = ""
+    to_node: str = ""
+    title: str = ""
+    content: str = ""
+    file_path: str = ""
+    abs_path: str = ""
+    root_id: str = ""
+    size: int = 0
+    status: Literal["ok", "error"] = "ok"
+    error: str = ""
+
+
+class PortalConfigResponse(BaseModel):
+    transfer_inbox_dir: str
+    default_transfer_inbox_dir: str
+    is_custom: bool = False
+    history_file: str = ""
+    log_count: int = 0
+
+
+class PortalConfigUpdateRequest(BaseModel):
+    transfer_inbox_dir: str = ""

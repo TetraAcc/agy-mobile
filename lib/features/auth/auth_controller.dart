@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/config/server_config.dart';
 import '../../core/network/api_client.dart';
@@ -67,12 +69,19 @@ class AuthController extends Notifier<AuthState> {
     );
   }
 
+  static const String _webCachedUserPrefKey = 'v2_web_cached_user_v1';
+
   ApiClient get _api => ref.read(apiClientProvider);
 
   Future<UserProfile?> _readCachedUser() async {
-    if (_api.isWebPlatform) return null;
     try {
-      final raw = await _api.tokenStore.readCachedUserJson();
+      String? raw;
+      if (_api.isWebPlatform) {
+        final prefs = await SharedPreferences.getInstance();
+        raw = prefs.getString(_webCachedUserPrefKey);
+      } else {
+        raw = await _api.tokenStore.readCachedUserJson();
+      }
       if (raw == null || raw.isEmpty) return null;
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic>) {
@@ -86,9 +95,42 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> _cacheUserProfile(UserProfile profile) async {
-    if (_api.isWebPlatform) return;
     try {
-      await _api.tokenStore.saveCachedUserJson(jsonEncode(profile.toJson()));
+      final raw = jsonEncode(profile.toJson());
+      if (_api.isWebPlatform) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_webCachedUserPrefKey, raw);
+      } else {
+        await _api.tokenStore.saveCachedUserJson(raw);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _clearWebCachedUser() async {
+    if (!_api.isWebPlatform) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_webCachedUserPrefKey);
+    } catch (_) {}
+  }
+
+  Future<void> _raceGatewayUrl(ServerConfig cfg) async {
+    final direct = cfg.directBaseUrl.trim();
+    final primary = cfg.effectivePrimaryUrl.trim();
+    if (direct.isEmpty || direct == primary || _api.isWebPlatform) return;
+    try {
+      final directOk = await _api.probeGatewayHealth(direct);
+      final target = directOk ? direct : primary;
+      if (_api.serverConfig.baseUrl != target) {
+        final updated = ServerConfig(
+          target,
+          directBaseUrl: direct,
+          configuredBaseUrl: primary,
+        );
+        _api.updateServerConfig(updated);
+        state = state.copyWith(serverConfig: updated);
+      }
+      await ServerConfig.saveFastActiveUrl(target);
     } catch (_) {}
   }
 
@@ -99,15 +141,26 @@ class AuthController extends Notifier<AuthState> {
 
     try {
       if (_api.isWebPlatform) {
+        final cached = await _readCachedUser();
+        if (cached != null) {
+          state = state.copyWith(status: AuthStatus.authenticated, user: cached, errorMessage: '');
+        }
         try {
           final me = await _api.getMe();
+          await _cacheUserProfile(me);
           state = state.copyWith(status: AuthStatus.authenticated, user: me, errorMessage: '');
           return;
         } on UnauthorizedException {
           final refreshed = await _api.tryRefreshSession();
           if (refreshed) {
             final me = await _api.getMe();
+            await _cacheUserProfile(me);
             state = state.copyWith(status: AuthStatus.authenticated, user: me, errorMessage: '');
+            return;
+          }
+          await _clearWebCachedUser();
+        } catch (_) {
+          if (cached != null) {
             return;
           }
         }
@@ -117,6 +170,14 @@ class AuthController extends Notifier<AuthState> {
         if (rt == null || rt.isEmpty) {
           state = state.copyWith(status: AuthStatus.unauthenticated, clearUser: true);
           return;
+        }
+
+        final cached = await _readCachedUser();
+        if (cached != null) {
+          state = state.copyWith(status: AuthStatus.authenticated, user: cached, errorMessage: '');
+        }
+        if (cfg.directBaseUrl.isNotEmpty) {
+          unawaited(_raceGatewayUrl(cfg));
         }
 
         final outcome = await _api.tryRefreshSessionDetailed();
@@ -131,7 +192,6 @@ class AuthController extends Notifier<AuthState> {
             state = state.copyWith(status: AuthStatus.unauthenticated, clearUser: true);
             return;
           } catch (_) {
-            final cached = await _readCachedUser();
             if (cached != null) {
               state = state.copyWith(status: AuthStatus.authenticated, user: cached, errorMessage: '');
               return;
@@ -143,7 +203,6 @@ class AuthController extends Notifier<AuthState> {
           return;
         } else {
           // Transient error (offline, gateway restarting, etc.): keep native user logged in with cached profile.
-          final cached = await _readCachedUser();
           if (cached != null) {
             state = state.copyWith(status: AuthStatus.authenticated, user: cached, errorMessage: '');
             return;
@@ -151,22 +210,25 @@ class AuthController extends Notifier<AuthState> {
         }
       }
     } catch (_) {
-      if (!_api.isWebPlatform) {
-        final cached = await _readCachedUser();
-        if (cached != null) {
-          state = state.copyWith(status: AuthStatus.authenticated, user: cached, errorMessage: '');
-          return;
-        }
+      final cached = await _readCachedUser();
+      if (cached != null) {
+        state = state.copyWith(status: AuthStatus.authenticated, user: cached, errorMessage: '');
+        return;
       }
     }
 
     state = state.copyWith(status: AuthStatus.unauthenticated, clearUser: true);
   }
 
-  Future<void> updateServerUrl(String rawUrl) async {
-    final cfg = await ServerConfig.save(rawUrl);
+  Future<void> updateServerUrl(String rawUrl, {String? directUrl}) async {
+    final cfg = await ServerConfig.save(rawUrl, directUrl: directUrl);
     _api.updateServerConfig(cfg);
     state = state.copyWith(serverConfig: cfg, errorMessage: '');
+    if (cfg.directBaseUrl.isNotEmpty) {
+      unawaited(_raceGatewayUrl(cfg));
+    } else {
+      unawaited(ServerConfig.saveFastActiveUrl(''));
+    }
   }
 
   Future<bool> login({required String username, required String password}) async {
@@ -184,6 +246,7 @@ class AuthController extends Notifier<AuthState> {
         password: cleanPass,
         deviceInfo: kIsWeb ? 'flutter-web' : 'flutter-native',
       );
+      await _cacheUserProfile(res.user);
       state = state.copyWith(
         status: AuthStatus.authenticated,
         user: res.user,
@@ -210,6 +273,7 @@ class AuthController extends Notifier<AuthState> {
 
   Future<void> logout() async {
     await _api.logout();
+    await _clearWebCachedUser();
     state = state.copyWith(
       status: AuthStatus.unauthenticated,
       clearUser: true,
@@ -220,6 +284,7 @@ class AuthController extends Notifier<AuthState> {
 
   void handleSessionExpired() {
     if (state.status == AuthStatus.authenticated) {
+      unawaited(_clearWebCachedUser());
       state = state.copyWith(
         status: AuthStatus.unauthenticated,
         clearUser: true,

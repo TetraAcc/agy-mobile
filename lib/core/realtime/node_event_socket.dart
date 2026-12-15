@@ -38,6 +38,16 @@ class WsSessionStatusEvent extends WsServerEvent {
   });
 }
 
+class WsSessionRewoundEvent extends WsServerEvent {
+  final String sessionId;
+  final int maxStepIndex;
+
+  const WsSessionRewoundEvent({
+    required this.sessionId,
+    required this.maxStepIndex,
+  });
+}
+
 class WsSessionTreeChangedEvent extends WsServerEvent {
   const WsSessionTreeChangedEvent();
 }
@@ -265,6 +275,23 @@ class NodeEventSocket implements EventSocketClient {
             WsSessionStatusEvent(
               sessionId: data['session_id']?.toString() ?? '',
               isRunning: data['is_running'] == true,
+            ),
+          );
+          break;
+        case 'session_rewound':
+          final sid = data['session_id']?.toString() ?? '';
+          final maxStep = (data['max_step_index'] as num?)?.toInt() ?? -1;
+          if (sid.isNotEmpty) {
+            if (maxStep >= 0) {
+              _lastStepBySession[sid] = maxStep;
+            } else {
+              _lastStepBySession.remove(sid);
+            }
+          }
+          _eventController.add(
+            WsSessionRewoundEvent(
+              sessionId: sid,
+              maxStepIndex: maxStep,
             ),
           );
           break;

@@ -725,14 +725,16 @@ class HubController extends Notifier<HubState> {
   }
 
   /// 向网关拉取最新节点列表与在线状态；并发调用自动合并为同一请求。
-  Future<List<HostNode>> refreshNodes() async {
+  Future<List<HostNode>> refreshNodes({bool force = false}) async {
     if (_disposed) return state.nodes;
-    final inFlight = _inFlightRefreshNodes;
-    if (inFlight != null) return inFlight;
+    if (!force) {
+      final inFlight = _inFlightRefreshNodes;
+      if (inFlight != null) return inFlight;
+    }
 
     final future = () async {
       try {
-        final (nodes, _) = await _api.getNodes();
+        final (nodes, _) = await _api.getNodes(forceRefresh: force);
         if (!_disposed && nodes.isNotEmpty) {
           state = state.copyWith(nodes: nodes);
           return nodes;
@@ -785,7 +787,7 @@ class HubController extends Notifier<HubState> {
           state.wsState != WsConnState.connected;
       if (needsReconnect) {
         unawaited(_socket?.reconnectNow());
-        unawaited(refreshNodes());
+        unawaited(refreshNodes(force: true));
         await Future.wait([
           refreshSessionTree(autoSelectFirst: state.activeSessionId.isEmpty)
               .then((_) => refreshFileRoots()),
@@ -799,7 +801,7 @@ class HubController extends Notifier<HubState> {
     var target = findTarget(state.nodes);
     if (target == null || (!target.isOnline && !target.isLocal)) {
       // 缓存显示离线或缺失时向网关实时重探，防止远端重启后前端长期被旧状态锁定
-      final latestNodes = await refreshNodes();
+      final latestNodes = await refreshNodes(force: true);
       target = findTarget(latestNodes);
     }
     if (target == null) return '未找到目标节点';
@@ -991,7 +993,10 @@ class HubController extends Notifier<HubState> {
     return fallback;
   }
 
-  Future<void> _syncActiveSessionSilent({bool ensureSubscribed = false}) async {
+  Future<void> _syncActiveSessionSilent({
+    bool ensureSubscribed = false,
+    bool replaceMessages = false,
+  }) async {
     final nodeId = state.selectedNodeId;
     final sid = state.activeSessionId;
     if (_disposed || nodeId.isEmpty || sid.isEmpty) return;
@@ -1000,20 +1005,32 @@ class HubController extends Notifier<HubState> {
       if (_disposed || state.selectedNodeId != nodeId || state.activeSessionId != sid) {
         return;
       }
-      final byKey = <String, AgentMessage>{};
-      for (final m in state.messages) {
-        if (m.stepIndex >= 0) {
+      final List<AgentMessage> merged;
+      if (replaceMessages) {
+        merged = List<AgentMessage>.from(page.messages)
+          ..sort((a, b) => a.stepIndex.compareTo(b.stepIndex));
+      } else {
+        final byKey = <String, AgentMessage>{};
+        final int? serverMinStep = page.messages.isEmpty
+            ? null
+            : page.messages.map((m) => m.stepIndex).reduce((a, b) => a < b ? a : b);
+        if (serverMinStep != null) {
+          for (final m in state.messages) {
+            // Keep older paginated messages below the latest server window; drop rewound tail steps.
+            if (m.stepIndex >= 0 && m.stepIndex < serverMinStep) {
+              byKey['${m.stepIndex}_${m.msgType}'] = m;
+            }
+          }
+        }
+        final serverUserTexts = page.messages.where((m) => m.isUser).map((m) => m.content).toSet();
+        for (final m in page.messages) {
           byKey['${m.stepIndex}_${m.msgType}'] = m;
         }
-      }
-      final serverUserTexts = page.messages.where((m) => m.isUser).map((m) => m.content).toSet();
-      for (final m in page.messages) {
-        byKey['${m.stepIndex}_${m.msgType}'] = m;
-      }
-      final merged = byKey.values.toList()..sort((a, b) => a.stepIndex.compareTo(b.stepIndex));
-      for (final m in state.messages) {
-        if (m.stepIndex < 0 && !(m.isUser && serverUserTexts.contains(m.content))) {
-          merged.add(m);
+        merged = byKey.values.toList()..sort((a, b) => a.stepIndex.compareTo(b.stepIndex));
+        for (final m in state.messages) {
+          if (m.stepIndex < 0 && !(m.isUser && serverUserTexts.contains(m.content))) {
+            merged.add(m);
+          }
         }
       }
       final nextRunning = Set<String>.from(state.runningSessionIds);
@@ -1027,8 +1044,8 @@ class HubController extends Notifier<HubState> {
           : _extractLatestModel(merged, state.activeSessionModel);
       state = state.copyWith(
         messages: merged,
-        hasMoreMessages: page.hasMore || state.hasMoreMessages,
-        nextBeforeStep: page.nextBeforeStep ?? state.nextBeforeStep,
+        hasMoreMessages: replaceMessages ? page.hasMore : (page.hasMore || state.hasMoreMessages),
+        nextBeforeStep: replaceMessages ? page.nextBeforeStep : (page.nextBeforeStep ?? state.nextBeforeStep),
         runningSessionIds: nextRunning,
         activeSessionModel: detectedModel,
         clearPendingSwitchModel:
@@ -1149,7 +1166,7 @@ class HubController extends Notifier<HubState> {
             );
           }
           if (state.isShowingCachedData || _subscribedSessionId != state.activeSessionId) {
-            await _syncActiveSessionSilent(ensureSubscribed: true);
+            await _syncActiveSessionSilent(ensureSubscribed: true, replaceMessages: true);
           }
         }
       } else if (state.activeSessionId.isNotEmpty) {
@@ -1486,6 +1503,19 @@ class HubController extends Notifier<HubState> {
               unawaited(refreshPendingApprovals());
             }
           }
+        }
+        break;
+
+      case WsSessionRewoundEvent():
+        if (event.sessionId == state.activeSessionId) {
+          final truncated = state.messages
+              .where((m) => m.stepIndex < 0 || m.stepIndex <= event.maxStepIndex)
+              .toList();
+          state = state.copyWith(messages: truncated);
+          _schedulePersistActiveSessionCache(immediate: true);
+          unawaited(_syncActiveSessionSilent(ensureSubscribed: true, replaceMessages: true));
+          unawaited(refreshSessionChanges());
+          unawaited(refreshSessionTree(autoSelectFirst: false));
         }
         break;
 
@@ -2893,7 +2923,7 @@ class HubController extends Notifier<HubState> {
       if (!ok) {
         return msg.isNotEmpty ? msg : '回退失败';
       }
-      await _syncActiveSessionSilent(ensureSubscribed: true);
+      await _syncActiveSessionSilent(ensureSubscribed: true, replaceMessages: true);
       unawaited(refreshSessionChanges());
       unawaited(refreshSessionTree(autoSelectFirst: false));
       return null;

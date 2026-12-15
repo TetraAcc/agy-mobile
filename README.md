@@ -1,7 +1,7 @@
-# AGY Remote Hub (v2.6.0)
+# AGY Remote Hub (`agy_remote` · v2.9.0)
 
 > **Google Antigravity 跨平台多节点远程协同控制中心**  
-> 分离式 **Edge Gateway + 无状态 Node Agent** 后端架构与 **Flutter 全平台（Web 桌面工作台 / iOS PWA / Android 原生 + 桌面小组件）** 客户端，支持多用户长期共存、细粒度节点权限隔离、Windows/Linux × IDE/CLI 引擎解耦、实时按需事件订阅、四维 Diff 审查、跨会话历史正文检索、受控文件沙箱、原生 Automations 调度与多渠道状态推送。
+> 分离式 **Edge Gateway + 无状态 Node Agent** 后端架构与 **Flutter 全平台（Windows 原生桌面端 + 托盘一体化守护 / Web 工作台 / iOS PWA / Android 原生 + 桌面小组件）** 客户端，支持多用户长期共存、细粒度节点权限隔离、6 位一次性配对码接入、跨节点悬浮传送门直传文件与文字、Windows/Linux × IDE/CLI 引擎解耦、实时按需事件订阅、四维 Diff 审查、跨会话历史正文检索、受控文件沙箱、原生 Automations 调度与多渠道状态推送。
 
 ---
 
@@ -68,16 +68,18 @@
 ## 目录结构
 
 ```text
-agy_mobile_app/
+agy_remote/
 ├── .github/workflows/
-│   └── build-android.yml          # GitHub Actions 单架构 (arm64) 正式签名 APK 自动构建流水线
+│   ├── build-android.yml          # GitHub Actions 单架构 (arm64) 正式签名 APK 自动构建流水线
+│   └── build-windows.yml          # GitHub Actions Windows 原生桌面端 + PyInstaller 托盘守护便携包构建
 ├── android/                       # Android 原生工程（Kotlin 桥接、5 款桌面小组件 & Canvas 字体渲染、前台通知、FileProvider）
+├── windows/                       # Windows 原生工程（无边框一体化顶栏、Portal 边缘光环 LayeredWindow、桌面互斥锁）
 ├── ios/                           # iOS 工程与 AppIcon 图集
 ├── lib/
 │   ├── core/
 │   │   ├── config/                # ServerConfig、ComposerPrefs、WidgetPrefs、ResponsiveLayout、AppUpdateService
 │   │   ├── network/               # ApiClient（Dio + 401 Refresh 拦截器 + Ticket）、TokenStore、双端适配器
-│   │   ├── platform/              # PlatformBridge（Web/IO）与 AndroidNativeBridge（下载器/流媒体/通知/相机/分享）
+│   │   ├── platform/              # PlatformBridge、AndroidNativeBridge、DesktopWindowService、WindowsUpdater
 │   │   ├── realtime/              # NodeEventSocket（WS 订阅、心跳、指数退避重连）
 │   │   ├── theme/                 # AppColors（三层色阶）、AppFonts（按需字体）、FontLoaderService 与 ThemeProvider
 │   │   └── utils/                 # FileUtils、DurationUtils、LatexMathConverter（LaTeX 转 Unicode）
@@ -85,28 +87,29 @@ agy_mobile_app/
 │   │   ├── auth/                  # AuthController & 登录页面
 │   │   ├── automations/           # 原生 Automations 自动化管理面板
 │   │   ├── chat/                  # MessageCard、PromptJumpRail、ChatScrollPolicy、MarkdownMessageBody、BottomInputBar、队列与步骤栏
-│   │   ├── hub/                   # HubController、HomeScreen（三栏桌面工作台 & 移动壳）、下载进度弹窗
+│   │   ├── hub/                   # HubController、HomeScreen、PortalCapsuleView（跨节点传送门）、下载进度弹窗
 │   │   ├── sessions/              # QuotaDrawer（品牌顶栏/分组切换/可展开多模型配额/项目树）、归档与新建会话弹窗
-│   │   ├── settings/              # 响应式 5 分类设置中心（桌面居中分栏弹窗 / 移动两级页）
+│   │   ├── settings/              # 响应式设置中心（含节点配对、文件接收目录与跨节点传输历史）
 │   │   ├── terminal/              # xterm 远程 WebSocket PTY 终端
 │   │   └── workspace/             # WorkspaceFilePicker、FileViewerSheet（HTML/PDF/Office）、ChangeReviewSheet、Artifacts
 │   ├── models/                    # 强类型模型（对齐后端 Pydantic schemas）
 │   └── main.dart                  # 应用入口（edgeToEdge 与主题注入）
 ├── server/
 │   ├── agy_hub/
-│   │   ├── __init__.py            # 统一后端版本号（2.6.0）
+│   │   ├── __init__.py            # 统一后端版本号
 │   │   ├── common/                # Schemas、scrypt/HMAC/Ticket、RootRegistry 沙箱、Office 预览、按轮次 Diff、Transcript 解析
-│   │   ├── gateway/               # Edge Gateway App、hub.db、AuthService、NodeRegistry、小组件聚合 (widget.py)、Discord/ntfy 通知、反代、CLI
-│   │   └── agent/                 # Node Agent App、HMAC 验签、SessionEventHub、PTY 终端、Automations、IDE/CLI EngineProvider
+│   │   ├── gateway/               # Edge Gateway App、hub.db、AuthService、NodeRegistry、小组件聚合 (widget.py)、Discord/ntfy 通知、流式反代
+│   │   └── agent/                 # Node Agent App、HMAC 验签、SessionEventHub、PTY 终端、托盘守护 (win_tray.py)、配对 (pair_cli.py)、EngineProvider
 │   ├── deploy/                    # systemd 单元模板与 Windows Task Scheduler 注册脚本
-│   ├── tests/                     # pytest 单元与端到端测试套件（90+ 测试用例）
+│   ├── tests/                     # pytest 单元与端到端测试套件
 │   ├── gateway_config.example.json
 │   ├── agent_config.example.json
 │   ├── pyproject.toml
+│   ├── tray_main.py               # Windows 托盘与守护进程入口
 │   └── server.py                  # 统一 CLI 入口（gateway / agent / user）
-├── test/                          # Flutter 单元与组件测试套件（120+ 测试用例）
+├── test/                          # Flutter 单元与组件测试套件
 ├── web/                           # Web / iOS PWA 入口（apple-touch-icon、Graphite/Stone 自适应启动页、manifest.json）
-├── pubspec.yaml                   # Flutter 工程配置（v2.6.0+5042）
+├── pubspec.yaml                   # Flutter 工程配置
 ├── README.md
 ├── CHANGELOG.md
 └── HANDOVER.md

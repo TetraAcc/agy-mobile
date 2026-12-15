@@ -8,6 +8,7 @@ import 'package:agy_remote/core/config/responsive_layout.dart';
 import 'package:agy_remote/core/config/server_config.dart';
 import 'package:agy_remote/core/config/sidebar_prefs.dart';
 import 'package:agy_remote/core/network/token_store.dart';
+import 'package:agy_remote/core/platform/desktop_window_service.dart';
 import 'package:agy_remote/core/platform/platform_bridge.dart';
 import 'package:agy_remote/features/auth/auth_controller.dart';
 import 'package:agy_remote/features/auth/login_screen.dart';
@@ -35,10 +36,12 @@ import 'package:agy_remote/features/workspace/file_viewer_sheet.dart';
 import 'package:agy_remote/features/workspace/session_artifacts_sheet.dart';
 import 'package:agy_remote/features/workspace/session_changes_bar.dart';
 import 'package:agy_remote/features/workspace/terminal_panel.dart';
+import 'package:agy_remote/features/workspace/workspace_explorer_pane.dart';
 import 'package:agy_remote/features/workspace/workspace_file_picker_dialog.dart';
 import 'package:agy_remote/models/models.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -329,12 +332,12 @@ void main() {
     );
 
     expect(find.text('本轮修改'), findsOneWidget);
-    expect(find.text('1 file changed'), findsOneWidget);
-    await tester.tap(find.text('评审'));
+    expect(find.text('1 个文件'), findsOneWidget);
+    await tester.tap(find.text('审查变更'));
     await tester.pump();
     expect(turnReviewTapped, true);
 
-    await tester.tap(find.text('1 file changed'));
+    await tester.tap(find.text('1 个文件'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('ch01.md'));
     await tester.pump();
@@ -376,13 +379,13 @@ void main() {
       ),
     );
 
-    expect(find.text('1 file changed'), findsOneWidget);
-    expect(find.text('评审 (1)'), findsOneWidget);
-    await tester.tap(find.text('评审 (1)'));
+    expect(find.text('1 个文件'), findsOneWidget);
+    expect(find.text('审查变更 (1)'), findsOneWidget);
+    await tester.tap(find.text('审查变更 (1)'));
     await tester.pump();
     expect(reviewTapped, true);
 
-    await tester.tap(find.text('1 file changed'));
+    await tester.tap(find.text('1 个文件'));
     await tester.pumpAndSettle();
     expect(find.text('ch01.md'), findsOneWidget);
     await tester.tap(find.text('ch01.md'));
@@ -1253,9 +1256,13 @@ void main() {
     expect(find.byKey(const ValueKey('proj_breathing_IdleProj')), findsNothing);
     expect(find.text('2'), findsOneWidget);
 
-    // 点击节点标题栏上的合并刷新按钮可同时触发节点状态与实时配额刷新
+    // 打开节点 MenuAnchor 菜单后点击刷新按钮，同时触发节点状态与实时配额刷新
+    await tester.tap(find.byKey(const ValueKey('sidebar_node_menu_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.byKey(const ValueKey('sidebar_refresh_quota_btn')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(refreshNodesCalls, 1);
     expect(requestQuotaCalls, 1);
   });
@@ -2547,7 +2554,7 @@ void main() {
       'queued_messages': 0,
       'pending_approvals': 0,
       'remaining_seconds': 42,
-      'armed_by': 'simeng',
+      'armed_by': 'alice',
     });
     expect(parsed.actionLabel, '睡眠');
     expect(parsed.isCountdown, isTrue);
@@ -2614,7 +2621,7 @@ void main() {
             height: 800,
             child: QuotaDrawer(
               nodes: const [
-                HostNode(id: 'win', name: 'Simeng PC', isOnline: true, engineAlive: true, canWrite: true, canDelete: true),
+                HostNode(id: 'win', name: 'Workstation PC', isOnline: true, engineAlive: true, canWrite: true, canDelete: true),
               ],
               selectedNode: 'win',
               onSwitchNode: (_) {},
@@ -3632,12 +3639,18 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('sidebar_collapse_btn')));
     expect(collapsed, isTrue);
 
-    // 默认折叠态显示节点名、脱敏账号以及当前所选 Gemini 系列的剩余配额（78%），不被 Claude 64% 拖低
+    // 默认折叠态显示节点名以及当前所选 Gemini 系列的剩余配额（78%），账号详情收纳在 MenuAnchor 中
     expect(find.text('Windows PC'), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar_node_menu_btn')), findsOneWidget);
+    expect(find.text('Gemini 78%'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sidebar_node_menu_btn')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('sidebar_node_account_email')), findsOneWidget);
     expect(find.text('ho***@gmail.com'), findsOneWidget);
     expect(find.text('Pro'), findsOneWidget);
-    expect(find.text('Gemini 78%'), findsOneWidget);
+    // 关闭 MenuAnchor 浮层后再测试配额详情展开
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
     expect(
       tester.widget<AnimatedCrossFade>(find.byType(AnimatedCrossFade)).crossFadeState,
       CrossFadeState.showFirst,
@@ -3703,14 +3716,14 @@ void main() {
     );
 
     expect(find.byKey(const ValueKey('composer_changes_strip')), findsOneWidget);
-    expect(find.text('本轮变更 2 个文件'), findsOneWidget);
+    expect(find.text('审查变更 · 2 个文件'), findsOneWidget);
     expect(find.text('+182'), findsOneWidget);
     expect(find.text('-110'), findsOneWidget);
     final reviewBtn = find.byKey(const ValueKey('composer_open_review_btn'));
     expect(reviewBtn, findsOneWidget);
 
     final stripRect = tester.getRect(find.byKey(const ValueKey('composer_changes_strip')));
-    final summaryRect = tester.getRect(find.text('本轮变更 2 个文件'));
+    final summaryRect = tester.getRect(find.text('审查变更 · 2 个文件'));
     final reviewRect = tester.getRect(reviewBtn);
     expect(reviewRect.left, greaterThan(summaryRect.right));
     expect(stripRect.right - reviewRect.right, lessThanOrEqualTo(20.0));
@@ -3953,6 +3966,302 @@ void main() {
     await tester.tap(find.text('清空'));
     await tester.pumpAndSettle();
     expect(find.text('顺便问一句 (/btw)'), findsOneWidget);
+  });
+
+  testWidgets('MessageCard 在用户发言下方展示回退按钮，在 AI 回复下方展示重做按钮', (tester) async {
+    var rewindTapped = false;
+    var retryTapped = false;
+    const userMsg = AgentMessage(
+      stepIndex: 1,
+      source: 'USER',
+      msgType: 'USER_INPUT',
+      status: 'DONE',
+      content: '帮我重构一下 UI',
+      thinking: '',
+      toolCalls: const [],
+      timestamp: '2026-12-12T23:00:00Z',
+    );
+    const aiMsg = AgentMessage(
+      stepIndex: 2,
+      source: 'MODEL',
+      msgType: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      content: '已完成重构。',
+      thinking: '',
+      toolCalls: const [],
+      timestamp: '2026-12-12T23:00:10Z',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            children: [
+              MessageCard(
+                msg: userMsg,
+                isDark: false,
+                resolveMediaUrl: (p) => p,
+                onDownloadFile: (_, {filename}) {},
+                onOpenUrl: (_) {},
+                onRewindHere: () => rewindTapped = true,
+              ),
+              MessageCard(
+                msg: aiMsg,
+                isDark: false,
+                resolveMediaUrl: (p) => p,
+                onDownloadFile: (_, {filename}) {},
+                onOpenUrl: (_) {},
+                onRetryHere: () => retryTapped = true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('user_rewind_btn')), findsOneWidget);
+    expect(find.text('回退'), findsOneWidget);
+    expect(find.byKey(const ValueKey('assistant_retry_btn')), findsOneWidget);
+    expect(find.text('重做'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('user_rewind_btn')));
+    await tester.pump();
+    expect(rewindTapped, isTrue);
+
+    await tester.tap(find.byKey(const ValueKey('assistant_retry_btn')));
+    await tester.pump();
+    expect(retryTapped, isTrue);
+  });
+
+  testWidgets(
+    '桌面端 Deck 终端在焦点切换后点击终端可通过物理键盘与 TextInput 输入且不双发',
+    (tester) async {
+      final incoming = StreamController<dynamic>.broadcast();
+      final sentFrames = <Map<String, dynamic>>[];
+      final fakeChannel = _FakeTerminalWsChannel(
+        incoming: incoming,
+        onSend: (raw) {
+          if (raw is String) {
+            sentFrames.add(Map<String, dynamic>.from(jsonDecode(raw) as Map));
+          }
+        },
+      );
+      addTearDown(() async {
+        await incoming.close();
+      });
+
+      final externalFocus = FocusNode(debugLabel: 'external_chat_input');
+      addTearDown(externalFocus.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                Focus(focusNode: externalFocus, child: const SizedBox(height: 20)),
+                Expanded(
+                  child: TerminalPanel(
+                    serverConfig: const ServerConfig('https://hub.example.com'),
+                    tokenStore: MemoryTokenStore(initialAccess: 'tok-test'),
+                    nodeId: 'deck',
+                    nodeName: 'Steam Deck',
+                    isEmbedded: true,
+                    wsConnectOverride: (uri, {headers}) => fakeChannel,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      incoming.add(jsonEncode({
+        'type': 'ready',
+        'shell': 'bash',
+        'platform': 'deck',
+        'cwd': '/home/deck',
+      }));
+      await tester.pumpAndSettle();
+
+      // 模拟外部抢占焦点后重新点击 TerminalView
+      externalFocus.requestFocus();
+      await tester.pump();
+      await tester.tap(find.byType(TerminalView));
+      await tester.pump(const Duration(milliseconds: 350));
+
+      final termView = tester.widget<TerminalView>(find.byType(TerminalView));
+      expect(termView.hardwareKeyboardOnly, isFalse);
+      expect(termView.deleteDetection, isFalse);
+
+      sentFrames.clear();
+      // 模拟 TextInput 插入文本 + 硬件回车
+      tester.testTextInput.enterText('ls');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+
+      final inputs = sentFrames
+          .where((f) => f['type'] == 'input')
+          .map((f) => f['data']?.toString() ?? '')
+          .join();
+      expect(inputs, 'ls\r');
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
+  testWidgets(
+    'Windows 桌面端 BottomInputBar 按 Ctrl+V 不劫持文本粘贴并同时触发富媒体粘贴检测',
+    (WidgetTester tester) async {
+      DesktopWindowService.debugOverrideIsWindowsDesktop = true;
+      addTearDown(() => DesktopWindowService.debugOverrideIsWindowsDesktop = null);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (MethodCall call) async {
+        if (call.method == 'Clipboard.getData') {
+          return <String, dynamic>{'text': 'pasted_hello'};
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      final inputController = TextEditingController(text: 'prefix ');
+      addTearDown(inputController.dispose);
+      int desktopPasteCalls = 0;
+      bool outerFallbackTriggered = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Focus(
+              skipTraversal: true,
+              canRequestFocus: false,
+              onKeyEvent: (_, KeyEvent event) {
+                if (event is KeyDownEvent &&
+                    event.logicalKey == LogicalKeyboardKey.keyV &&
+                    HardwareKeyboard.instance.isControlPressed) {
+                  final primary = FocusManager.instance.primaryFocus;
+                  final ctx = primary?.context;
+                  final inEditable = ctx != null &&
+                      (ctx.widget is EditableText ||
+                          ctx.findAncestorStateOfType<EditableTextState>() != null ||
+                          ctx.findAncestorWidgetOfExactType<EditableText>() != null);
+                  if (inEditable) {
+                    return KeyEventResult.ignored;
+                  }
+                  outerFallbackTriggered = true;
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: CallbackShortcuts(
+                bindings: const <ShortcutActivator, VoidCallback>{},
+                child: Column(
+                  children: [
+                    const Spacer(),
+                    BottomInputBar(
+                      isDark: false,
+                      isConnected: true,
+                      canWrite: true,
+                      isThinking: false,
+                      hasPendingQuotes: false,
+                      inputController: inputController,
+                      pendingAttachments: const [],
+                      onRemoveAttachment: (_) {},
+                      onShowAddContext: () {},
+                      onSendMessage: () {},
+                      onStopTask: () {},
+                      onPasteRichFromDesktop: () {
+                        desktopPasteCalls++;
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      inputController.selection = TextSelection.collapsed(offset: inputController.text.length);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
+      expect(desktopPasteCalls, 1);
+      expect(outerFallbackTriggered, isFalse);
+      expect(inputController.text, 'prefix pasted_hello');
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
+  testWidgets('WorkspaceExplorerPane 宽屏预览文件时默认折叠目录树并支持点击展开收起', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 780,
+            height: 500,
+            child: WorkspaceExplorerPane(
+              nodeId: 'deck',
+              roots: const [
+                FileRootItem(id: 'ws_1', name: 'Workspace', path: '/workspace'),
+              ],
+              preferredRootId: 'ws_1',
+              isDark: true,
+              canWrite: true,
+              activePreviewRootId: 'ws_1',
+              activePreviewPath: 'README.md',
+              previewWidget: const Center(child: Text('PREVIEW_CONTENT')),
+              onClosePreview: () {},
+              onRefreshRoots: () async => const [
+                FileRootItem(id: 'ws_1', name: 'Workspace', path: '/workspace'),
+              ],
+              onBrowse: (rootId, subPath) async => const FileTreeData(
+                rootId: 'ws_1',
+                rootName: 'Workspace',
+                currentPath: '',
+                items: [
+                  FileItem(name: 'README.md', path: 'README.md', isDir: false, size: 120),
+                ],
+              ),
+              onOpenFile: (_, __) async {},
+              onDownloadFile: (_, __) async {},
+              onInsertReference: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 默认折叠：正文可见，目录树项不可见，顶部有“目录树”切换按钮
+    expect(find.text('PREVIEW_CONTENT'), findsOneWidget);
+    expect(find.byKey(const ValueKey('workspace_tree_toggle_btn')), findsOneWidget);
+    expect(find.text('目录树'), findsOneWidget);
+    expect(find.text('Workspace'), findsNothing);
+
+    // 点击展开目录树
+    await tester.tap(find.byKey(const ValueKey('workspace_tree_toggle_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('收起目录树'), findsOneWidget);
+    expect(find.text('Workspace'), findsOneWidget);
+    expect(find.text('PREVIEW_CONTENT'), findsOneWidget);
+
+    // 再次点击收起目录树
+    await tester.tap(find.byKey(const ValueKey('workspace_tree_toggle_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('目录树'), findsOneWidget);
+    expect(find.text('Workspace'), findsNothing);
   });
 }
 

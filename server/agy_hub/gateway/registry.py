@@ -41,6 +41,9 @@ class NodeRegistryManager:
             for nid in nodes
         }
         self._task: asyncio.Task[None] | None = None
+        self._bg_probe_task: asyncio.Task[None] | None = None
+        self.has_initial_probe: bool = False
+        self.last_probe_at: float = 0.0
 
     def upsert_node(self, node_id: str, node_cfg: NodeConfig) -> None:
         self.nodes[node_id] = node_cfg
@@ -78,10 +81,16 @@ class NodeRegistryManager:
                 "engine_message": "",
             }
         now = time.time()
+        probe_timeout = httpx.Timeout(
+            connect=min(1.5, cfg.health_timeout_seconds),
+            read=cfg.health_timeout_seconds,
+            write=cfg.health_timeout_seconds,
+            pool=1.0,
+        )
         try:
             resp = await self.http_client.get(
                 f"{cfg.base_url}/internal/health",
-                timeout=cfg.health_timeout_seconds,
+                timeout=probe_timeout,
             )
             if resp.status_code == 200:
                 data = resp.json()
@@ -118,8 +127,19 @@ class NodeRegistryManager:
     async def probe_all(self) -> None:
         node_ids = list(self.nodes)
         if not node_ids:
+            self.has_initial_probe = True
+            self.last_probe_at = time.monotonic()
             return
         await asyncio.gather(*(self.probe_node(nid) for nid in node_ids), return_exceptions=True)
+        self.has_initial_probe = True
+        self.last_probe_at = time.monotonic()
+
+    def trigger_background_probe(self, min_interval: float = 2.0) -> None:
+        if (time.monotonic() - self.last_probe_at) < min_interval:
+            return
+        if self._bg_probe_task is not None and not self._bg_probe_task.done():
+            return
+        self._bg_probe_task = asyncio.create_task(self.probe_all())
 
     def is_node_online(self, node_id: str) -> bool:
         cached = self._cache.get(node_id)
@@ -178,13 +198,15 @@ class NodeRegistryManager:
             self._task = asyncio.create_task(self._monitor_loop())
 
     async def stop(self) -> None:
-        if self._task and not self._task.done():
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
-        self._task = None
+        for task_attr in ("_task", "_bg_probe_task"):
+            task = getattr(self, task_attr, None)
+            if task and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+            setattr(self, task_attr, None)
 
     async def _monitor_loop(self) -> None:
         while True:

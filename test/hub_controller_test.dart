@@ -132,7 +132,7 @@ class FakeApiClient extends ApiClient {
         );
 
   @override
-  Future<(List<HostNode>, String)> getNodes() async {
+  Future<(List<HostNode>, String)> getNodes({bool forceRefresh = false}) async {
     getNodesCalls += 1;
     if (throwGetNodesError) {
       throw const ApiException(502, 'Gateway unreachable');

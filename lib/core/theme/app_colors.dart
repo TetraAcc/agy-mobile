@@ -46,13 +46,20 @@ class AppColors {
   static const Color lightBg = Color(0xFFFFFFFF);
   static const Color lightSurface = Color(0xFFF7F9FB);
   static const Color lightCard = Color(0xFFEEF2F6);
-  static const Color lightBorder = Color(0xFFE3E8EF);
-  static const Color lightBorderStrong = Color(0xFFCDD5DF);
+  static const Color lightBorder = Color(0xFFE5E7EB);
+  static const Color lightBorderStrong = Color(0xFFD1D5DB);
   static const Color lightUserBubble = Color(0xFFEEF2F6);
   static const Color lightCodeBg = Color(0xFFF5F7FA);
   static const Color lightTextPrimary = Color(0xFF111827);
   static const Color lightTextSecondary = Color(0xFF4B5565);
   static const Color lightTextTertiary = Color(0xFF697586);
+
+  static const Color lightNewChatBg = Color(0xFFECFDF5);
+  static const Color lightNewChatBorder = Color(0xFFA7F3D0);
+  static const Color lightNewChatFg = Color(0xFF065F46);
+  static const Color darkNewChatBg = Color(0xFF0D281E);
+  static const Color darkNewChatBorder = Color(0xFF1B4D3A);
+  static const Color darkNewChatFg = Color(0xFF6EE7B7);
 
   static const Color primarySky = Color(0xFF89B4FA);
   static const Color primaryBlue = Color(0xFF88C0D0);

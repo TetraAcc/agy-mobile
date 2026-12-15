@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.tetra.agyremote" "\0"
-            VALUE "FileDescription", "agy_remote" "\0"
+            VALUE "CompanyName", "TetraSync" "\0"
+            VALUE "FileDescription", "TetraSync" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "agy_remote" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.tetra.agyremote. All rights reserved." "\0"
-            VALUE "OriginalFilename", "agy_remote.exe" "\0"
-            VALUE "ProductName", "agy_remote" "\0"
+            VALUE "InternalName", "TetraSync" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 TetraSync. All rights reserved." "\0"
+            VALUE "OriginalFilename", "TetraSync.exe" "\0"
+            VALUE "ProductName", "TetraSync" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

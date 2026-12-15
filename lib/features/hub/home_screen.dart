@@ -15,6 +15,7 @@ import '../../core/config/sidebar_prefs.dart';
 import '../../core/config/widget_prefs.dart';
 import '../../core/network/api_client.dart';
 import '../../core/platform/android_native_bridge.dart';
+import '../../core/platform/desktop_window_service.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/theme_provider.dart';
@@ -164,6 +165,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   String _currentAppVersion = kFallbackAppVersion;
   AppReleaseInfo? _availableAppUpdate;
   bool _showAutomationsView = false;
+  StreamSubscription<DesktopFileDropEvent>? _desktopDropSub;
   int _enabledAutomationsCount = 0;
   int _automationsCountReqId = 0;
   final Map<String, bool> _processGroupExpandOverrides = <String, bool>{};
@@ -713,6 +715,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           if (mounted) _scheduleSyncWidgetSnapshot(immediate: true);
         });
       }
+      if (DesktopWindowService.isWindowsDesktop) {
+        _desktopDropSub = DesktopWindowService.instance.fileDrops.listen(_handleDesktopFileDrop);
+        Future<void>.delayed(const Duration(milliseconds: 1500), _checkAppUpdateSilently);
+      }
       Future.microtask(() {
         ref.read(hubControllerProvider.notifier).initializeForUser(widget.user);
       });
@@ -741,7 +747,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   }
 
   Future<void> _checkAppUpdateSilently() async {
-    if (!mounted || !AndroidNativeBridge.isAndroidNative) return;
+    if (!mounted || !AppUpdateService.isSelfUpdateSupported) return;
     try {
       final current = await AppUpdateService.resolveCurrentVersion();
       final ignored = await AppUpdateService.getIgnoredVersion();
@@ -770,6 +776,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   @override
   void dispose() {
     _sessionKeepAliveTimer?.cancel();
+    _desktopDropSub?.cancel();
     _shareSub?.cancel();
     _widgetActionSub?.cancel();
     _widgetSyncTimer?.cancel();
@@ -1162,6 +1169,94 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       actionLabel: actionLabel,
       onAction: onAction,
     );
+  }
+
+  Future<void> _handleDesktopFileDrop(DesktopFileDropEvent evt) async {
+    if (!mounted ||
+        widget.isSecondaryPane ||
+        DesktopWindowService.instance.modeNotifier.value != DesktopWindowMode.full ||
+        evt.paths.isEmpty) {
+      return;
+    }
+    final hubState = ref.read(hubControllerProvider);
+    final nodeId = hubState.selectedNodeId;
+    final api = ref.read(apiClientProvider);
+
+    for (final path in evt.paths) {
+      final meta = await DesktopWindowService.instance.statLocalFile(path);
+      if (meta == null) {
+        _showSnack('暂不支持直接拖入文件夹，请先压缩后传送', isError: true);
+        continue;
+      }
+      if (meta.size <= 25 * 1024 * 1024) {
+        final bytes = await PlatformBridge.readLocalFileBytes(path);
+        if (bytes != null) {
+          final low = meta.filename.toLowerCase();
+          final isImg = low.endsWith('.png') ||
+              low.endsWith('.jpg') ||
+              low.endsWith('.jpeg') ||
+              low.endsWith('.gif') ||
+              low.endsWith('.webp') ||
+              low.endsWith('.bmp');
+          await _onPickedLocalFile(
+            PickedLocalFile(filename: meta.filename, bytes: bytes, isImage: isImg),
+          );
+          continue;
+        }
+      }
+      if (nodeId.isEmpty || !hubState.canWrite) {
+        _showSnack('文件较大或当前节点只读，无法上传：${meta.filename}', isError: true);
+        continue;
+      }
+      _showSnack('正在流式传送 ${meta.filename} 至工作区 scratch...');
+      try {
+        await api.uploadLocalFileToNodeRoot(
+          nodeId: nodeId,
+          rootId: 'scratch',
+          filename: meta.filename,
+          dataStream: DesktopWindowService.instance.openLocalFileStream(path),
+          contentLength: meta.size,
+        );
+        if (mounted) {
+          _showSnack('已送达 ${hubState.currentNode?.name ?? nodeId}/scratch/${meta.filename}');
+          unawaited(ref.read(hubControllerProvider.notifier).refreshFileRoots());
+        }
+      } catch (e) {
+        if (mounted) {
+          _showSnack('传送失败: $e', isError: true);
+        }
+      }
+    }
+  }
+
+  bool _pastingDesktopClipboard = false;
+
+  Future<void> _handleDesktopPaste() async {
+    if (_pastingDesktopClipboard || !DesktopWindowService.isWindowsDesktop || !mounted) {
+      return;
+    }
+    _pastingDesktopClipboard = true;
+    try {
+      final clip = await DesktopWindowService.instance.readClipboardAttachments();
+      if (!mounted || clip == null) return;
+      if (clip.imageBytes != null && clip.imageBytes!.isNotEmpty) {
+        await _onPickedLocalFile(
+          PickedLocalFile(
+            filename: clip.filename.isNotEmpty
+                ? clip.filename
+                : 'clipboard_${DateTime.now().millisecondsSinceEpoch}.png',
+            bytes: clip.imageBytes!,
+            isImage: true,
+          ),
+        );
+      } else if (clip.filePaths.isNotEmpty) {
+        await _handleDesktopFileDrop(
+          DesktopFileDropEvent(paths: clip.filePaths, x: 0, y: 0),
+        );
+      }
+    } finally {
+      _pastingDesktopClipboard = false;
+    }
   }
 
   Future<void> _onPickedLocalFile(PickedLocalFile picked) async {
@@ -3435,7 +3530,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       nodes: hubState.nodes,
       selectedNode: hubState.selectedNodeId,
       onSwitchNode: _handleSwitchNode,
-      onRefreshNodes: () => hubNotifier.refreshNodes(),
+      onRefreshNodes: () => hubNotifier.refreshNodes(force: true),
       quotaData: hubState.quota,
       isLoadingQuota: hubState.isLoadingQuota,
       selectedModel: hubState.activeSessionModel.isNotEmpty
@@ -3453,14 +3548,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       allowNewSession: allowNewSession,
       onNewSession: () {
         if (_showAutomationsView) {
-          setState(() => _showAutomationsView = false);
+          setState(() {
+            _showAutomationsView = false;
+          });
         }
         _rotateNewChatGreeting();
         ref.read(hubControllerProvider.notifier).startNewSessionDraft();
       },
       onNewSessionInProject: (projName, wsPath, rootId) {
         if (_showAutomationsView) {
-          setState(() => _showAutomationsView = false);
+          setState(() {
+            _showAutomationsView = false;
+          });
         }
         _rotateNewChatGreeting();
         ref.read(hubControllerProvider.notifier).startNewSessionDraft(
@@ -3477,7 +3576,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       runningSessionIds: hubState.runningSessionIds,
       onSwitchSession: (s) {
         if (_showAutomationsView) {
-          setState(() => _showAutomationsView = false);
+          setState(() {
+            _showAutomationsView = false;
+          });
         }
         hubNotifier.selectSession(s);
       },
@@ -3514,7 +3615,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         ref.read(sidebarPrefsProvider.notifier).setGroupBy(mode);
       },
       onOpenAutomations: () {
-        setState(() => _showAutomationsView = true);
+        setState(() {
+          _showAutomationsView = true;
+        });
       },
       onOpenExtensions: hubState.selectedNodeId.isNotEmpty
           ? () => _showNodeExtensions(hubState, hubNotifier, isDark)
@@ -3715,9 +3818,94 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   double _computeMaxRightPanelWidth(double screenW, {required bool sidebarVisible}) {
     final sidebarW = sidebarVisible ? ResponsiveLayout.permanentSidebarWidth : 0.0;
-    final byRatio = screenW * 0.50;
-    final byCenterMin = screenW - sidebarW - 400.0;
-    return math.max(280.0, math.min(720.0, math.min(byRatio, byCenterMin)));
+    final byRatio = screenW * 0.72;
+    final byCenterMin = screenW - sidebarW - 360.0;
+    return math.max(280.0, math.min(byRatio, byCenterMin));
+  }
+
+  List<Widget> _buildDesktopWindowControlWidgets({
+    required HubState hubState,
+    required bool isDark,
+    required Color primary,
+    required Color textSecondary,
+    bool includeLeadingDivider = true,
+    bool includeUtilityButtons = true,
+  }) {
+    if (!DesktopWindowService.isWindowsDesktop || widget.isSecondaryPane) {
+      return const [];
+    }
+    return [
+      if (includeLeadingDivider) ...[
+        const SizedBox(width: 4),
+        Container(
+          width: 1,
+          height: 16,
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+        ),
+        const SizedBox(width: 4),
+      ],
+      if (includeUtilityButtons) ...[
+        ValueListenableBuilder<bool>(
+          valueListenable: DesktopWindowService.instance.alwaysOnTopNotifier,
+          builder: (_, pinned, __) => IconButton(
+            key: const ValueKey('desktop_always_on_top_btn'),
+            visualDensity: VisualDensity.compact,
+            tooltip: pinned ? '取消窗口置顶' : '窗口置顶',
+            icon: Icon(
+              pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+              size: 18,
+              color: pinned ? primary : textSecondary,
+            ),
+            onPressed: () => DesktopWindowService.instance.setAlwaysOnTop(!pinned),
+          ),
+        ),
+        IconButton(
+          key: const ValueKey('desktop_portal_capsule_btn'),
+          visualDensity: VisualDensity.compact,
+          tooltip: '收起为传送门小胶囊 (Ctrl+Shift+M)',
+          icon: Icon(
+            Icons.picture_in_picture_alt_rounded,
+            size: 18,
+            color: textSecondary,
+          ),
+          onPressed: () => DesktopWindowService.instance.enterCapsuleMode(
+            defaultNodeId: hubState.selectedNodeId,
+          ),
+        ),
+        const SizedBox(width: 4),
+      ],
+      _DesktopCaptionButton(
+        key: const ValueKey('desktop_win_minimize_btn'),
+        tooltip: '最小化',
+        icon: Icons.remove_rounded,
+        iconColor: textSecondary,
+        isDark: isDark,
+        onTap: () => DesktopWindowService.instance.minimizeWindow(),
+      ),
+      ValueListenableBuilder<bool>(
+        valueListenable: DesktopWindowService.instance.maximizedNotifier,
+        builder: (_, maximized, __) => _DesktopCaptionButton(
+          key: const ValueKey('desktop_win_maximize_btn'),
+          tooltip: maximized ? '还原窗口' : '最大化',
+          icon: maximized
+              ? Icons.filter_none_rounded
+              : Icons.crop_square_rounded,
+          iconSize: maximized ? 13 : 15,
+          iconColor: textSecondary,
+          isDark: isDark,
+          onTap: () => DesktopWindowService.instance.toggleMaximizeWindow(),
+        ),
+      ),
+      _DesktopCaptionButton(
+        key: const ValueKey('desktop_win_close_btn'),
+        tooltip: '关闭窗口',
+        icon: Icons.close_rounded,
+        iconColor: textSecondary,
+        isDark: isDark,
+        isClose: true,
+        onTap: () => DesktopWindowService.instance.closeWindow(),
+      ),
+    ];
   }
 
   String _resolveActiveProjectName(HubState hubState) {
@@ -3766,7 +3954,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             color: (_isChatScrolledFromTop || _showAutomationsView)
                 ? borderColor
                 : Colors.transparent,
-            width: 0.8,
+            width: 1.0,
           ),
         ),
       ),
@@ -3793,59 +3981,77 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             const SizedBox(width: 8),
           ],
           Expanded(
-            child: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    _showAutomationsView ? '自动化任务' : hubState.activeSessionTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.2,
-                      color: textPrimary,
-                    ),
-                  ),
-                ),
-                if (projectName.isNotEmpty) ...[
-                  const SizedBox(width: 10),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 180),
-                    child: Text(
-                      projectName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w400,
-                        color: textSecondary,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onPanStart: DesktopWindowService.isWindowsDesktop && !widget.isSecondaryPane
+                  ? (_) => DesktopWindowService.instance.startWindowDrag()
+                  : null,
+              onDoubleTap: DesktopWindowService.isWindowsDesktop && !widget.isSecondaryPane
+                  ? () => DesktopWindowService.instance.toggleMaximizeWindow()
+                  : null,
+              child: LayoutBuilder(
+                builder: (context, headerConstraints) {
+                  final tightHeader = headerConstraints.maxWidth < 150;
+                  return Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          _showAutomationsView
+                              ? '自动化任务'
+                              : hubState.activeSessionTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.2,
+                            color: textPrimary,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                ],
-                if (!hubState.isConnected) ...[
-                  const SizedBox(width: 10),
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: hubState.isConnecting
-                          ? AppColors.statusAmber(isDark)
-                          : AppColors.statusRed(isDark),
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    hubState.isConnecting ? '连接中...' : '未连接',
-                    style: TextStyle(fontSize: 12, color: textSecondary),
-                  ),
-                ],
-              ],
+                      if (projectName.isNotEmpty && !tightHeader) ...[
+                        const SizedBox(width: 10),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 180),
+                          child: Text(
+                            projectName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w400,
+                              color: textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (!hubState.isConnected && (!tightHeader || headerConstraints.maxWidth >= 16)) ...[
+                        SizedBox(width: tightHeader ? 6 : 10),
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: hubState.isConnecting
+                                ? AppColors.statusAmber(isDark)
+                                : AppColors.statusRed(isDark),
+                          ),
+                        ),
+                        if (!tightHeader) ...[
+                          const SizedBox(width: 5),
+                          Text(
+                            hubState.isConnecting ? '连接中...' : '未连接',
+                            style: TextStyle(fontSize: 12, color: textSecondary),
+                          ),
+                        ],
+                      ],
+                    ],
+                  );
+                },
+              ),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
           if (_isSidebarCollapsed) ...[
             _buildNodeSwitchButton(context, hubState, isDark),
             const SizedBox(width: 4),
@@ -3853,6 +4059,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           if (!_showAutomationsView && hubState.activeSessionId.isNotEmpty) ...[
             IconButton(
               visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              padding: EdgeInsets.zero,
               icon: Icon(
                 _isChatSearching ? Icons.search_off_rounded : Icons.search_rounded,
                 size: 19,
@@ -3869,13 +4077,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             ),
             IconButton(
               visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              padding: EdgeInsets.zero,
               icon: Icon(Icons.auto_awesome_mosaic_outlined, size: 19, color: textSecondary),
               tooltip: '会话文档 (Artifacts)',
               onPressed: _openSessionArtifacts,
             ),
           ],
+          if (((_isSidebarCollapsed) ||
+                  (!_showAutomationsView && hubState.activeSessionId.isNotEmpty)) &&
+              ((useSplitPane && !_showAutomationsView && hubState.nodes.isNotEmpty) ||
+                  hasWorkspaceContent))
+            Container(
+              width: 1.0,
+              height: 16,
+              margin: const EdgeInsets.symmetric(horizontal: 4),
+              color: borderColor,
+            ),
           if (useSplitPane && !_showAutomationsView && hubState.nodes.isNotEmpty) ...[
-            const SizedBox(width: 4),
             if (widget.isSecondaryPane)
               IconButton(
                 key: const ValueKey('split_pane_close_btn'),
@@ -3886,13 +4105,45 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     ref.read(splitWorkspaceProvider.notifier).closeSplit(),
               )
             else if (isSplitPaneOpen)
-              IconButton(
-                key: const ValueKey('split_pane_swap_btn'),
-                visualDensity: VisualDensity.compact,
-                tooltip: '互换左右窗格位置',
-                icon: Icon(Icons.swap_horiz_rounded, size: 19, color: textSecondary),
-                onPressed: () =>
-                    ref.read(splitWorkspaceProvider.notifier).toggleSwapSides(),
+              Tooltip(
+                message: '互换左右窗格位置',
+                child: InkWell(
+                  key: const ValueKey('split_pane_swap_btn'),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () =>
+                      ref.read(splitWorkspaceProvider.notifier).toggleSwapSides(),
+                  child: Container(
+                    height: 32,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    decoration: BoxDecoration(
+                      color: primary.withValues(alpha: isDark ? 0.16 : 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: primary.withValues(alpha: isDark ? 0.42 : 0.36),
+                        width: 1.0,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.swap_horiz_rounded,
+                          size: 16,
+                          color: primary,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '分屏',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               )
             else
               Tooltip(
@@ -3915,11 +4166,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   },
                   child: Container(
                     height: 32,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
                     decoration: BoxDecoration(
                       color: Colors.transparent,
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: borderColor, width: 0.9),
+                      border: Border.all(color: borderColor, width: 1.0),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -3945,7 +4196,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               ),
           ],
           if (hasWorkspaceContent) ...[
-            const SizedBox(width: 4),
+            const SizedBox(width: 6),
             Tooltip(
               message: _rightPanelOpen ? '收起右侧工作区' : '展开右侧工作区（文件与预览 / 评审 / 远程终端）',
               child: InkWell(
@@ -3985,17 +4236,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
                   height: 32,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
                   decoration: BoxDecoration(
                     color: _rightPanelOpen
-                        ? primary.withValues(alpha: isDark ? 0.14 : 0.10)
+                        ? primary.withValues(alpha: isDark ? 0.16 : 0.12)
                         : Colors.transparent,
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(
                       color: _rightPanelOpen
-                          ? primary.withValues(alpha: isDark ? 0.38 : 0.34)
+                          ? primary.withValues(alpha: isDark ? 0.42 : 0.36)
                           : borderColor,
-                      width: 0.9,
+                      width: 1.0,
                     ),
                   ),
                   child: Row(
@@ -4031,7 +4282,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         '工作区',
                         style: TextStyle(
                           fontSize: 13,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: _rightPanelOpen ? FontWeight.w600 : FontWeight.w500,
                           color: _rightPanelOpen ? primary : textSecondary,
                         ),
                       ),
@@ -4052,6 +4303,37 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               onPressed: () => _openTerminalPanel(hubState),
             ),
           ],
+          if (useSideWorkspacePanel && _rightPanelOpen) ...[
+            const SizedBox(width: 4),
+            Container(width: 1, height: 16, color: borderColor),
+            const SizedBox(width: 2),
+            IconButton(
+              key: const ValueKey('center_collapse_workspace_btn'),
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              padding: EdgeInsets.zero,
+              tooltip: _terminalMounted && _terminalLive
+                  ? '收起右侧栏（终端后台保持运行）'
+                  : '收起右侧工作区',
+              icon: Icon(
+                Icons.keyboard_double_arrow_right_rounded,
+                size: 19,
+                color: textSecondary,
+              ),
+              onPressed: () {
+                setState(() {
+                  _rightPanelOpen = false;
+                });
+              },
+            ),
+          ] else
+            ..._buildDesktopWindowControlWidgets(
+              hubState: hubState,
+              isDark: isDark,
+              primary: primary,
+              textSecondary: textSecondary,
+              includeLeadingDivider: false,
+            ),
         ],
       ),
     );
@@ -4241,7 +4523,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final totalItems = messages.length + (hasThinking ? 1 : 0) + (hasLoadMore ? 1 : 0);
     final promptAnchors = _memoPromptAnchors;
 
-    return PopScope(
+    final Widget rootBody = PopScope(
       canPop: kIsWeb || widget.isSecondaryPane,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
@@ -4295,6 +4577,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
               elevation: 0,
               scrolledUnderElevation: 0,
+              flexibleSpace: DesktopWindowService.isWindowsDesktop && !widget.isSecondaryPane
+                  ? GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onPanStart: (_) => DesktopWindowService.instance.startWindowDrag(),
+                      onDoubleTap: () => DesktopWindowService.instance.toggleMaximizeWindow(),
+                      child: const SizedBox.expand(),
+                    )
+                  : null,
               bottom: PreferredSize(
                 preferredSize: const Size.fromHeight(0.5),
                 child: Container(
@@ -4460,7 +4750,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        _showAutomationsView ? '自动化任务' : hubState.activeSessionTitle,
+                        _showAutomationsView
+                            ? '自动化任务'
+                            : hubState.activeSessionTitle,
                         style: TextStyle(
                           fontSize: 14.5,
                           fontWeight: FontWeight.w600,
@@ -4558,6 +4850,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     onPressed: () =>
                         ref.read(splitWorkspaceProvider.notifier).toggleSwapSides(),
                   ),
+                if (DesktopWindowService.isWindowsDesktop && !widget.isSecondaryPane) ...[
+                  ..._buildDesktopWindowControlWidgets(
+                    hubState: hubState,
+                    isDark: isDark,
+                    primary: Theme.of(context).colorScheme.primary,
+                    textSecondary: isDark
+                        ? AppColors.darkTextSecondary
+                        : AppColors.lightTextSecondary,
+                    includeLeadingDivider: true,
+                    includeUtilityButtons: MediaQuery.sizeOf(context).width >= 520.0,
+                  ),
+                  const SizedBox(width: 6),
+                ],
               ],
             ),
       body: Stack(
@@ -4813,7 +5118,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                   _syncScrollIndicators(notification.metrics);
                                   return false;
                                 },
-                                child: ListView.builder(
+                                child: LayoutBuilder(
+                                  builder: (ctx, constraints) {
+                                    final h = constraints.maxHeight;
+                                    final topStop = (h > 40 ? 14.0 / h : 0.04).clamp(0.0, 0.2);
+                                    final bottomStop = (h > 40 ? (h - 16.0) / h : 0.96).clamp(0.8, 1.0);
+                                    return ShaderMask(
+                                      blendMode: BlendMode.dstIn,
+                                      shaderCallback: (bounds) => LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: const [
+                                          Colors.transparent,
+                                          Colors.black,
+                                          Colors.black,
+                                          Colors.transparent,
+                                        ],
+                                        stops: [0.0, topStop, bottomStop, 1.0],
+                                      ).createShader(bounds),
+                                      child: ListView.builder(
                                   key: _chatListViewportKey,
                                   controller: _scrollController,
                                   cacheExtent: isChatSearchActive ? 1800 : null,
@@ -4948,7 +5271,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                                         ),
                                                         initialScope: 'turn',
                                                       ),
-                                              onRewindHere: (hubState.supportsRewind &&
+                                              onRewindHere: (targetMsg.isUser &&
+                                                      hubState.supportsRewind &&
                                                       hubState.canWrite &&
                                                       !isProcessStep &&
                                                       targetMsg.stepIndex >= 0)
@@ -4978,6 +5302,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                                         },
                                                       )
                                                   : null,
+                                              onRetryHere: (!targetMsg.isUser &&
+                                                      hubState.supportsRewind &&
+                                                      hubState.canWrite &&
+                                                      !isProcessStep &&
+                                                      !hubState.isActiveSessionRunning)
+                                                  ? () {
+                                                      AgentMessage? prevUserMsg;
+                                                      for (var i = targetIdx - 1; i >= 0; i--) {
+                                                        if (messages[i].isUser) {
+                                                          prevUserMsg = messages[i];
+                                                          break;
+                                                        }
+                                                      }
+                                                      if (prevUserMsg == null ||
+                                                          prevUserMsg.stepIndex < 0 ||
+                                                          prevUserMsg.content.trim().isEmpty) {
+                                                        _showSnack('未找到可重做的上一条用户提问');
+                                                        return;
+                                                      }
+                                                      _confirmAndRetryTurn(
+                                                        context,
+                                                        hubNotifier: hubNotifier,
+                                                        isDark: isDark,
+                                                        userMsg: prevUserMsg,
+                                                      );
+                                                    }
+                                                  : null,
                                             );
                                           return KeyedSubtree(
                                             key: _messageKeyFor(targetMsgId),
@@ -4993,6 +5344,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                               leadGroup.stepIndices.any(matchedSet.contains);
                                           final isExpanded = _processGroupExpandOverrides[groupId] ??
                                               (leadGroup.forceExpanded || hasSearchHit);
+                                          final isGroupRunning = hasThinking &&
+                                              leadGroup.stepIndices.isNotEmpty &&
+                                              !messages
+                                                  .skip(leadGroup.stepIndices.last + 1)
+                                                  .any((m) => !m.isUser && m.status == 'DONE');
                                           rowChild = RepaintBoundary(
                                             child: TurnProcessFoldCard(
                                               key: ValueKey('proc_$groupId'),
@@ -5001,6 +5357,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                               previewText: leadGroup.previewText,
                                               isExpanded: isExpanded,
                                               isDark: isDark,
+                                              isRunning: isGroupRunning,
                                               highlightMatch: hasSearchHit && !isExpanded,
                                               onToggle: () {
                                                 setState(() {
@@ -5043,59 +5400,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                         );
                                       }
                                     }
-                                    return Center(
-                                      child: ConstrainedBox(
-                                        constraints: BoxConstraints(maxWidth: contentMaxWidth),
-                                        child: rowChild,
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
-                            ),
-                            // Soft scroll-under top & bottom feather gradients
-                            Positioned(
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              height: 12,
-                              child: IgnorePointer(
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors: [
-                                        isDark ? AppColors.darkBg : AppColors.lightBg,
-                                        (isDark ? AppColors.darkBg : AppColors.lightBg)
-                                            .withValues(alpha: 0.0),
-                                      ],
-                                    ),
+                                      return Center(
+                                        child: ConstrainedBox(
+                                          constraints: BoxConstraints(maxWidth: contentMaxWidth),
+                                          child: rowChild,
+                                        ),
+                                      );
+                                    },
                                   ),
-                                ),
-                              ),
+                                );
+                              },
                             ),
-                            Positioned(
-                              bottom: 0,
-                              left: 0,
-                              right: 0,
-                              height: 16,
-                              child: IgnorePointer(
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.bottomCenter,
-                                      end: Alignment.topCenter,
-                                      colors: [
-                                        isDark ? AppColors.darkBg : AppColors.lightBg,
-                                        (isDark ? AppColors.darkBg : AppColors.lightBg)
-                                            .withValues(alpha: 0.0),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
+                          ),
+                        ),
                             if (promptAnchors.length >= 3)
                               PromptJumpRail(
                                 anchors: promptAnchors,
@@ -5122,111 +5439,110 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                 },
                               ),
                             Positioned(
-                              bottom: 20,
-                              right: promptAnchors.length >= 3 ? 42 : 22,
-                              child: AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 190),
-                                switchInCurve: Curves.easeOutBack,
-                                switchOutCurve: Curves.easeInCubic,
-                                transitionBuilder: (child, anim) => FadeTransition(
-                                  opacity: anim,
-                                  child: SlideTransition(
-                                    position: Tween<Offset>(
-                                      begin: const Offset(0, 0.35),
-                                      end: Offset.zero,
-                                    ).animate(anim),
-                                    child: ScaleTransition(
-                                      scale: Tween<double>(begin: 0.88, end: 1.0).animate(anim),
-                                      child: child,
+                              bottom: 14,
+                              left: 0,
+                              right: 0,
+                              child: Center(
+                                child: AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 190),
+                                  switchInCurve: Curves.easeOutBack,
+                                  switchOutCurve: Curves.easeInCubic,
+                                  transitionBuilder: (child, anim) => FadeTransition(
+                                    opacity: anim,
+                                    child: SlideTransition(
+                                      position: Tween<Offset>(
+                                        begin: const Offset(0, 0.35),
+                                        end: Offset.zero,
+                                      ).animate(anim),
+                                      child: ScaleTransition(
+                                        scale: Tween<double>(begin: 0.88, end: 1.0).animate(anim),
+                                        child: child,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                child: (_showScrollToBottom || _hasUnreadNewMessages)
-                                    ? TactileScale(
-                                        key: const ValueKey('chat_scroll_floating_visible'),
-                                        child: InkWell(
-                                          key: const ValueKey('chat_scroll_floating_btn'),
-                                          onTap: () {
-                                            HapticFeedback.selectionClick();
-                                            _handleFloatingScrollButtonTap();
-                                          },
-                                          borderRadius: BorderRadius.circular(999),
-                                          child: AnimatedContainer(
-                                            duration: const Duration(milliseconds: 200),
-                                            height: 34,
-                                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                                            decoration: BoxDecoration(
-                                              color: isDark ? AppColors.darkCard : AppColors.lightBg,
+                                  child: (_showScrollToBottom || _hasUnreadNewMessages)
+                                      ? TactileScale(
+                                          key: const ValueKey('chat_scroll_floating_visible'),
+                                          child: Tooltip(
+                                            message: _hasUnreadNewMessages ? '有新消息，点击回到底部' : '回到底部',
+                                            child: InkWell(
+                                              key: const ValueKey('chat_scroll_floating_btn'),
+                                              onTap: () {
+                                                HapticFeedback.selectionClick();
+                                                _handleFloatingScrollButtonTap();
+                                              },
                                               borderRadius: BorderRadius.circular(999),
-                                              border: Border.all(
-                                                color: _hasUnreadNewMessages
-                                                    ? Theme.of(context)
-                                                        .colorScheme
-                                                        .primary
-                                                        .withValues(alpha: 0.45)
-                                                    : (isDark
-                                                        ? AppColors.darkBorderStrong
-                                                        : AppColors.lightBorderStrong),
-                                              ),
-                                              boxShadow: [
-                                                BoxShadow(
-                                                  color: Colors.black.withValues(
-                                                    alpha: isDark ? 0.42 : 0.12,
-                                                  ),
-                                                  blurRadius: 18,
-                                                  offset: const Offset(0, 6),
-                                                ),
-                                              ],
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                if (_hasUnreadNewMessages) ...[
+                                              child: Stack(
+                                                clipBehavior: Clip.none,
+                                                children: [
                                                   Container(
-                                                    width: 6.5,
-                                                    height: 6.5,
+                                                    width: 36,
+                                                    height: 36,
                                                     decoration: BoxDecoration(
-                                                      color: Theme.of(context).colorScheme.primary,
+                                                      color: (isDark
+                                                              ? AppColors.darkCard
+                                                              : Colors.white)
+                                                          .withValues(alpha: 0.90),
                                                       shape: BoxShape.circle,
+                                                      border: Border.all(
+                                                        color: _hasUnreadNewMessages
+                                                            ? Theme.of(context)
+                                                                .colorScheme
+                                                                .primary
+                                                                .withValues(alpha: 0.50)
+                                                            : (isDark
+                                                                ? AppColors.darkBorder
+                                                                : AppColors.lightBorder),
+                                                        width: 1.0,
+                                                      ),
                                                       boxShadow: [
                                                         BoxShadow(
-                                                          color: Theme.of(context)
-                                                              .colorScheme
-                                                              .primary
-                                                              .withValues(alpha: 0.55),
-                                                          blurRadius: 6,
+                                                          color: Colors.black.withValues(
+                                                            alpha: isDark ? 0.30 : 0.08,
+                                                          ),
+                                                          blurRadius: 10,
+                                                          offset: const Offset(0, 3),
                                                         ),
                                                       ],
                                                     ),
+                                                    alignment: Alignment.center,
+                                                    child: Icon(
+                                                      Icons.arrow_downward_rounded,
+                                                      size: 17,
+                                                      color: isDark
+                                                          ? AppColors.darkTextPrimary
+                                                          : AppColors.lightTextPrimary,
+                                                    ),
                                                   ),
-                                                  const SizedBox(width: 6),
+                                                  if (_hasUnreadNewMessages)
+                                                    Positioned(
+                                                      key: const ValueKey('chat_scroll_unread_dot'),
+                                                      right: 0,
+                                                      top: 0,
+                                                      child: Container(
+                                                        width: 8,
+                                                        height: 8,
+                                                        decoration: BoxDecoration(
+                                                          color: Theme.of(context).colorScheme.primary,
+                                                          shape: BoxShape.circle,
+                                                          border: Border.all(
+                                                            color: isDark
+                                                                ? AppColors.darkCard
+                                                                : Colors.white,
+                                                            width: 1.5,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
                                                 ],
-                                                Icon(
-                                                  Icons.arrow_downward_rounded,
-                                                  size: 14,
-                                                  color: isDark
-                                                      ? AppColors.darkTextPrimary
-                                                      : AppColors.lightTextPrimary,
-                                                ),
-                                                const SizedBox(width: 5),
-                                                Text(
-                                                  _hasUnreadNewMessages ? '有新消息' : '回到底部',
-                                                  style: TextStyle(
-                                                    color: isDark
-                                                        ? AppColors.darkTextPrimary
-                                                        : AppColors.lightTextPrimary,
-                                                    fontSize: 12.5,
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
-                                                ),
-                                              ],
+                                              ),
                                             ),
                                           ),
+                                        )
+                                      : const SizedBox.shrink(
+                                          key: ValueKey('chat_scroll_floating_hidden'),
                                         ),
-                                      )
-                                    : const SizedBox.shrink(
-                                        key: ValueKey('chat_scroll_floating_hidden'),
-                                      ),
+                                ),
                               ),
                             ),
                           ],
@@ -5367,6 +5683,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             onSendMessage: _handleSendMessage,
             onStopTask: _handleStopTask,
             onInsertRichContent: _onPickedLocalFile,
+            onPasteRichFromDesktop: DesktopWindowService.isWindowsDesktop ? _handleDesktopPaste : null,
             activeModelLabel: hubState.effectiveSessionModel.isNotEmpty
                 ? formatCompactModelName(
                     hubState.effectiveSessionModel,
@@ -5480,6 +5797,80 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             _buildMobileTerminalOverlay(hubState, hubNotifier, isDark),
         ],
       ),
+      ),
+    );
+    if (kIsWeb || widget.isSecondaryPane) {
+      return rootBody;
+    }
+    return Focus(
+      skipTraversal: true,
+      canRequestFocus: false,
+      onKeyEvent: (_, KeyEvent event) {
+        if (!DesktopWindowService.isWindowsDesktop) {
+          return KeyEventResult.ignored;
+        }
+        if (event is! KeyDownEvent) {
+          return KeyEventResult.ignored;
+        }
+        final kb = HardwareKeyboard.instance;
+        final ctrl = kb.isControlPressed || kb.isMetaPressed;
+        if (event.logicalKey != LogicalKeyboardKey.keyV ||
+            !ctrl ||
+            kb.isShiftPressed ||
+            kb.isAltPressed) {
+          return KeyEventResult.ignored;
+        }
+        final primary = FocusManager.instance.primaryFocus;
+        if ((primary?.debugLabel ?? '') == 'agy_terminal_focus') {
+          return KeyEventResult.ignored;
+        }
+        final focusCtx = primary?.context;
+        final inEditable = focusCtx != null &&
+            (focusCtx.widget is EditableText ||
+                focusCtx.findAncestorStateOfType<EditableTextState>() != null ||
+                focusCtx.findAncestorWidgetOfExactType<EditableText>() != null);
+        if (inEditable) {
+          // Never hijack Ctrl+V inside any EditableText so DefaultTextEditingShortcuts
+          // can still execute PasteTextIntent for plain text. BottomInputBar handles
+          // clipboard image/file attachments via its own FocusNode.onKeyEvent.
+          return KeyEventResult.ignored;
+        }
+        unawaited(_handleDesktopPaste());
+        return KeyEventResult.handled;
+      },
+      child: CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
+            if (_isChatSearching) {
+              _closeChatSearch();
+            } else if (hubState.activeSessionId.isNotEmpty) {
+              setState(() => _isChatSearching = true);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.keyN, control: true): () {
+            if (_showAutomationsView) {
+              setState(() {
+                _showAutomationsView = false;
+              });
+            }
+            _rotateNewChatGreeting();
+            hubNotifier.startNewSessionDraft();
+          },
+          const SingleActivator(LogicalKeyboardKey.keyB, control: true): () {
+            if (usePermanentSidebar) {
+              setState(() => _isSidebarCollapsed = !_isSidebarCollapsed);
+            }
+          },
+          if (DesktopWindowService.isWindowsDesktop)
+            const SingleActivator(LogicalKeyboardKey.keyM, control: true, shift: true): () {
+              unawaited(
+                DesktopWindowService.instance.enterCapsuleMode(
+                  defaultNodeId: hubState.selectedNodeId,
+                ),
+              );
+            },
+        },
+        child: rootBody,
       ),
     );
   }
@@ -5756,52 +6147,64 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             ),
             child: Row(
               children: [
-                Flexible(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Container(
-                      padding: const EdgeInsets.all(2),
-                      decoration: BoxDecoration(
-                        color: isDark ? AppColors.darkBg : AppColors.lightBg,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: borderColor, width: 0.8),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          buildTabChip(
-                            tabIndex: 0,
-                            icon: Icons.description_outlined,
-                            label: '文件与预览',
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onPanStart: DesktopWindowService.isWindowsDesktop && !widget.isSecondaryPane
+                        ? (_) => DesktopWindowService.instance.startWindowDrag()
+                        : null,
+                    onDoubleTap: DesktopWindowService.isWindowsDesktop && !widget.isSecondaryPane
+                        ? () => DesktopWindowService.instance.toggleMaximizeWindow()
+                        : null,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Container(
+                          padding: const EdgeInsets.all(2),
+                          decoration: BoxDecoration(
+                            color: isDark ? AppColors.darkBg : AppColors.lightBg,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: borderColor, width: 0.8),
                           ),
-                          const SizedBox(width: 2),
-                          buildTabChip(
-                            tabIndex: 1,
-                            icon: Icons.rate_review_outlined,
-                            label: '评审',
-                            badgeCount: commentCount > 0 ? commentCount : 0,
-                            showStatusDot: commentCount == 0 && hasPendingDiffs,
-                            customDotColor: primary,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              buildTabChip(
+                                tabIndex: 0,
+                                icon: Icons.description_outlined,
+                                label: '文件与预览',
+                              ),
+                              const SizedBox(width: 2),
+                              buildTabChip(
+                                tabIndex: 1,
+                                icon: Icons.rate_review_outlined,
+                                label: '评审',
+                                badgeCount: commentCount > 0 ? commentCount : 0,
+                                showStatusDot: commentCount == 0 && hasPendingDiffs,
+                                customDotColor: primary,
+                              ),
+                              if (canUseTerminal) ...[
+                                const SizedBox(width: 2),
+                                buildTabChip(
+                                  tabIndex: 2,
+                                  icon: Icons.terminal_rounded,
+                                  label: '远程终端',
+                                  showStatusDot: _terminalMounted,
+                                  statusLive: _terminalLive,
+                                ),
+                              ],
+                              const SizedBox(width: 2),
+                              buildTabChip(
+                                tabIndex: 3,
+                                icon: Icons.bolt_rounded,
+                                label: '顺便问',
+                                showStatusDot: _btwBusyKeys.contains(_btwKey(hubState)),
+                                statusLive: true,
+                              ),
+                            ],
                           ),
-                          if (canUseTerminal) ...[
-                            const SizedBox(width: 2),
-                            buildTabChip(
-                              tabIndex: 2,
-                              icon: Icons.terminal_rounded,
-                              label: '远程终端',
-                              showStatusDot: _terminalMounted,
-                              statusLive: _terminalLive,
-                            ),
-                          ],
-                          const SizedBox(width: 2),
-                          buildTabChip(
-                            tabIndex: 3,
-                            icon: Icons.bolt_rounded,
-                            label: '顺便问',
-                            showStatusDot: _btwBusyKeys.contains(_btwKey(hubState)),
-                            statusLive: true,
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -5828,24 +6231,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       });
                     },
                   ),
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                  padding: EdgeInsets.zero,
-                  tooltip: _terminalMounted
-                      ? (_terminalLive ? '收起右侧栏（终端后台保持运行）' : '收起右侧栏')
-                      : '收起右侧栏',
-                  icon: Icon(
-                    Icons.close_rounded,
-                    size: 18,
-                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                if (DesktopWindowService.isWindowsDesktop && !widget.isSecondaryPane) ...[
+                  ..._buildDesktopWindowControlWidgets(
+                    hubState: hubState,
+                    isDark: isDark,
+                    primary: primary,
+                    textSecondary:
+                        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                    includeLeadingDivider: false,
                   ),
-                  onPressed: () {
-                    setState(() {
-                      _rightPanelOpen = false;
-                    });
-                  },
-                ),
+                ],
               ],
             ),
           ),
@@ -6333,6 +6728,135 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 ),
               );
             },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmAndRetryTurn(
+    BuildContext context, {
+    required HubController hubNotifier,
+    required bool isDark,
+    required AgentMessage userMsg,
+  }) async {
+    bool conversationOnly = true;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (_, setDialogState) => AlertDialog(
+          backgroundColor: isDark ? AppColors.darkCard : Colors.white,
+          title: const Text('重做此轮回复', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '将回退至用户提问（第 #${userMsg.stepIndex} 步）并重新发送指令生成回复。',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: !conversationOnly,
+                onChanged: (v) => setDialogState(() => conversationOnly = !(v ?? false)),
+                title: const Text('同时撤回本轮代码修改', style: TextStyle(fontSize: 13)),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dCtx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dCtx).pop(true),
+              child: const Text('确认重做'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final revertErr = await hubNotifier.revertSessionToStep(
+      userMsg.stepIndex,
+      conversationOnly: conversationOnly,
+    );
+    if (!mounted) return;
+    if (revertErr != null) {
+      _showSnack(revertErr, isError: true);
+      return;
+    }
+    final sendErr = await hubNotifier.sendMessage(
+      userMsg.content,
+      deliveryMode: 'immediate',
+    );
+    if (sendErr != null && mounted) {
+      _showSnack(sendErr, isError: true);
+    }
+  }
+}
+
+class _DesktopCaptionButton extends StatefulWidget {
+  const _DesktopCaptionButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.iconColor,
+    required this.isDark,
+    required this.onTap,
+    this.iconSize = 16,
+    this.isClose = false,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final Color iconColor;
+  final bool isDark;
+  final VoidCallback onTap;
+  final double iconSize;
+  final bool isClose;
+
+  @override
+  State<_DesktopCaptionButton> createState() => _DesktopCaptionButtonState();
+}
+
+class _DesktopCaptionButtonState extends State<_DesktopCaptionButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final hoverBg = widget.isClose
+        ? const Color(0xFFE81123)
+        : (widget.isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.black.withValues(alpha: 0.06));
+    final fg = (widget.isClose && _hovered) ? Colors.white : widget.iconColor;
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 500),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 100),
+            width: 40,
+            height: 32,
+            decoration: BoxDecoration(
+              color: _hovered ? hoverBg : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            alignment: Alignment.center,
+            child: Icon(widget.icon, size: widget.iconSize, color: fg),
           ),
         ),
       ),
