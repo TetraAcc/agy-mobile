@@ -112,7 +112,7 @@ async def test_power_manager_waits_for_all_tasks_approvals_queues_and_settle(tmp
     mgr = NodePowerManager(provider, queue, enabled=True, poll_interval=0.02, executor=fake_exec)
     try:
         # 1. Arm while idle -> waiting_for_activity, never shuts down before a task starts
-        st = await mgr.schedule(action="sleep", armed_by="simeng", settle_seconds=0.08, countdown_seconds=0.1)
+        st = await mgr.schedule(action="sleep", armed_by="alice", settle_seconds=0.08, countdown_seconds=0.1)
         assert st.state == "waiting_for_activity"
         await asyncio.sleep(0.15)
         assert executed == []
@@ -307,7 +307,7 @@ async def test_default_power_executor_dispatches_by_host_os_not_provider_platfor
 ) -> None:
     import agy_hub.agent.power as power_mod
 
-    launched: list[tuple[str, ...]] = []
+    launched: list[tuple[tuple[str, ...], dict[str, Any]]] = []
 
     class _FakeProc:
         returncode = 0
@@ -316,7 +316,7 @@ async def test_default_power_executor_dispatches_by_host_os_not_provider_platfor
             return b"", b""
 
     async def _fake_exec(*cmd: str, **kwargs: Any) -> _FakeProc:
-        launched.append(cmd)
+        launched.append((cmd, kwargs))
         return _FakeProc()
 
     monkeypatch.setattr(power_mod.asyncio, "create_subprocess_exec", _fake_exec)
@@ -324,9 +324,13 @@ async def test_default_power_executor_dispatches_by_host_os_not_provider_platfor
     # Even if a Windows host runs the CLI provider ("deck"), shutdown must use Windows commands.
     monkeypatch.setattr(power_mod.sys, "platform", "win32")
     await power_mod.default_power_executor("deck", "shutdown")
-    assert launched[-1][0] == "shutdown"
+    assert launched[-1][0][0] == "shutdown"
+    assert launched[-1][1]["stdin"] == power_mod.asyncio.subprocess.DEVNULL
+    assert "creationflags" in launched[-1][1]
 
     # Even if a Linux host receives "windows" as platform_name, it must use systemctl.
     monkeypatch.setattr(power_mod.sys, "platform", "linux")
     await power_mod.default_power_executor("windows", "sleep")
-    assert launched[-1] == ("systemctl", "suspend")
+    assert launched[-1][0] == ("systemctl", "suspend")
+    assert launched[-1][1]["stdin"] == power_mod.asyncio.subprocess.DEVNULL
+    assert "creationflags" not in launched[-1][1]

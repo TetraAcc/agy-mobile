@@ -80,6 +80,7 @@ class HubDatabase:
                     last_used_at REAL NOT NULL,
                     expires_at REAL NOT NULL,
                     revoked_at REAL,
+                    replaced_by_token_hash TEXT NOT NULL DEFAULT '',
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 );
 
@@ -93,6 +94,12 @@ class HubDatabase:
                 );
                 """
             )
+            try:
+                conn.execute(
+                    "ALTER TABLE refresh_sessions ADD COLUMN replaced_by_token_hash TEXT NOT NULL DEFAULT ''"
+                )
+            except sqlite3.OperationalError:
+                pass
             conn.commit()
         finally:
             self._close(conn)
@@ -380,8 +387,9 @@ class HubDatabase:
             if not old_row or old_row["revoked_at"] is not None or old_row["expires_at"] <= now:
                 return False
             cur = conn.execute(
-                "UPDATE refresh_sessions SET revoked_at = ?, last_used_at = ? WHERE id = ? AND revoked_at IS NULL",
-                (now, now, old_session_id),
+                "UPDATE refresh_sessions SET revoked_at = ?, last_used_at = ?, replaced_by_token_hash = ? "
+                "WHERE id = ? AND revoked_at IS NULL",
+                (now, now, new_token_hash, old_session_id),
             )
             if cur.rowcount == 0:
                 conn.rollback()

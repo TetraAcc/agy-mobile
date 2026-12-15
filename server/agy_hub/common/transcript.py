@@ -505,3 +505,35 @@ def read_conversation_db_latest_user_models(
                 conn.close()
             except Exception:
                 pass
+
+
+def read_conversation_db_max_step_index(conv_db_path: Path) -> int | None:
+    """Return the authoritative MAX(idx) from Antigravity's per-conversation SQLite `steps` table.
+
+    When a user rewinds a conversation in the desktop IDE, Antigravity truncates `conversations/<sid>.db`
+    and its in-memory trajectory, while `transcript.jsonl` remains append-only and retains the old steps.
+    Returns:
+      - `int` (>= 0): highest valid step_index still present in the conversation DB
+      - `-1`: conversation DB and `steps` table exist, but all steps were rewound/cleared
+      - `None`: conversation DB does not exist or cannot be queried (caller falls back to transcript)
+    """
+    if not conv_db_path.exists() or not conv_db_path.is_file():
+        return None
+
+    conn: sqlite3.Connection | None = None
+    try:
+        uri = f"{conv_db_path.resolve().as_uri()}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=1.5)
+        conn.execute("PRAGMA busy_timeout=1500;")
+        row = conn.execute("SELECT MAX(idx) FROM steps").fetchone()
+        if row is None or row[0] is None:
+            return -1
+        return int(row[0])
+    except (sqlite3.Error, OSError, ValueError, TypeError):
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass

@@ -41,6 +41,7 @@ class _SessionStepsBarState extends State<SessionStepsBar> {
         border: Border(
           bottom: BorderSide(
             color: widget.isDark ? AppColors.darkBorder : AppColors.lightBorder,
+            width: 1.0,
           ),
         ),
       ),
@@ -60,6 +61,7 @@ class _SessionStepsBarState extends State<SessionStepsBar> {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                       color: widget.isDark ? Colors.white : Colors.black87,
                     ),
                   ),
@@ -75,26 +77,37 @@ class _SessionStepsBarState extends State<SessionStepsBar> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  Icon(
-                    _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-                    size: 18,
-                    color: widget.isDark ? Colors.white54 : Colors.black45,
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(
+                      Icons.expand_more_rounded,
+                      size: 18,
+                      color: widget.isDark ? Colors.white54 : Colors.black45,
+                    ),
                   ),
                 ],
               ),
             ),
           ),
-          if (_expanded)
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 200),
-              child: ListView.separated(
-                shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(14, 2, 14, 10),
-                itemCount: widget.steps.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 5),
-                itemBuilder: (_, idx) => _buildStepRow(widget.steps[idx], primary),
-              ),
-            ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: _expanded
+                ? ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 200),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(14, 2, 14, 10),
+                      itemCount: widget.steps.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 5),
+                      itemBuilder: (_, idx) => _buildStepRow(widget.steps[idx], primary),
+                    ),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
         ],
       ),
     );

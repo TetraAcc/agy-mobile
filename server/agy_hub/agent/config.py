@@ -35,7 +35,10 @@ class AgentConfig(BaseModel):
     poll_interval_seconds: float = Field(default=0.25, ge=0.05, le=5.0)
     enable_terminal: bool = True
     enable_remote_power: bool = True
+    auto_launch_ide: bool = True
     max_terminal_sessions: int = Field(default=4, ge=1, le=16)
+    transfer_inbox_dir: str | None = None
+    portal_history_file: str | None = None
 
     @field_validator("internal_secret")
     @classmethod
@@ -46,6 +49,18 @@ class AgentConfig(BaseModel):
 def resolve_host_os() -> Literal["windows", "linux"]:
     """Return the actual host operating system ('windows' or 'linux')."""
     return "windows" if sys.platform == "win32" else "linux"
+
+
+def default_transfer_inbox_dir() -> Path:
+    """Default user-friendly directory for cross-node received files."""
+    return (Path.home() / "Downloads" / "TetraSync").resolve()
+
+
+def resolve_transfer_inbox_dir(config: AgentConfig) -> Path:
+    raw = (config.transfer_inbox_dir or "").strip()
+    if raw:
+        return Path(os.path.expanduser(raw)).resolve()
+    return default_transfer_inbox_dir()
 
 
 def _safe_mtime(path: Path) -> float:
@@ -135,8 +150,21 @@ def resolve_platform(platform_name: str = "auto") -> Literal["windows", "deck"]:
     return "windows"
 
 
-def load_agent_config(config_path: str | Path) -> AgentConfig:
+def resolve_agent_config_path(config_path: str | Path) -> Path:
     path = Path(config_path)
+    if path.exists():
+        return path
+    if not path.is_absolute():
+        from agy_hub.agent.pair_cli import default_appdata_config_path
+
+        fallback = default_appdata_config_path()
+        if fallback.exists():
+            return fallback
+    return path
+
+
+def load_agent_config(config_path: str | Path) -> AgentConfig:
+    path = resolve_agent_config_path(config_path)
     if not path.exists():
         raise FileNotFoundError(f"Agent config file not found: {path}")
     data = json.loads(path.read_text(encoding="utf-8"))

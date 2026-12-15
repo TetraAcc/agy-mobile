@@ -61,7 +61,7 @@ class _FakeHubController extends HubController {
   }) async {}
 
   @override
-  Future<List<HostNode>> refreshNodes() async => state.nodes;
+  Future<List<HostNode>> refreshNodes({bool force = false}) async => state.nodes;
 
   @override
   Future<String?> fetchQuota({bool force = false}) async => null;
@@ -293,7 +293,7 @@ void main() {
       expect(pos.maxScrollExtent, greaterThan(600));
       expect(pos.pixels, lessThan(pos.maxScrollExtent - 300));
       expect(find.textContaining('【长回复开头A】'), findsOneWidget);
-      expect(find.text('回到底部'), findsOneWidget);
+      expect(find.byKey(const ValueKey('chat_scroll_floating_btn')), findsOneWidget);
 
       final offsetAfterArrive = pos.pixels;
 
@@ -353,18 +353,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 用户仍在顶部（未被打断），且右下角亮起「有新消息」
+      // 用户仍在顶部（未被打断），且居中悬浮回底按钮亮起未读红/主色圆点
       expect(controller.position.pixels, closeTo(0, 1.0));
-      expect(find.text('有新消息'), findsOneWidget);
+      expect(find.byKey(const ValueKey('chat_scroll_floating_btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('chat_scroll_unread_dot')), findsOneWidget);
 
-      // 点击「有新消息」-> 跳到这条新回复的开头，而不是最底！
+      // 点击回底按钮 -> 跳到这条新回复的开头，而不是最底！
       await tester.tap(find.byKey(const ValueKey('chat_scroll_floating_btn')));
       await tester.pumpAndSettle();
 
       expect(find.textContaining('【最新未读开头B】'), findsOneWidget);
       expect(controller.position.pixels, lessThan(controller.position.maxScrollExtent - 300));
-      expect(find.text('有新消息'), findsNothing);
-      expect(find.text('回到底部'), findsOneWidget);
+      expect(find.byKey(const ValueKey('chat_scroll_unread_dot')), findsNothing);
+      expect(find.byKey(const ValueKey('chat_scroll_floating_btn')), findsOneWidget);
       await tester.pump(const Duration(seconds: 2));
     });
 

@@ -50,7 +50,6 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
     final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
     final addFg = AppColors.diffAddFg(isDark);
     final delFg = AppColors.diffDelFg(isDark);
-    final fileNoun = changes.totalFiles == 1 ? 'file changed' : 'files changed';
 
     Widget buildExpandedFileList() {
       return ConstrainedBox(
@@ -77,6 +76,8 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                       f.fileName,
                       style: TextStyle(
                         fontSize: 12.5,
+                        fontFamily: AppFonts.codeFontFamily,
+                        fontFamilyFallback: AppFonts.codeFallbacks,
                         fontWeight: FontWeight.w600,
                         color: textPrimary,
                       ),
@@ -88,7 +89,8 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                           f.directory,
                           style: TextStyle(
                             fontSize: 11.5,
-                            fontFamily: 'monospace',
+                            fontFamily: AppFonts.codeFontFamily,
+                            fontFamilyFallback: AppFonts.codeFallbacks,
                             color: textTertiary,
                           ),
                           overflow: TextOverflow.ellipsis,
@@ -101,8 +103,10 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                       '+${f.addedLines}',
                       style: TextStyle(
                         fontSize: 12,
-                        fontFamily: 'monospace',
+                        fontFamily: AppFonts.codeFontFamily,
+                        fontFamilyFallback: AppFonts.codeFallbacks,
                         fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                         color: addFg,
                       ),
                     ),
@@ -111,8 +115,10 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                       '-${f.removedLines}',
                       style: TextStyle(
                         fontSize: 12,
-                        fontFamily: 'monospace',
+                        fontFamily: AppFonts.codeFontFamily,
+                        fontFamilyFallback: AppFonts.codeFallbacks,
                         fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                         color: delFg,
                       ),
                     ),
@@ -138,7 +144,7 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 decoration: BoxDecoration(
-                  border: Border(bottom: BorderSide(color: borderColor, width: 0.9)),
+                  border: Border(bottom: BorderSide(color: borderColor, width: 1.0)),
                 ),
                 child: Row(
                   children: [
@@ -149,12 +155,13 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                           const SizedBox(width: 8),
                           Flexible(
                             child: Text(
-                              '本轮变更 ${changes.totalFiles} 个文件',
+                              '审查变更 · ${changes.totalFiles} 个文件',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w500,
+                                fontFeatures: const [FontFeature.tabularFigures()],
                                 color: textSecondary,
                               ),
                             ),
@@ -167,6 +174,7 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                               fontFamily: AppFonts.codeFontFamily,
                               fontFamilyFallback: AppFonts.codeFallbacks,
                               fontWeight: FontWeight.w600,
+                              fontFeatures: const [FontFeature.tabularFigures()],
                               color: addFg,
                             ),
                           ),
@@ -178,16 +186,20 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                               fontFamily: AppFonts.codeFontFamily,
                               fontFamilyFallback: AppFonts.codeFallbacks,
                               fontWeight: FontWeight.w600,
+                              fontFeatures: const [FontFeature.tabularFigures()],
                               color: delFg,
                             ),
                           ),
                           const SizedBox(width: 4),
-                          Icon(
-                            _expanded
-                                ? Icons.keyboard_arrow_up_rounded
-                                : Icons.keyboard_arrow_down_rounded,
-                            size: 16,
-                            color: textTertiary,
+                          AnimatedRotation(
+                            turns: _expanded ? 0.5 : 0.0,
+                            duration: const Duration(milliseconds: 200),
+                            curve: Curves.easeOutCubic,
+                            child: Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 16,
+                              color: textTertiary,
+                            ),
                           ),
                         ],
                       ),
@@ -206,6 +218,7 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                           style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w500,
+                            fontFeatures: const [FontFeature.tabularFigures()],
                             color: widget.pendingCommentCount > 0 ? primary : textSecondary,
                           ),
                         ),
@@ -216,13 +229,23 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
               ),
             ),
           ),
-          if (_expanded) ...[
-            Container(
-              color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-              child: buildExpandedFileList(),
-            ),
-            Divider(height: 1, color: borderColor),
-          ],
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: _expanded
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                        child: buildExpandedFileList(),
+                      ),
+                      Divider(height: 1, thickness: 1.0, color: borderColor),
+                    ],
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
         ],
       );
     }
@@ -232,7 +255,7 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
       decoration: BoxDecoration(
         color: bgColor,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: borderColor),
+        border: Border.all(color: borderColor, width: 1.0),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -265,12 +288,13 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                   const SizedBox(width: 7),
                   Flexible(
                     child: Text(
-                      '${changes.totalFiles} $fileNoun',
+                      '${changes.totalFiles} 个文件',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                         color: textPrimary,
                       ),
                     ),
@@ -280,8 +304,10 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                     '+${changes.totalAdded}',
                     style: TextStyle(
                       fontSize: 12,
-                      fontFamily: 'monospace',
+                      fontFamily: AppFonts.codeFontFamily,
+                      fontFamilyFallback: AppFonts.codeFallbacks,
                       fontWeight: FontWeight.bold,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                       color: addFg,
                     ),
                   ),
@@ -290,16 +316,23 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                     '-${changes.totalRemoved}',
                     style: TextStyle(
                       fontSize: 12,
-                      fontFamily: 'monospace',
+                      fontFamily: AppFonts.codeFontFamily,
+                      fontFamilyFallback: AppFonts.codeFallbacks,
                       fontWeight: FontWeight.bold,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                       color: delFg,
                     ),
                   ),
                   const SizedBox(width: 4),
-                  Icon(
-                    _expanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
-                    size: 16,
-                    color: textSecondary,
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 16,
+                      color: textSecondary,
+                    ),
                   ),
                   const Spacer(),
                   OutlinedButton.icon(
@@ -310,6 +343,7 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       side: BorderSide(
                         color: widget.pendingCommentCount > 0 ? primary : borderColor,
+                        width: 1.0,
                       ),
                       backgroundColor: widget.pendingCommentCount > 0
                           ? primary.withValues(alpha: 0.14)
@@ -322,10 +356,13 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                       color: widget.pendingCommentCount > 0 ? primary : textSecondary,
                     ),
                     label: Text(
-                      widget.pendingCommentCount > 0 ? '评审 (${widget.pendingCommentCount})' : '评审',
+                      widget.pendingCommentCount > 0
+                          ? '审查变更 (${widget.pendingCommentCount})'
+                          : '审查变更',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                         color: widget.pendingCommentCount > 0 ? primary : textPrimary,
                       ),
                     ),
@@ -334,10 +371,20 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
               ),
             ),
           ),
-          if (_expanded) ...[
-            Divider(height: 1, color: borderColor),
-            buildExpandedFileList(),
-          ],
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: _expanded
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Divider(height: 1, thickness: 1.0, color: borderColor),
+                      buildExpandedFileList(),
+                    ],
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
         ],
       ),
     );

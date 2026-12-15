@@ -71,6 +71,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
   String? _rootError;
   bool _loadingRoots = false;
   bool _showTreeOnNarrow = false;
+  bool _showTreeOnWide = false;
 
   @override
   void initState() {
@@ -726,23 +727,9 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
           return _buildExplorerColumn(ctx);
         }
 
-        if (canSideBySide) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                width: 228,
-                child: _buildExplorerColumn(ctx, compact: true),
-              ),
-              VerticalDivider(width: 1, thickness: 0.8, color: border),
-              Expanded(child: widget.previewWidget!),
-            ],
-          );
-        }
-
         // Narrow right panel (< 620px): switch between tree and preview while
         // keeping tree state alive.
-        if (_showTreeOnNarrow) {
+        if (!canSideBySide && _showTreeOnNarrow) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -781,6 +768,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
           );
         }
 
+        final treeExpanded = canSideBySide ? _showTreeOnWide : _showTreeOnNarrow;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -793,17 +781,30 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
               child: Row(
                 children: [
                   InkWell(
+                    key: const ValueKey('workspace_tree_toggle_btn'),
                     borderRadius: BorderRadius.circular(6),
-                    onTap: () => setState(() => _showTreeOnNarrow = true),
+                    onTap: () => setState(() {
+                      if (canSideBySide) {
+                        _showTreeOnWide = !_showTreeOnWide;
+                      } else {
+                        _showTreeOnNarrow = true;
+                      }
+                    }),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.account_tree_outlined, size: 14, color: primary),
+                          Icon(
+                            treeExpanded
+                                ? Icons.keyboard_double_arrow_left_rounded
+                                : Icons.account_tree_outlined,
+                            size: 14,
+                            color: primary,
+                          ),
                           const SizedBox(width: 4),
                           Text(
-                            '目录树',
+                            treeExpanded ? '收起目录树' : '目录树',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
@@ -840,7 +841,21 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
                 ],
               ),
             ),
-            Expanded(child: widget.previewWidget!),
+            Expanded(
+              child: canSideBySide && _showTreeOnWide
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          width: 228,
+                          child: _buildExplorerColumn(ctx, compact: true),
+                        ),
+                        VerticalDivider(width: 1, thickness: 0.8, color: border),
+                        Expanded(child: widget.previewWidget!),
+                      ],
+                    )
+                  : widget.previewWidget!,
+            ),
           ],
         );
       },

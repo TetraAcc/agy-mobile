@@ -123,10 +123,33 @@ class AuthService:
 
         is_native = is_native_device_info(session.get("device_info"))
 
-        # Refresh token reuse detection: web sessions revoke only non-native sessions;
-        # native sessions never revoke other devices on a revoked token.
+        # Refresh token reuse detection with a 30s grace window for concurrent web refreshes
+        # (e.g. multi-tab or wake-from-sleep race conditions).
         if session["revoked_at"] is not None:
             if not is_native:
+                revoked_age = time.time() - float(session["revoked_at"])
+                replaced_hash = str(session.get("replaced_by_token_hash") or "").strip()
+                successor = self.db.get_refresh_session_by_hash(replaced_hash) if replaced_hash else None
+                if (
+                    replaced_hash
+                    and successor is not None
+                    and successor.get("revoked_at") is None
+                    and 0.0 <= revoked_age <= 30.0
+                    and float(session["expires_at"]) > time.time()
+                ):
+                    grace_access = issue_access_token(
+                        user_id=profile.id,
+                        username=profile.username,
+                        display_name=profile.display_name,
+                        role=profile.role,
+                        signing_secret=self.config.signing_secret,
+                        ttl_seconds=self.config.access_token_ttl_seconds,
+                    )
+                    return profile, TokenPair(
+                        access_token=grace_access,
+                        refresh_token="",
+                        expires_in=self.config.access_token_ttl_seconds,
+                    )
                 self.db.revoke_all_user_sessions(profile.username, exclude_native=True)
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token reuse detected")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token revoked")
@@ -245,15 +268,16 @@ class AuthService:
             secure=self.config.cookie_secure,
             samesite="lax",
         )
-        response.set_cookie(
-            key=REFRESH_COOKIE_NAME,
-            value=tokens.refresh_token,
-            max_age=self.config.refresh_token_ttl_seconds,
-            path="/api/v2/auth",
-            httponly=True,
-            secure=self.config.cookie_secure,
-            samesite="lax",
-        )
+        if tokens.refresh_token:
+            response.set_cookie(
+                key=REFRESH_COOKIE_NAME,
+                value=tokens.refresh_token,
+                max_age=self.config.refresh_token_ttl_seconds,
+                path="/api/v2/auth",
+                httponly=True,
+                secure=self.config.cookie_secure,
+                samesite="lax",
+            )
 
     def clear_auth_cookies(self, response: Response) -> None:
         response.delete_cookie(key=ACCESS_COOKIE_NAME, path="/")

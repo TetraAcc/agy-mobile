@@ -111,7 +111,7 @@ async def test_real_compiled_web_and_cli_user_e2e(tmp_agent_env: dict) -> None:
             # Verify compiled build/web assets and cache headers
             root_resp = await client.get("/")
             assert root_resp.status_code == 200
-            assert "AGY Remote Hub" in root_resp.text
+            assert "TetraSync" in root_resp.text or "AGY Remote Hub" in root_resp.text
             assert "no-store" in root_resp.headers.get("cache-control", "")
 
             boot_resp = await client.get("/flutter_bootstrap.js")

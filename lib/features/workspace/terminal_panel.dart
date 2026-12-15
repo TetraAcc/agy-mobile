@@ -239,6 +239,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
   late final Terminal _terminal;
   late final TerminalController _termController;
   final FocusNode _termFocusNode = FocusNode(debugLabel: 'agy_terminal_focus');
+  final GlobalKey<TerminalViewState> _terminalViewKey = GlobalKey<TerminalViewState>();
 
   WebSocketChannel? _channel;
   StreamSubscription? _wsSub;
@@ -283,12 +284,21 @@ class _TerminalPanelState extends State<TerminalPanel> {
     }
     if (widget.isActive) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_disposed && widget.isActive && !_termFocusNode.hasFocus) {
-          _termFocusNode.requestFocus();
-        }
+        _ensureTerminalInputReady();
       });
     }
     unawaited(_connect());
+  }
+
+  void _ensureTerminalInputReady() {
+    if (!mounted || _disposed || !widget.isActive) return;
+    if (!_termFocusNode.hasFocus) {
+      _termFocusNode.requestFocus();
+    }
+    final tvState = _terminalViewKey.currentState;
+    if (tvState != null && !tvState.hasInputConnection) {
+      tvState.requestKeyboard();
+    }
   }
 
   Future<void> _ensureMonoFont() async {
@@ -307,13 +317,16 @@ class _TerminalPanelState extends State<TerminalPanel> {
     if (oldWidget.nodeId != widget.nodeId) {
       _terminal.write('\r\n\x1b[90m--- 已切换节点至 ${widget.nodeName} ---\x1b[0m\r\n');
       unawaited(_reconnect());
+      if (widget.isActive) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _ensureTerminalInputReady();
+        });
+      }
     }
     if (oldWidget.isActive != widget.isActive) {
       if (widget.isActive) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && !_disposed && widget.isActive) {
-            _termFocusNode.requestFocus();
-          }
+          _ensureTerminalInputReady();
         });
       } else {
         _termFocusNode.unfocus();
@@ -510,6 +523,11 @@ class _TerminalPanelState extends State<TerminalPanel> {
         _notifyConnectionChanged(true);
         // Sync actual xterm grid dimensions once ready
         _sendJson({'type': 'resize', 'cols': _cols, 'rows': _rows});
+        if (widget.isActive) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _ensureTerminalInputReady();
+          });
+        }
         if (widget.accountSwitchMode && !_autoStartedAccountSwitch) {
           _autoStartedAccountSwitch = true;
           Future<void>.delayed(const Duration(milliseconds: 350), () {
@@ -593,8 +611,58 @@ class _TerminalPanelState extends State<TerminalPanel> {
     _sendJson({'type': 'input', 'data': data});
   }
 
+  static String? _asciiFallbackForLogicalKey(
+    LogicalKeyboardKey key, {
+    required bool shift,
+  }) {
+    if (key == LogicalKeyboardKey.space) return ' ';
+
+    final id = key.keyId;
+    // LogicalKeyboardKey.keyA (0x00000061) .. keyZ (0x0000007a)
+    if (id >= LogicalKeyboardKey.keyA.keyId &&
+        id <= LogicalKeyboardKey.keyZ.keyId) {
+      final ch = String.fromCharCode(id);
+      return shift ? ch.toUpperCase() : ch;
+    }
+    // LogicalKeyboardKey.digit0 (0x00000030) .. digit9 (0x00000039)
+    if (id >= LogicalKeyboardKey.digit0.keyId &&
+        id <= LogicalKeyboardKey.digit9.keyId) {
+      final base = String.fromCharCode(id);
+      return shift ? (TerminalPanel._shiftSymbolMap[base] ?? base) : base;
+    }
+
+    String? base;
+    if (key == LogicalKeyboardKey.minus) {
+      base = '-';
+    } else if (key == LogicalKeyboardKey.equal) {
+      base = '=';
+    } else if (key == LogicalKeyboardKey.bracketLeft) {
+      base = '[';
+    } else if (key == LogicalKeyboardKey.bracketRight) {
+      base = ']';
+    } else if (key == LogicalKeyboardKey.backslash) {
+      base = '\\';
+    } else if (key == LogicalKeyboardKey.semicolon) {
+      base = ';';
+    } else if (key == LogicalKeyboardKey.quote) {
+      base = "'";
+    } else if (key == LogicalKeyboardKey.comma) {
+      base = ',';
+    } else if (key == LogicalKeyboardKey.period) {
+      base = '.';
+    } else if (key == LogicalKeyboardKey.slash) {
+      base = '/';
+    } else if (key == LogicalKeyboardKey.backquote) {
+      base = '`';
+    }
+    if (base == null) return null;
+    return shift ? (TerminalPanel._shiftSymbolMap[base] ?? base) : base;
+  }
+
   KeyEventResult _handleTerminalKeyEvent(FocusNode node, KeyEvent event) {
-    if (!_connected || event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (!_connected || (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
+      return KeyEventResult.ignored;
+    }
     final kb = HardwareKeyboard.instance;
     if (kb.isControlPressed && !kb.isAltPressed && !kb.isMetaPressed) {
       final key = event.logicalKey;
@@ -604,6 +672,24 @@ class _TerminalPanelState extends State<TerminalPanel> {
         _sendJson({'type': 'input', 'data': kb.isShiftPressed && key == LogicalKeyboardKey.slash ? '\x7f' : '\x1f'});
         _clearModifiersIfNeeded();
         return KeyEventResult.handled;
+      }
+    }
+
+    final tvState = _terminalViewKey.currentState;
+    final hadInputConn = tvState?.hasInputConnection ?? false;
+    if (!hadInputConn) {
+      tvState?.requestKeyboard();
+      if (!kb.isControlPressed && !kb.isAltPressed && !kb.isMetaPressed) {
+        final ch = event.character;
+        if (ch != null && ch.isNotEmpty && ch.runes.first >= 0x20 && ch.runes.first != 0x7f) {
+          _handleTerminalOutput(ch);
+          return KeyEventResult.handled;
+        }
+        final fallback = _asciiFallbackForLogicalKey(event.logicalKey, shift: kb.isShiftPressed);
+        if (fallback != null) {
+          _handleTerminalOutput(fallback);
+          return KeyEventResult.handled;
+        }
       }
     }
     return KeyEventResult.ignored;
@@ -631,7 +717,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
     }
     _sendJson({'type': 'input', 'data': payload});
     if (!_isTouchMobile || !_showFullKeyboard) {
-      _termFocusNode.requestFocus();
+      _ensureTerminalInputReady();
     }
   }
 
@@ -1324,16 +1410,32 @@ class _TerminalPanelState extends State<TerminalPanel> {
           Expanded(
             child: Container(
               color: const Color(0xFF0E1016),
-              child: TerminalView(
-                _terminal,
-                controller: _termController,
-                focusNode: _termFocusNode,
-                autofocus: widget.isActive,
-                onKeyEvent: _handleTerminalKeyEvent,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                theme: _agyDarkTerminalTheme,
-                textStyle: _monoFontLoaded ? _monoTerminalStyle : _fallbackTerminalStyle,
-                deleteDetection: true,
+              child: Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (_) {
+                  if (!_termFocusNode.hasFocus ||
+                      !(_terminalViewKey.currentState?.hasInputConnection ?? false)) {
+                    _ensureTerminalInputReady();
+                  }
+                },
+                onPointerUp: (_) {
+                  if (_termController.selection == null) {
+                    _ensureTerminalInputReady();
+                  }
+                },
+                child: TerminalView(
+                  _terminal,
+                  key: _terminalViewKey,
+                  controller: _termController,
+                  focusNode: _termFocusNode,
+                  autofocus: widget.isActive,
+                  hardwareKeyboardOnly: false,
+                  onKeyEvent: _handleTerminalKeyEvent,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  theme: _agyDarkTerminalTheme,
+                  textStyle: _monoFontLoaded ? _monoTerminalStyle : _fallbackTerminalStyle,
+                  deleteDetection: _isTouchMobile,
+                ),
               ),
             ),
           ),

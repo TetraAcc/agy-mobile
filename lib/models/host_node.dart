@@ -220,3 +220,55 @@ class NodePowerStatus {
     );
   }
 }
+
+class NodePairBootstrapResult {
+  final bool ok;
+  final String nodeId;
+  final String name;
+  final String baseUrl;
+  final String internalSecret;
+  final String gatewayUrl;
+  final String message;
+
+  const NodePairBootstrapResult({
+    this.ok = true,
+    required this.nodeId,
+    required this.name,
+    required this.baseUrl,
+    required this.internalSecret,
+    this.gatewayUrl = '',
+    this.message = '',
+  });
+
+  factory NodePairBootstrapResult.fromJson(Map<String, dynamic> json) {
+    return NodePairBootstrapResult(
+      ok: json['ok'] == true,
+      nodeId: json['node_id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      baseUrl: json['base_url']?.toString() ?? '',
+      internalSecret: json['internal_secret']?.toString() ?? '',
+      gatewayUrl: json['gateway_url']?.toString() ?? '',
+      message: json['message']?.toString() ?? '',
+    );
+  }
+}
+
+class AdminPairCodeResult {
+  final String code;
+  final int expiresIn;
+  final double expiresAt;
+
+  const AdminPairCodeResult({
+    required this.code,
+    required this.expiresIn,
+    required this.expiresAt,
+  });
+
+  factory AdminPairCodeResult.fromJson(Map<String, dynamic> json) {
+    return AdminPairCodeResult(
+      code: json['code']?.toString() ?? '',
+      expiresIn: (json['expires_in'] as num?)?.toInt() ?? 300,
+      expiresAt: (json['expires_at'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}

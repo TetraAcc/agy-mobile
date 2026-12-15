@@ -82,3 +82,8 @@ android/key.properties
 **/key.properties
 *.jks
 *.keystore
+
+.playwright-mcp/
+
+# Local build/trial dist outputs
+/dist/

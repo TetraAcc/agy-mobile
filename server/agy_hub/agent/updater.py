@@ -9,9 +9,12 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+import httpx
 
 from agy_hub import __version__
 from agy_hub.common.schemas import NodeUpdateApplyResponse, NodeUpdateStatusResponse
@@ -62,6 +65,122 @@ def _read_disk_version(repo_dir: Path) -> str:
     except Exception:
         pass
     return __version__
+
+
+def _build_portable_update_ps_script(
+    *,
+    zip_path: Path,
+    app_dir: Path,
+    agent_exe: Path,
+    kill_processes: bool = True,
+    relaunch_agent: bool = True,
+) -> str:
+    """Build PowerShell script for atomic portable ZIP extraction and safe restart."""
+
+    def _esc(val: Path) -> str:
+        return str(val).replace("'", "''")
+
+    kill_block = ""
+    if kill_processes:
+        kill_block = (
+            "Start-Sleep -Milliseconds 1200\n"
+            "Get-Process -Name 'TetraSync' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\n"
+            "Get-Process -Name 'TetraSyncAgent' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\n"
+            "Start-Sleep -Milliseconds 700\n"
+        )
+
+    relaunch_block = ""
+    if relaunch_agent:
+        relaunch_block = (
+            "  $startedViaTask = $false\n"
+            "  $task = Get-ScheduledTask -TaskName 'TetraSync_TrayAgent' -ErrorAction SilentlyContinue\n"
+            "  if ($task -and $task.State -ne 'Disabled') {\n"
+            "    try {\n"
+            "      Start-ScheduledTask -TaskName 'TetraSync_TrayAgent' -ErrorAction Stop\n"
+            "      $startedViaTask = $true\n"
+            "    } catch {}\n"
+            "  }\n"
+            "  if (-not $startedViaTask -and (Test-Path -LiteralPath $agentExe)) {\n"
+            "    Start-Process -FilePath $agentExe -WorkingDirectory $appDir\n"
+            "  }\n"
+        )
+
+    return (
+        "$ErrorActionPreference = 'Stop'\n"
+        "$ProgressPreference = 'SilentlyContinue'\n"
+        f"$zipPath = '{_esc(zip_path)}'\n"
+        f"$appDir = '{_esc(app_dir)}'\n"
+        f"$agentExe = '{_esc(agent_exe)}'\n"
+        "$logDir = Join-Path $env:APPDATA 'TetraSync\\logs'\n"
+        "$logFile = Join-Path $logDir 'updater.log'\n"
+        f"{kill_block}"
+        "try {\n"
+        "  Add-Type -AssemblyName System.IO.Compression.FileSystem\n"
+        "  $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)\n"
+        "  try {\n"
+        "    foreach ($entry in $archive.Entries) {\n"
+        "      $rel = $entry.FullName -replace '/', '\\\\'\n"
+        "      $destPath = Join-Path $appDir $rel\n"
+        "      if ([string]::IsNullOrEmpty($entry.Name)) {\n"
+        "        New-Item -ItemType Directory -Force -Path $destPath | Out-Null\n"
+        "        continue\n"
+        "      }\n"
+        "      $parent = Split-Path -Parent $destPath\n"
+        "      if ($parent -and -not (Test-Path -LiteralPath $parent)) {\n"
+        "        New-Item -ItemType Directory -Force -Path $parent | Out-Null\n"
+        "      }\n"
+        "      for ($attempt = 0; $attempt -lt 12; $attempt++) {\n"
+        "        try {\n"
+        "          $inStream = $entry.Open()\n"
+        "          try {\n"
+        "            $outStream = [System.IO.File]::Create($destPath)\n"
+        "            try {\n"
+        "              $inStream.CopyTo($outStream)\n"
+        "            } finally {\n"
+        "              $outStream.Dispose()\n"
+        "            }\n"
+        "          } finally {\n"
+        "            $inStream.Dispose()\n"
+        "          }\n"
+        "          break\n"
+        "        } catch {\n"
+        "          if ($attempt -eq 11) { throw }\n"
+        "          Start-Sleep -Milliseconds 400\n"
+        "        }\n"
+        "      }\n"
+        "    }\n"
+        "  } finally {\n"
+        "    $archive.Dispose()\n"
+        "  }\n"
+        "  Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue\n"
+        "} catch {\n"
+        "  try {\n"
+        "    New-Item -ItemType Directory -Force -Path $logDir | Out-Null\n"
+        "    Add-Content -Path $logFile -Value ('[' + (Get-Date -Format 's') + '] Agent portable update failed: ' + $_.Exception.ToString()) -Encoding UTF8\n"
+        "  } catch {}\n"
+        "} finally {\n"
+        f"{relaunch_block}"
+        "}\n"
+    )
+
+
+def _build_portable_update_encoded_command(
+    *,
+    zip_path: Path,
+    app_dir: Path,
+    agent_exe: Path,
+    kill_processes: bool = True,
+    relaunch_agent: bool = True,
+) -> str:
+    """Encode portable update PowerShell script as Base64 UTF-16LE for non-ASCII paths."""
+    script = _build_portable_update_ps_script(
+        zip_path=zip_path,
+        app_dir=app_dir,
+        agent_exe=agent_exe,
+        kill_processes=kill_processes,
+        relaunch_agent=relaunch_agent,
+    )
+    return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
 
 
 class NodeSelfUpdater:
@@ -199,15 +318,126 @@ class NodeSelfUpdater:
             "fetch_error": fetch_error,
         }
 
+    def _detect_portable_root(self) -> Path | None:
+        if sys.platform != "win32":
+            return None
+        candidates: list[Path] = []
+        if getattr(sys, "frozen", False):
+            exe_dir = Path(sys.executable).resolve().parent
+            candidates.extend([exe_dir.parent, exe_dir])
+        else:
+            candidates.extend([self.repo_dir, Path(sys.executable).resolve().parent])
+        for cand in candidates:
+            if (cand / "TetraSync.exe").is_file() and (cand / "agent" / "TetraSyncAgent.exe").is_file():
+                return cand
+        return None
+
+    @staticmethod
+    def _semver_tuple(ver: str) -> tuple[int, ...]:
+        clean = (ver or "").strip().lstrip("vV").split("+", 1)[0].split("-", 1)[0]
+        parts: list[int] = []
+        for seg in clean.split("."):
+            try:
+                parts.append(int(seg))
+            except ValueError:
+                parts.append(0)
+        return tuple(parts)
+
+    def _fetch_latest_portable_release(self) -> tuple[str, str, str, str]:
+        """Return (latest_version, asset_url, asset_name, err)."""
+        token = (os.environ.get("AGY_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+        repos = []
+        explicit_repo = (os.environ.get("AGY_GITHUB_REPO") or "").strip().strip("/")
+        if explicit_repo:
+            repos.append(explicit_repo)
+        else:
+            repos.extend(["TetraAcc/TetraSync", "TetraAcc/agy-mobile"])
+
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"tetrasync-agent/{__version__}",
+        }
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+
+        last_err = ""
+        for repo in repos:
+            try:
+                with httpx.Client(timeout=10.0, follow_redirects=True) as client:
+                    r = client.get(f"https://api.github.com/repos/{repo}/releases/latest", headers=headers)
+                    if r.status_code == 404 and not token:
+                        last_err = f"{repo} Release 需认证或未发布"
+                        continue
+                    r.raise_for_status()
+                    data = r.json()
+                    tag = str(data.get("tag_name") or "").strip()
+                    ver = tag.lstrip("vV").strip()
+                    for asset in data.get("assets") or []:
+                        if not isinstance(asset, dict):
+                            continue
+                        name = str(asset.get("name") or "").strip()
+                        low = name.lower()
+                        if low.endswith(".zip") and "windows" in low:
+                            dl_url = str(asset.get("url") or asset.get("browser_download_url") or "").strip()
+                            return ver, dl_url, name, ""
+                    return ver, "", "", "Release 中未找到 Windows 便携压缩包"
+            except Exception as exc:
+                last_err = str(exc)
+        return "", "", "", last_err or "无法获取最新版本"
+
     def _check_sync(self, *, fetch: bool, running_sessions: int) -> NodeUpdateStatusResponse:
         if not self._is_git_repo():
+            portable_root = self._detect_portable_root()
+            if portable_root is None:
+                return NodeUpdateStatusResponse(
+                    current_version=__version__,
+                    git_available=False,
+                    running_sessions=running_sessions,
+                    can_update=False,
+                    update_available=False,
+                    message="当前节点不是 git 仓库部署，暂不支持远程自更新",
+                )
+            if not fetch:
+                return NodeUpdateStatusResponse(
+                    current_version=__version__,
+                    git_available=False,
+                    branch="portable",
+                    running_sessions=running_sessions,
+                    can_update=False,
+                    update_available=False,
+                    message=f"Windows 一体化便携版 v{__version__}（点击检查更新）",
+                )
+            latest_ver, dl_url, _name, err = self._fetch_latest_portable_release()
+            if err and not latest_ver:
+                return NodeUpdateStatusResponse(
+                    current_version=__version__,
+                    git_available=False,
+                    branch="portable",
+                    running_sessions=running_sessions,
+                    can_update=False,
+                    update_available=False,
+                    message=f"检查便携版更新失败: {err}",
+                )
+            has_new = bool(latest_ver) and self._semver_tuple(latest_ver) > self._semver_tuple(__version__)
+            can_upd = has_new and bool(dl_url)
+            if not has_new:
+                msg = f"当前便携版 v{__version__} 已是最新"
+            elif not dl_url:
+                msg = f"发现新版本 v{latest_ver}，但缺少 Windows 压缩包"
+            else:
+                msg = f"发现 Windows 新版本 v{latest_ver}，可一键远程自更新"
             return NodeUpdateStatusResponse(
                 current_version=__version__,
                 git_available=False,
+                branch="portable",
+                local_commit=__version__,
+                remote_commit=latest_ver or __version__,
+                behind_count=1 if has_new else 0,
+                dirty=False,
                 running_sessions=running_sessions,
-                can_update=False,
-                update_available=False,
-                message="当前节点不是 git 仓库部署，暂不支持远程自更新",
+                update_available=has_new,
+                can_update=can_upd,
+                message=msg,
             )
 
         info = self._get_branch_and_commits(fetch=fetch)
@@ -261,8 +491,106 @@ class NodeSelfUpdater:
                 running_sessions=running_sessions,
             )
 
+    def _apply_portable_update_sync(self, portable_root: Path, *, running_sessions: int, force: bool) -> NodeUpdateApplyResponse:
+        if running_sessions > 0 and not force:
+            return NodeUpdateApplyResponse(
+                ok=False,
+                from_version=__version__,
+                to_version=__version__,
+                message=f"当前有 {running_sessions} 个会话正在运行，请等待结束或开启强制更新",
+            )
+        latest_ver, dl_url, asset_name, err = self._fetch_latest_portable_release()
+        if err and not dl_url:
+            return NodeUpdateApplyResponse(
+                ok=False,
+                from_version=__version__,
+                to_version=__version__,
+                message=f"获取便携版更新失败: {err}",
+            )
+        if not latest_ver or self._semver_tuple(latest_ver) <= self._semver_tuple(__version__):
+            return NodeUpdateApplyResponse(
+                ok=True,
+                updated=False,
+                restarting=False,
+                from_version=__version__,
+                to_version=__version__,
+                message="当前便携版已是最新版本",
+            )
+        if not dl_url:
+            return NodeUpdateApplyResponse(
+                ok=False,
+                from_version=__version__,
+                to_version=latest_ver,
+                message="未找到可用的 Windows 便携压缩包下载链接",
+            )
+
+        token = (os.environ.get("AGY_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+        headers = {"User-Agent": f"tetrasync-agent/{__version__}"}
+        if "api.github.com" in dl_url:
+            headers["Accept"] = "application/octet-stream"
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+
+        temp_dir = Path(tempfile.gettempdir()) / "TetraSyncUpdate"
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        zip_path = temp_dir / (asset_name or f"tetrasync-windows-x64-v{latest_ver}.zip")
+        try:
+            with httpx.Client(timeout=180.0, follow_redirects=True) as client:
+                with client.stream("GET", dl_url, headers=headers) as resp:
+                    resp.raise_for_status()
+                    with open(zip_path, "wb") as f:
+                        for chunk in resp.iter_bytes(chunk_size=65536):
+                            if chunk:
+                                f.write(chunk)
+        except Exception as exc:
+            return NodeUpdateApplyResponse(
+                ok=False,
+                from_version=__version__,
+                to_version=latest_ver,
+                message=f"下载 Windows 更新包失败: {exc}",
+            )
+
+        agent_exe = portable_root / "agent" / "TetraSyncAgent.exe"
+        encoded_cmd = _build_portable_update_encoded_command(
+            zip_path=zip_path,
+            app_dir=portable_root,
+            agent_exe=agent_exe,
+        )
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+        subprocess.Popen(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-EncodedCommand",
+                encoded_cmd,
+            ],
+            creationflags=creation_flags,
+            close_fds=True,
+        )
+        return NodeUpdateApplyResponse(
+            ok=True,
+            updated=True,
+            restarting=True,
+            from_version=__version__,
+            to_version=latest_ver,
+            commit=latest_ver,
+            message=f"已下载 v{latest_ver} 便携包，正在原子替换并重启本机节点...",
+        )
+
     def _apply_sync(self, *, running_sessions: int, force: bool) -> NodeUpdateApplyResponse:
         if not self._is_git_repo():
+            portable_root = self._detect_portable_root()
+            if portable_root is not None:
+                return self._apply_portable_update_sync(
+                    portable_root,
+                    running_sessions=running_sessions,
+                    force=force,
+                )
             return NodeUpdateApplyResponse(
                 ok=False,
                 from_version=__version__,

@@ -168,6 +168,8 @@ class WindowsEngineProvider(BaseEngineProvider):
         self._context_gm_offsets: dict[str, int] = {}
         self._context_cache: dict[str, tuple[float, ContextWindowUsage | None]] = {}
         self._session_token_cache: dict[str, dict[str, Any]] = {}
+        self._auto_launch_lock = asyncio.Lock()
+        self._last_auto_launch_ts: float = 0.0
         super().__init__(config, registry)
 
     @property
@@ -641,6 +643,8 @@ class WindowsEngineProvider(BaseEngineProvider):
         effort: str | None = None,
     ) -> ActionAckResponse:
         sid = self.validate_session_id(session_id)
+        if not await self.is_engine_alive():
+            await self.ensure_engine_started(wait_ready=True, reason="on_demand")
         base_payload: dict[str, Any] = {
             "cascadeId": sid,
             "messageText": content,
@@ -764,6 +768,8 @@ class WindowsEngineProvider(BaseEngineProvider):
         workspace_path: str | None = None,
         effort: str | None = None,
     ) -> CreateSessionResponse:
+        if not await self.is_engine_alive():
+            await self.ensure_engine_started(wait_ready=True, reason="on_demand")
         hub = await asyncio.to_thread(self._discover_hub_sync)
         sub_env = self._build_agentapi_env(hub)
         if not sub_env.get("ANTIGRAVITY_LS_ADDRESS"):
@@ -1760,6 +1766,15 @@ class WindowsEngineProvider(BaseEngineProvider):
 
     async def get_revert_preview(self, session_id: str, step_index: int) -> RevertPreviewResponse:
         valid_sid = self.validate_session_id(session_id)
+        auth_max = await asyncio.to_thread(self.read_authoritative_max_step_index_sync, valid_sid)
+        if auth_max is not None and int(step_index) > auth_max:
+            return RevertPreviewResponse(
+                ok=False,
+                supported=True,
+                session_id=valid_sid,
+                step_index=int(step_index),
+                message=f"该步骤已在桌面端被回退（当前最新步骤为 #{auth_max}），请刷新会话",
+            )
         try:
             res = await self._rpc_post(
                 "GetRevertPreview",
@@ -1791,6 +1806,15 @@ class WindowsEngineProvider(BaseEngineProvider):
         conversation_only: bool = True,
     ) -> RevertSessionResponse:
         valid_sid = self.validate_session_id(session_id)
+        auth_max = await asyncio.to_thread(self.read_authoritative_max_step_index_sync, valid_sid)
+        if auth_max is not None and int(step_index) > auth_max:
+            return RevertSessionResponse(
+                ok=False,
+                session_id=valid_sid,
+                step_index=int(step_index),
+                conversation_only=bool(conversation_only),
+                message=f"该步骤已在桌面端被回退（当前最新步骤为 #{auth_max}），请刷新会话",
+            )
         try:
             await self._rpc_post(
                 "RevertToCascadeStep",
@@ -2109,6 +2133,75 @@ class WindowsEngineProvider(BaseEngineProvider):
                 return cand
         return None
 
+    @staticmethod
+    def _no_window_flags() -> int:
+        return getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+
+    @classmethod
+    def _is_antigravity_running_sync(cls) -> bool:
+        probe = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq Antigravity.exe", "/NH"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+            creationflags=cls._no_window_flags(),
+        )
+        return "antigravity.exe" in (probe.stdout or "").lower()
+
+    @staticmethod
+    def _spawn_antigravity_exe_sync(exe_path: Path) -> None:
+        """Launch Antigravity.exe in the interactive Explorer desktop session without killing existing processes."""
+        try:
+            subprocess.Popen(
+                ["explorer.exe", str(exe_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+            )
+        except Exception:
+            os.startfile(str(exe_path))  # type: ignore[attr-defined]
+
+    async def ensure_engine_started(self, *, wait_ready: bool = False, reason: str = "startup") -> bool:
+        """Auto-launch Antigravity.exe on Windows when absent, respecting cooldown and without killing processes."""
+        if sys.platform != "win32" or not getattr(self.config, "auto_launch_ide", True):
+            return await self.is_engine_alive()
+        if await self.is_engine_alive():
+            return True
+
+        async with self._auto_launch_lock:
+            if await self.is_engine_alive():
+                return True
+            cooldown = 15.0 if wait_ready else 60.0
+            now = time.monotonic()
+            if self._last_auto_launch_ts <= 0 or (now - self._last_auto_launch_ts) >= cooldown:
+                exe_path = self._discover_antigravity_desktop_exe()
+                if exe_path is not None:
+                    self._last_auto_launch_ts = now
+                    try:
+                        running = await asyncio.to_thread(self._is_antigravity_running_sync)
+                    except Exception:
+                        running = False
+                    if not running:
+                        logger.info("Auto-launching Antigravity.exe (%s): %s", reason, exe_path)
+                        try:
+                            await asyncio.to_thread(self._spawn_antigravity_exe_sync, exe_path)
+                        except Exception as exc:
+                            logger.warning("Failed to auto-launch Antigravity.exe (%s): %s", reason, exc)
+                    self._hub_cache = None
+                    self._hub_cache_ts = 0.0
+
+        if not wait_ready:
+            return False
+
+        deadline = time.monotonic() + 18.0
+        while time.monotonic() < deadline:
+            await asyncio.sleep(0.8)
+            if await self.is_engine_alive():
+                return True
+        return False
+
     async def restart_engine_app(self) -> ActionAckResponse:
         """Gracefully restart Antigravity desktop app on Windows so newly switched account takes effect."""
         if sys.platform != "win32":
@@ -2118,46 +2211,30 @@ class WindowsEngineProvider(BaseEngineProvider):
         if exe_path is None:
             return ActionAckResponse(ok=False, message="未在默认安装目录找到 Antigravity.exe")
 
-        def _is_antigravity_running() -> bool:
-            probe = subprocess.run(
-                ["tasklist", "/FI", "IMAGENAME eq Antigravity.exe", "/NH"],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=5,
-            )
-            return "antigravity.exe" in (probe.stdout or "").lower()
-
         def _stop_and_launch() -> None:
             # 1. Kill entire Antigravity process tree so Electron single-instance lock is released cleanly.
             subprocess.run(
                 ["taskkill", "/IM", "Antigravity.exe", "/T", "/F"],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 check=False,
                 timeout=10,
+                creationflags=self._no_window_flags(),
             )
             wait_exit = time.monotonic() + 6.0
-            while time.monotonic() < wait_exit and _is_antigravity_running():
+            while time.monotonic() < wait_exit and self._is_antigravity_running_sync():
                 time.sleep(0.4)
             time.sleep(0.8)
 
             # 2. Launch via Windows Explorer shell so Electron starts in the interactive desktop
             #    session with normal window visibility (identical to double-clicking the app icon),
             #    instead of inheriting hidden PowerShell / DETACHED_PROCESS attributes.
-            try:
-                subprocess.Popen(
-                    ["explorer.exe", str(exe_path)],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    stdin=subprocess.DEVNULL,
-                )
-            except Exception:
-                os.startfile(str(exe_path))  # type: ignore[attr-defined]
+            self._spawn_antigravity_exe_sync(exe_path)
 
             # 3. Verify a fresh Antigravity.exe process actually spawned.
             wait_spawn = time.monotonic() + 6.0
             while time.monotonic() < wait_spawn:
-                if _is_antigravity_running():
+                if self._is_antigravity_running_sync():
                     return
                 time.sleep(0.4)
             # Fallback direct launch via os.startfile if explorer.exe didn't spawn it.

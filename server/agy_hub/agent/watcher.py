@@ -19,6 +19,7 @@ from agy_hub.common.schemas import (
     WsEventApprovalsChanged,
     WsEventError,
     WsEventPong,
+    WsEventSessionRewound,
     WsEventSessionStatus,
     WsEventStepUpsert,
 )
@@ -174,7 +175,12 @@ class SessionEventHub:
                 watched_path = None
             conv_path = self.provider.get_conversation_db_path(sid)
             conv_mtime_ns, conv_size = await asyncio.to_thread(_stat_file_sig, conv_path)
+            auth_max_init = await asyncio.to_thread(self.provider.read_authoritative_max_step_index_sync, sid)
+            if auth_max_init is not None:
+                initial_step = min(initial_step, auth_max_init)
             init_errs = await asyncio.to_thread(self.provider.read_supplemental_error_steps_sync, sid)
+            if auth_max_init is not None:
+                init_errs = [s for s in init_errs if s.step_index <= auth_max_init]
             emitted_error_steps = {s.step_index for s in init_errs}
             emitted_error_sigs = {f"{s.timestamp}|{s.content}" for s in init_errs}
             if emitted_error_steps:
@@ -198,34 +204,52 @@ class SessionEventHub:
         self._ws_subscriptions.setdefault(ws, set()).add(sid)
 
         if since_step is not None:
-            replay_steps = await asyncio.to_thread(_read_steps_since, tpath, since_step)
-            replay_err_ids = {
-                s.step_index
-                for s in replay_steps
-                if s.msg_type == "ERROR_MESSAGE" or s.status.upper() == "ERROR"
-            }
-            max_replay_step = max((s.step_index for s in replay_steps), default=since_step)
-            supp_replay = await asyncio.to_thread(
-                self.provider.read_supplemental_error_steps_sync,
-                sid,
-                min_step_index=since_step,
-                existing_error_steps=replay_err_ids,
-                max_existing_step=max_replay_step,
-            )
-            for s in supp_replay:
-                state.emitted_error_steps.add(s.step_index)
-                state.emitted_error_sigs.add(f"{s.timestamp}|{s.content}")
-            combined_replay = sorted(replay_steps + supp_replay, key=lambda s: s.step_index)
-            is_running_now = await self.provider.is_session_running(sid)
-            for step in combined_replay:
+            auth_max_replay = await asyncio.to_thread(self.provider.read_authoritative_max_step_index_sync, sid)
+            if auth_max_replay is not None and since_step > auth_max_replay:
                 await self._send_safe(
                     ws,
-                    WsEventStepUpsert(
+                    WsEventSessionRewound(
                         session_id=sid,
-                        step=step,
-                        is_running=is_running_now,
+                        max_step_index=auth_max_replay,
                     ).model_dump_json(),
                 )
+            else:
+                raw_replay = await asyncio.to_thread(_read_steps_since, tpath, since_step)
+                replay_map: dict[int, TranscriptStep] = {}
+                for step in raw_replay:
+                    if auth_max_replay is not None and step.step_index > auth_max_replay:
+                        continue
+                    replay_map[step.step_index] = step
+                replay_steps = list(replay_map.values())
+                replay_err_ids = {
+                    s.step_index
+                    for s in replay_steps
+                    if s.msg_type == "ERROR_MESSAGE" or s.status.upper() == "ERROR"
+                }
+                max_replay_step = max((s.step_index for s in replay_steps), default=since_step)
+                supp_replay = await asyncio.to_thread(
+                    self.provider.read_supplemental_error_steps_sync,
+                    sid,
+                    min_step_index=since_step,
+                    existing_error_steps=replay_err_ids,
+                    max_existing_step=max_replay_step,
+                )
+                if auth_max_replay is not None:
+                    supp_replay = [s for s in supp_replay if s.step_index <= auth_max_replay]
+                for s in supp_replay:
+                    state.emitted_error_steps.add(s.step_index)
+                    state.emitted_error_sigs.add(f"{s.timestamp}|{s.content}")
+                combined_replay = sorted(replay_steps + supp_replay, key=lambda s: s.step_index)
+                is_running_now = await self.provider.is_session_running(sid)
+                for step in combined_replay:
+                    await self._send_safe(
+                        ws,
+                        WsEventStepUpsert(
+                            session_id=sid,
+                            step=step,
+                            is_running=is_running_now,
+                        ).model_dump_json(),
+                    )
 
         current_running = await self.provider.is_session_running(sid)
         state.last_running = current_running
@@ -375,12 +399,37 @@ class SessionEventHub:
                 if conv_changed or just_finished or has_new_synthetic:
                     state.last_conv_db_mtime_ns = conv_mtime_ns
                     state.last_conv_db_size = conv_size
+                    auth_max_now = (
+                        await asyncio.to_thread(self.provider.read_authoritative_max_step_index_sync, session_id)
+                        if conv_changed
+                        else None
+                    )
+                    if auth_max_now is not None and state.last_step_index > auth_max_now:
+                        logger.info(
+                            "Detected desktop rewind for %s: last_step=%s -> auth_max=%s",
+                            session_id,
+                            state.last_step_index,
+                            auth_max_now,
+                        )
+                        state.last_step_index = auth_max_now
+                        state.emitted_error_steps = {
+                            idx for idx in state.emitted_error_steps if idx <= auth_max_now
+                        }
+                        steps = [s for s in steps if s.step_index <= auth_max_now]
+                        max_seen_step = max(state.last_step_index, max((s.step_index for s in steps), default=-1))
+                        rewound_evt = WsEventSessionRewound(
+                            session_id=session_id,
+                            max_step_index=auth_max_now,
+                        )
+                        await self._broadcast_to_session(state, rewound_evt.model_dump_json())
                     supp_steps = await asyncio.to_thread(
                         self.provider.read_supplemental_error_steps_sync,
                         session_id,
                         existing_error_steps=state.emitted_error_steps,
                         max_existing_step=max_seen_step,
                     )
+                    if auth_max_now is not None:
+                        supp_steps = [s for s in supp_steps if s.step_index <= auth_max_now]
                     added_supp = False
                     for supp in supp_steps:
                         sig = f"{supp.timestamp}|{supp.content}"

@@ -86,7 +86,7 @@ void main() {
               allowNewSession: allowNewSession,
               onNewSession: () {},
               projects: const {
-                'DemoProject': [
+                'TetraSync': [
                   SessionItem(id: 's1', title: '当前对话', workspacePath: '/proj'),
                 ],
               },

@@ -214,6 +214,7 @@ def extract_session_changes(
     scope: Literal["all", "latest_turn"] = "all",
     step_index_filter: int | None = None,
     turn_id_filter: int | None = None,
+    max_step_index: int | None = None,
 ) -> SessionChangesResponse:
     """Parse transcript_full.jsonl (fallback transcript.jsonl) into per-file diff summaries."""
     logs_dir = brain_dir / session_id / ".system_generated" / "logs"
@@ -325,6 +326,7 @@ def extract_session_changes(
             )
 
     current_turn_id = 0
+    latest_steps_by_index: dict[int, dict[str, Any]] = {}
     try:
         with open(log_path, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -336,78 +338,107 @@ def extract_session_changes(
                     continue
                 if not isinstance(step_obj, dict):
                     continue
-
                 step_index = int(step_obj.get("step_index", 0) or 0)
-                if step_obj.get("source") == "USER_EXPLICIT" or step_obj.get("type") in ("USER_INPUT", "USER_EXPLICIT"):
-                    current_turn_id = step_index if step_index > 0 else (current_turn_id + 1)
+                if max_step_index is not None and step_index > max_step_index:
+                    continue
+                latest_steps_by_index[step_index] = step_obj
 
-                tool_calls = step_obj.get("tool_calls")
-                if not isinstance(tool_calls, list) or not tool_calls:
+        for step_index in sorted(latest_steps_by_index):
+            step_obj = latest_steps_by_index[step_index]
+            if step_obj.get("source") == "USER_EXPLICIT" or step_obj.get("type") in ("USER_INPUT", "USER_EXPLICIT"):
+                current_turn_id = step_index if step_index > 0 else (current_turn_id + 1)
+
+            tool_calls = step_obj.get("tool_calls")
+            if not isinstance(tool_calls, list) or not tool_calls:
+                continue
+
+            timestamp = str(step_obj.get("created_at", "") or "")
+
+            for tc in tool_calls:
+                if not isinstance(tc, dict):
+                    continue
+                tool_name, args = _extract_tool_args(tc)
+                if tool_name not in _EDIT_TOOLS:
                     continue
 
-                timestamp = str(step_obj.get("created_at", "") or "")
-
-                for tc in tool_calls:
-                    if not isinstance(tc, dict):
+                if tool_name == "edit_file":
+                    raw_p = _unwrap_str(args.get("Path") or args.get("path"))
+                    before = _unwrap_str(args.get("Target") or args.get("target")).replace("\r\n", "\n")
+                    after = _unwrap_str(args.get("Replacement") or args.get("replacement")).replace("\r\n", "\n")
+                    if not raw_p:
                         continue
-                    tool_name, args = _extract_tool_args(tc)
-                    if tool_name not in _EDIT_TOOLS:
+                    norm_k = os.path.normcase(_normalize_display_path(raw_p))
+                    if norm_k in tracked_contents and before and before in tracked_contents[norm_k]:
+                        tracked_contents[norm_k] = tracked_contents[norm_k].replace(before, after, 1)
+                    _queue_edit(current_turn_id, raw_p, tool_name, step_index, timestamp, before, after)
+
+                elif tool_name == "write_file":
+                    raw_p = _unwrap_str(args.get("Path") or args.get("path"))
+                    content = _unwrap_str(args.get("Content") or args.get("content")).replace("\r\n", "\n")
+                    is_append = bool(args.get("Append") if "Append" in args else args.get("append", False))
+                    if not raw_p:
                         continue
+                    norm_k = os.path.normcase(_normalize_display_path(raw_p))
+                    prev = tracked_contents.get(norm_k)
+                    if is_append:
+                        before = ""
+                        tracked_contents[norm_k] = (prev or "") + content
+                        _queue_edit(
+                            current_turn_id,
+                            raw_p,
+                            tool_name,
+                            step_index,
+                            timestamp,
+                            before,
+                            content,
+                            is_new=prev is None,
+                        )
+                    else:
+                        before = prev if prev is not None else ""
+                        tracked_contents[norm_k] = content
+                        _queue_edit(
+                            current_turn_id,
+                            raw_p,
+                            tool_name,
+                            step_index,
+                            timestamp,
+                            before,
+                            content,
+                            is_new=prev is None,
+                        )
 
-                    if tool_name == "edit_file":
-                        raw_p = _unwrap_str(args.get("Path") or args.get("path"))
-                        before = _unwrap_str(args.get("Target") or args.get("target")).replace("\r\n", "\n")
-                        after = _unwrap_str(args.get("Replacement") or args.get("replacement")).replace("\r\n", "\n")
-                        if not raw_p:
-                            continue
-                        norm_k = os.path.normcase(_normalize_display_path(raw_p))
-                        if norm_k in tracked_contents and before and before in tracked_contents[norm_k]:
-                            tracked_contents[norm_k] = tracked_contents[norm_k].replace(before, after, 1)
-                        _queue_edit(current_turn_id, raw_p, tool_name, step_index, timestamp, before, after)
+                elif tool_name == "replace_file_content":
+                    raw_p = _unwrap_str(args.get("TargetFile") or args.get("target_file"))
+                    before = _unwrap_str(args.get("TargetContent") or args.get("target_content")).replace("\r\n", "\n")
+                    after = _unwrap_str(args.get("ReplacementContent") or args.get("replacement_content")).replace("\r\n", "\n")
+                    s_line = args.get("StartLine") or args.get("start_line")
+                    e_line = args.get("EndLine") or args.get("end_line")
+                    if not raw_p:
+                        continue
+                    _queue_edit(
+                        current_turn_id,
+                        raw_p,
+                        tool_name,
+                        step_index,
+                        timestamp,
+                        before,
+                        after,
+                        explicit_start=int(s_line) if isinstance(s_line, int) else None,
+                        explicit_end=int(e_line) if isinstance(e_line, int) else None,
+                    )
 
-                    elif tool_name == "write_file":
-                        raw_p = _unwrap_str(args.get("Path") or args.get("path"))
-                        content = _unwrap_str(args.get("Content") or args.get("content")).replace("\r\n", "\n")
-                        is_append = bool(args.get("Append") if "Append" in args else args.get("append", False))
-                        if not raw_p:
+                elif tool_name == "multi_replace_file_content":
+                    raw_p = _unwrap_str(args.get("TargetFile") or args.get("target_file"))
+                    chunks = args.get("ReplacementChunks") or args.get("replacement_chunks")
+                    if not raw_p or not isinstance(chunks, list):
+                        continue
+                    for chunk in chunks:
+                        if not isinstance(chunk, dict):
                             continue
-                        norm_k = os.path.normcase(_normalize_display_path(raw_p))
-                        prev = tracked_contents.get(norm_k)
-                        if is_append:
-                            before = ""
-                            tracked_contents[norm_k] = (prev or "") + content
-                            _queue_edit(
-                                current_turn_id,
-                                raw_p,
-                                tool_name,
-                                step_index,
-                                timestamp,
-                                before,
-                                content,
-                                is_new=prev is None,
-                            )
-                        else:
-                            before = prev if prev is not None else ""
-                            tracked_contents[norm_k] = content
-                            _queue_edit(
-                                current_turn_id,
-                                raw_p,
-                                tool_name,
-                                step_index,
-                                timestamp,
-                                before,
-                                content,
-                                is_new=prev is None,
-                            )
-
-                    elif tool_name == "replace_file_content":
-                        raw_p = _unwrap_str(args.get("TargetFile") or args.get("target_file"))
-                        before = _unwrap_str(args.get("TargetContent") or args.get("target_content")).replace("\r\n", "\n")
-                        after = _unwrap_str(args.get("ReplacementContent") or args.get("replacement_content")).replace("\r\n", "\n")
-                        s_line = args.get("StartLine") or args.get("start_line")
-                        e_line = args.get("EndLine") or args.get("end_line")
-                        if not raw_p:
-                            continue
+                        before = _unwrap_str(chunk.get("TargetContent") or chunk.get("target_content")).replace("\r\n", "\n")
+                        after = _unwrap_str(chunk.get("ReplacementContent") or chunk.get("replacement_content")).replace("\r\n", "\n")
+                        s_line = chunk.get("StartLine") or chunk.get("start_line")
+                        e_line = chunk.get("EndLine") or chunk.get("end_line")
                         _queue_edit(
                             current_turn_id,
                             raw_p,
@@ -419,30 +450,6 @@ def extract_session_changes(
                             explicit_start=int(s_line) if isinstance(s_line, int) else None,
                             explicit_end=int(e_line) if isinstance(e_line, int) else None,
                         )
-
-                    elif tool_name == "multi_replace_file_content":
-                        raw_p = _unwrap_str(args.get("TargetFile") or args.get("target_file"))
-                        chunks = args.get("ReplacementChunks") or args.get("replacement_chunks")
-                        if not raw_p or not isinstance(chunks, list):
-                            continue
-                        for chunk in chunks:
-                            if not isinstance(chunk, dict):
-                                continue
-                            before = _unwrap_str(chunk.get("TargetContent") or chunk.get("target_content")).replace("\r\n", "\n")
-                            after = _unwrap_str(chunk.get("ReplacementContent") or chunk.get("replacement_content")).replace("\r\n", "\n")
-                            s_line = chunk.get("StartLine") or chunk.get("start_line")
-                            e_line = chunk.get("EndLine") or chunk.get("end_line")
-                            _queue_edit(
-                                current_turn_id,
-                                raw_p,
-                                tool_name,
-                                step_index,
-                                timestamp,
-                                before,
-                                after,
-                                explicit_start=int(s_line) if isinstance(s_line, int) else None,
-                                explicit_end=int(e_line) if isinstance(e_line, int) else None,
-                            )
     except OSError:
         return SessionChangesResponse(session_id=session_id)
 

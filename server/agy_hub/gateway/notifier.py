@@ -199,7 +199,7 @@ class DiscordNotificationMonitor:
         if self._webhook_sender is not None:
             return await self._webhook_sender(url, payload)
         headers = {
-            "User-Agent": "AGYRemoteHub/2.6 (+https://github.com/TetraAcc/agy-mobile)",
+            "User-Agent": "AGYRemoteHub/2.5 (+https://github.com/TetraAcc/TetraSync)",
             "Accept": "application/json",
         }
         try:

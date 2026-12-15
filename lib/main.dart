@@ -5,11 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/platform/desktop_window_service.dart';
 import 'core/platform/platform_bridge.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/theme_provider.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/login_screen.dart';
+import 'features/hub/hub_controller.dart';
+import 'features/hub/portal_capsule_view.dart';
 import 'features/hub/split_workspace_host.dart';
 import 'features/splash/tetra_splash_screen.dart';
 
@@ -32,14 +35,23 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
   VoidCallback? _disposeWebZoom;
   Timer? _zoomToastTimer;
   Timer? _splashHoldTimer;
+  StreamSubscription<void>? _closeReqSub;
   bool _minSplashDone = false;
   bool _showZoomBadge = false;
   int _zoomBadgePercent = 100;
+  bool _closeDialogOpen = false;
+  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
 
   @override
   void initState() {
     super.initState();
-    _splashHoldTimer = Timer(const Duration(milliseconds: 650), () {
+    if (DesktopWindowService.isWindowsDesktop) {
+      unawaited(DesktopWindowService.instance.initialize());
+      _closeReqSub = DesktopWindowService.instance.closeRequests.listen((_) {
+        if (mounted) unawaited(_handleDesktopCloseRequest());
+      });
+    }
+    _splashHoldTimer = Timer(const Duration(milliseconds: 180), () {
       if (mounted) {
         setState(() => _minSplashDone = true);
       }
@@ -62,10 +74,95 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
 
   @override
   void dispose() {
+    _closeReqSub?.cancel();
     _zoomToastTimer?.cancel();
     _splashHoldTimer?.cancel();
     _disposeWebZoom?.call();
     super.dispose();
+  }
+
+  Future<void> _handleDesktopCloseRequest() async {
+    final winSvc = DesktopWindowService.instance;
+    if (winSvc.modeNotifier.value == DesktopWindowMode.capsule) {
+      await winSvc.closeAndExit();
+      return;
+    }
+    final auth = ref.read(authControllerProvider);
+    if (auth.status != AuthStatus.authenticated) {
+      await winSvc.closeAndExit();
+      return;
+    }
+    final action = winSvc.closeActionNotifier.value;
+    if (action == DesktopCloseAction.capsule) {
+      await winSvc.enterCapsuleMode();
+      return;
+    }
+    if (action == DesktopCloseAction.trayExit) {
+      await winSvc.closeAndExit();
+      return;
+    }
+    if (_closeDialogOpen) return;
+    final ctx = _navKey.currentContext;
+    if (ctx == null || !ctx.mounted) {
+      await winSvc.closeAndExit();
+      return;
+    }
+    _closeDialogOpen = true;
+    bool rememberChoice = true;
+    try {
+      final chosen = await showDialog<DesktopCloseAction>(
+        context: ctx,
+        builder: (dCtx) => StatefulBuilder(
+          builder: (_, setLocalState) => AlertDialog(
+            title: const Text('关闭主窗口时', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '托盘守护将继续在后台保持本机节点在线。你可以选择：',
+                  style: TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                CheckboxListTile(
+                  value: rememberChoice,
+                  onChanged: (v) => setLocalState(() => rememberChoice = v == true),
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text('记住我的选择（可在 设置 → 外观与显示 中修改）', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dCtx).pop(),
+                child: const Text('取消'),
+              ),
+              OutlinedButton(
+                onPressed: () => Navigator.of(dCtx).pop(DesktopCloseAction.trayExit),
+                child: const Text('销毁前端仅留托盘'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dCtx).pop(DesktopCloseAction.capsule),
+                child: const Text('收起为传送门小胶囊'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (chosen == null) return;
+      if (rememberChoice) {
+        await winSvc.setCloseAction(chosen);
+      }
+      if (chosen == DesktopCloseAction.capsule) {
+        await winSvc.enterCapsuleMode();
+      } else if (chosen == DesktopCloseAction.trayExit) {
+        await winSvc.closeAndExit();
+      }
+    } finally {
+      _closeDialogOpen = false;
+    }
   }
 
   void _triggerZoomBadge(double scale) {
@@ -113,6 +210,7 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
     );
 
     return MaterialApp(
+      navigatorKey: _navKey,
       title: 'TetraSync',
       debugShowCheckedModeBanner: false,
       themeMode: themeState.themeMode,
@@ -197,6 +295,14 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
       theme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.light,
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
+        hoverColor: Colors.black.withValues(alpha: 0.04),
+        dividerTheme: const DividerThemeData(
+          color: AppColors.lightBorder,
+          thickness: 1.0,
+          space: 1.0,
+        ),
         fontFamily: resolvedFontFamily,
         fontFamilyFallback: effectiveFallbacks,
         textTheme: lightTextTheme,
@@ -212,6 +318,14 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
       darkTheme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
+        hoverColor: Colors.white.withValues(alpha: 0.04),
+        dividerTheme: const DividerThemeData(
+          color: AppColors.darkBorder,
+          thickness: 1.0,
+          space: 1.0,
+        ),
         fontFamily: resolvedFontFamily,
         fontFamilyFallback: effectiveFallbacks,
         textTheme: darkTextTheme,
@@ -227,8 +341,9 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
       home: Builder(
         builder: (context) {
           final animEnabled = themeState.splashAnimationEnabled;
+          final isAuthed = authState.status == AuthStatus.authenticated;
           final showSplash = authState.status == AuthStatus.checking ||
-              (animEnabled && !_minSplashDone);
+              (!isAuthed && animEnabled && !_minSplashDone);
           final Widget screen = showSplash
               ? TetraSplashScreen(
                   key: const ValueKey('tetra_splash'),
@@ -241,9 +356,25 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
                     ),
                   AuthStatus.unauthenticated =>
                     const LoginScreen(key: ValueKey('login_screen')),
-                  AuthStatus.authenticated => SplitWorkspaceHost(
-                      key: ValueKey('home_${authState.user!.username}'),
-                      user: authState.user!,
+                  AuthStatus.authenticated => ValueListenableBuilder<DesktopWindowMode>(
+                      key: ValueKey('auth_mode_${authState.user!.username}'),
+                      valueListenable: DesktopWindowService.instance.modeNotifier,
+                      builder: (_, winMode, __) {
+                        if (winMode == DesktopWindowMode.capsule) {
+                          final currentNodes = ref.watch(
+                            hubControllerProvider.select((s) => s.nodes),
+                          );
+                          return PortalCapsuleView(
+                            key: ValueKey('portal_capsule_${authState.user!.username}'),
+                            user: authState.user!,
+                            initialNodes: currentNodes.isEmpty ? null : currentNodes,
+                          );
+                        }
+                        return SplitWorkspaceHost(
+                          key: ValueKey('home_${authState.user!.username}'),
+                          user: authState.user!,
+                        );
+                      },
                     ),
                 };
 

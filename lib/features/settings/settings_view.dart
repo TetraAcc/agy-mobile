@@ -2,23 +2,28 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/config/app_update_service.dart';
 import '../../core/config/composer_prefs.dart';
 import '../../core/config/widget_prefs.dart';
 import '../../core/network/api_client.dart';
 import '../../core/platform/android_native_bridge.dart';
+import '../../core/platform/desktop_window_service.dart';
 import '../../core/platform/platform_bridge.dart';
+import '../../core/platform/windows_updater.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/theme/font_loader_service.dart';
 import '../../core/theme/theme_provider.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
-import '../auth/auth_controller.dart' show apiClientProvider;
+import '../auth/auth_controller.dart' show apiClientProvider, authControllerProvider;
 import '../hub/download_progress_dialog.dart';
 import '../hub/hub_controller.dart';
+import 'node_pairing_section.dart';
 
 enum SettingsCategory {
   appearance,
@@ -163,6 +168,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   late bool _showMobileDetail;
 
   late final TextEditingController _urlController;
+  late final TextEditingController _directUrlController;
   late String _savedUrl;
   bool _savingUrl = false;
 
@@ -205,7 +211,18 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   String _selectedPowerAction = 'shutdown';
   bool? _ignoringBatteryOpt;
 
+  static const String _prefPortalAutoCopyText = 'tetrasync_portal_auto_copy_text';
+  String _transferInboxDir = '';
+  String _defaultTransferInboxDir = '';
+  bool _transferInboxIsCustom = false;
+  bool _loadingPortalConfig = false;
+  bool _savingPortalConfig = false;
+  bool _autoCopyPortalText = false;
+  int _portalLogCount = 0;
+
   bool get _isAdmin => widget.user.role == 'admin';
+
+  List<_SettingsCategoryMeta> get _visibleCategories => _kSettingsCategories;
 
   @override
   void initState() {
@@ -214,6 +231,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     _showMobileDetail = !widget.isSplitPane && widget.initialCategory != null;
     _savedUrl = widget.currentUrl;
     _urlController = TextEditingController(text: widget.currentUrl);
+    _directUrlController = TextEditingController(
+      text: ref.read(authControllerProvider).serverConfig.directBaseUrl,
+    );
     _minRunController = TextEditingController(text: '15');
     _askDelayController = TextEditingController(text: '10');
     _appVersion = widget.currentAppVersion;
@@ -235,6 +255,97 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     if (_isAdmin) {
       _loadAdminUsers();
     }
+    if (DesktopWindowService.isWindowsDesktop) {
+      _defaultTransferInboxDir = DesktopWindowService.instance.defaultTransferInboxDir();
+      _transferInboxDir = _defaultTransferInboxDir;
+      unawaited(_loadPortalSettings());
+    }
+  }
+
+  String _resolveLocalPortalNodeId() {
+    final hubState = ref.read(hubControllerProvider);
+    for (final n in hubState.nodes) {
+      if (n.isLocal) return n.id;
+    }
+    for (final n in _adminNodes) {
+      if (n.isLocal) return n.id;
+    }
+    for (final n in hubState.nodes) {
+      if (n.id == 'windows') return n.id;
+    }
+    return hubState.selectedNodeId;
+  }
+
+  Future<void> _loadPortalSettings() async {
+    if (!DesktopWindowService.isWindowsDesktop) return;
+    setState(() => _loadingPortalConfig = true);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final autoCopy = prefs.getBool(_prefPortalAutoCopyText) ?? false;
+      final nodeId = _resolveLocalPortalNodeId();
+      Map<String, dynamic>? cfg;
+      if (nodeId.isNotEmpty) {
+        try {
+          cfg = await ref.read(apiClientProvider).getPortalConfig(nodeId);
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() {
+        _autoCopyPortalText = autoCopy;
+        if (cfg != null) {
+          final cur = cfg['transfer_inbox_dir']?.toString().trim() ?? '';
+          final def = cfg['default_transfer_inbox_dir']?.toString().trim() ?? '';
+          if (def.isNotEmpty) _defaultTransferInboxDir = def;
+          if (cur.isNotEmpty) _transferInboxDir = cur;
+          _transferInboxIsCustom = cfg['is_custom'] == true;
+          _portalLogCount = (cfg['log_count'] as num?)?.toInt() ?? 0;
+        }
+        _loadingPortalConfig = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingPortalConfig = false);
+    }
+  }
+
+  Future<void> _setAutoCopyPortalText(bool value) async {
+    setState(() => _autoCopyPortalText = value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefPortalAutoCopyText, value);
+    } catch (_) {}
+  }
+
+  Future<void> _updateTransferInboxDir(String newDir) async {
+    if (_savingPortalConfig) return;
+    final nodeId = _resolveLocalPortalNodeId();
+    if (nodeId.isEmpty) {
+      AppTopToast.show(context, '请先连接本机节点后再修改目录', isError: true);
+      return;
+    }
+    setState(() => _savingPortalConfig = true);
+    try {
+      final cfg = await ref.read(apiClientProvider).updatePortalConfig(
+            nodeId,
+            transferInboxDir: newDir,
+          );
+      if (!mounted) return;
+      setState(() {
+        _transferInboxDir = cfg['transfer_inbox_dir']?.toString().trim() ?? _defaultTransferInboxDir;
+        _defaultTransferInboxDir =
+            cfg['default_transfer_inbox_dir']?.toString().trim() ?? _defaultTransferInboxDir;
+        _transferInboxIsCustom = cfg['is_custom'] == true;
+        _portalLogCount = (cfg['log_count'] as num?)?.toInt() ?? _portalLogCount;
+        _savingPortalConfig = false;
+      });
+      AppTopToast.show(
+        context,
+        newDir.trim().isEmpty ? '已恢复默认文件接收目录' : '默认接收目录已更新并即时生效',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _savingPortalConfig = false);
+      AppTopToast.show(context, '更新接收目录失败: $e', isError: true);
+    }
   }
 
   Future<void> _preloadWidgetFonts() async {
@@ -249,6 +360,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   @override
   void dispose() {
     _urlController.dispose();
+    _directUrlController.dispose();
     _minRunController.dispose();
     _askDelayController.dispose();
     super.dispose();
@@ -258,7 +370,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final ver = await AppUpdateService.resolveCurrentVersion();
     if (!mounted) return;
     setState(() => _appVersion = ver);
-    if (_latestRelease == null || _latestRelease!.isApkUrlExpiredOrExpiring()) {
+    if (AppUpdateService.isSelfUpdateSupported &&
+        (_latestRelease == null || _latestRelease!.isPlatformDownloadUrlExpiredOrExpiring())) {
       await _checkAppUpdate(force: false);
     }
   }
@@ -324,11 +437,17 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
   Future<void> _downloadAndInstallApk(AppReleaseInfo release) async {
     if (_installingApk) return;
+    final isWin = WindowsUpdater.isWindowsNative;
     if (_downloadedApkPath != null) {
-      await _triggerInstallApk(_downloadedApkPath!, release);
+      if (isWin) {
+        await _triggerInstallWindows(_downloadedApkPath!, release);
+      } else {
+        await _triggerInstallApk(_downloadedApkPath!, release);
+      }
       return;
     }
-    if (release.apkUrl.trim().isEmpty) {
+    final initialUrl = isWin ? release.windowsUrl.trim() : release.apkUrl.trim();
+    if (initialUrl.isEmpty) {
       await PlatformBridge.openExternalUrl(release.htmlUrl);
       return;
     }
@@ -338,10 +457,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     });
     try {
       var activeRelease = release;
-      if (activeRelease.isApkUrlExpiredOrExpiring()) {
+      if (activeRelease.isPlatformDownloadUrlExpiredOrExpiring()) {
         final refreshed = await _refreshSignedReleaseSilently(force: false);
         if (!mounted) return;
-        if (refreshed != null && refreshed.apkUrl.trim().isNotEmpty) {
+        final refreshedUrl = isWin ? (refreshed?.windowsUrl.trim() ?? '') : (refreshed?.apkUrl.trim() ?? '');
+        if (refreshed != null && refreshedUrl.isNotEmpty) {
           activeRelease = refreshed;
         }
       }
@@ -352,16 +472,25 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         return runWithDownloadProgressDialog<({String? path, String? error, bool cancelled})>(
           context: context,
           autoOpen: false,
-          titleOverride: '正在下载新版安装包...',
+          titleOverride: isWin ? '正在下载 Windows 更新包...' : '正在下载新版安装包...',
           formatBytes: _formatApkSize,
-          task: (onProgress, cancelToken) => AppUpdateService.downloadApkToCache(
-            apkUrl: target.apkUrl,
-            filename: target.apkName.isNotEmpty
-                ? target.apkName
-                : 'tetrasync-v${target.latestVersion}.apk',
-            onProgress: onProgress,
-            cancelToken: cancelToken,
-          ),
+          task: (onProgress, cancelToken) => isWin
+              ? AppUpdateService.downloadWindowsZipToTemp(
+                  windowsUrl: target.windowsUrl,
+                  filename: target.windowsName.isNotEmpty
+                      ? target.windowsName
+                      : 'tetrasync-windows-x64-v${target.latestVersion}.zip',
+                  onProgress: onProgress,
+                  cancelToken: cancelToken,
+                )
+              : AppUpdateService.downloadApkToCache(
+                  apkUrl: target.apkUrl,
+                  filename: target.apkName.isNotEmpty
+                      ? target.apkName
+                      : 'tetrasync-v${target.latestVersion}.apk',
+                  onProgress: onProgress,
+                  cancelToken: cancelToken,
+                ),
         );
       }
 
@@ -374,9 +503,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           (dl.error?.contains('403') ?? false)) {
         final refreshed = await _refreshSignedReleaseSilently(force: true);
         if (!mounted) return;
-        if (refreshed != null &&
-            refreshed.apkUrl.trim().isNotEmpty &&
-            refreshed.apkUrl != activeRelease.apkUrl) {
+        final newUrl = isWin ? (refreshed?.windowsUrl.trim() ?? '') : (refreshed?.apkUrl.trim() ?? '');
+        final oldUrl = isWin ? activeRelease.windowsUrl.trim() : activeRelease.apkUrl.trim();
+        if (refreshed != null && newUrl.isNotEmpty && newUrl != oldUrl) {
           activeRelease = refreshed;
           dl = await runDownload(activeRelease);
           if (!mounted) return;
@@ -391,12 +520,28 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         return;
       }
       _downloadedApkPath = dl.path;
-      await _triggerInstallApk(dl.path!, activeRelease);
+      if (isWin) {
+        await _triggerInstallWindows(dl.path!, activeRelease);
+      } else {
+        await _triggerInstallApk(dl.path!, activeRelease);
+      }
     } finally {
       if (mounted) {
         setState(() => _installingApk = false);
       }
     }
+  }
+
+  Future<void> _triggerInstallWindows(String zipPath, AppReleaseInfo release) async {
+    final res = await WindowsUpdater.applyZipUpdateAndRestart(zipPath);
+    if (!mounted) return;
+    if (res.ok) {
+      AppTopToast.show(context, '已启动自动更新，应用将关闭并在替换完成后自动重启');
+      return;
+    }
+    setState(() {
+      _appUpdateError = res.error ?? '启动自动更新失败，可点击「浏览器下载」手动覆盖';
+    });
   }
 
   Future<void> _triggerInstallApk(String apkPath, AppReleaseInfo release) async {
@@ -855,6 +1000,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     setState(() => _savingUrl = true);
     try {
       await widget.onSaveUrl(next);
+      await ref.read(authControllerProvider.notifier).updateServerUrl(
+            next,
+            directUrl: _directUrlController.text.trim(),
+          );
       if (!mounted) return;
       setState(() {
         _savedUrl = next;
@@ -985,7 +1134,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 Expanded(
                   child: ListView(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    children: _kSettingsCategories.map((meta) {
+                    children: _visibleCategories.map((meta) {
                       final active = _selectedCategory == meta.category;
                       final showDot = meta.category == SettingsCategory.account && hasUpdate;
                       return Padding(
@@ -1161,10 +1310,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               )
             : ListView.separated(
                 padding: const EdgeInsets.all(14),
-                itemCount: _kSettingsCategories.length,
+                itemCount: _visibleCategories.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 8),
                 itemBuilder: (_, idx) {
-                  final meta = _kSettingsCategories[idx];
+                  final meta = _visibleCategories[idx];
                   final summary = _categorySummary(
                     meta.category,
                     isDark: isDark,
@@ -1356,6 +1505,38 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             ],
           ),
         ),
+        if (DesktopWindowService.isWindowsDesktop) ...[
+          const SizedBox(height: 14),
+          ValueListenableBuilder<DesktopCloseAction>(
+            valueListenable: DesktopWindowService.instance.closeActionNotifier,
+            builder: (_, closeAction, __) => _buildSegmented(
+              title: '关闭主窗口时',
+              subtitle: switch (closeAction) {
+                DesktopCloseAction.capsule => '收起为可拖动传送门小胶囊（保留托盘与节点）',
+                DesktopCloseAction.trayExit => '彻底退出前端释放内存（仅留托盘守护本机节点）',
+                DesktopCloseAction.ask => '每次点击右上角关闭时弹出选择',
+              },
+              options: const [
+                (id: 'capsule', label: '传送门小胶囊'),
+                (id: 'trayExit', label: '仅留托盘'),
+                (id: 'ask', label: '每次询问'),
+              ],
+              selectedId: closeAction.name,
+              onSelected: (id) {
+                final next = switch (id) {
+                  'capsule' => DesktopCloseAction.capsule,
+                  'trayExit' => DesktopCloseAction.trayExit,
+                  _ => DesktopCloseAction.ask,
+                };
+                unawaited(DesktopWindowService.instance.setCloseAction(next));
+              },
+              isDark: isDark,
+              primary: primary,
+            ),
+          ),
+          const SizedBox(height: 16),
+          _buildPortalSettingsCard(isDark, primary),
+        ],
         const SizedBox(height: 18),
         Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
         const SizedBox(height: 14),
@@ -2002,6 +2183,20 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_isAdmin) ...[
+          NodePairingSection(
+            api: ref.read(apiClientProvider),
+            gatewayBaseUrl: _savedUrl,
+            isDark: isDark,
+            onNodePaired: () {
+              unawaited(_loadAdminNodes());
+              unawaited(ref.read(hubControllerProvider.notifier).refreshNodes());
+            },
+          ),
+          const SizedBox(height: 18),
+          Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
+          const SizedBox(height: 14),
+        ],
         _buildNodePowerSection(isDark, primary),
         const SizedBox(height: 18),
         Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
@@ -2443,9 +2638,23 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _directUrlController,
+            keyboardType: TextInputType.url,
+            style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontSize: 13),
+            decoration: InputDecoration(
+              hintText: 'http://192.168.1.10:8768 或 Tailscale 直连地址（可选）',
+              hintStyle: TextStyle(color: isDark ? Colors.white24 : Colors.black26, fontSize: 12),
+              filled: true,
+              fillColor: isDark ? const Color(0xFF111113) : const Color(0xFFF4F4F5),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+          ),
           const SizedBox(height: 4),
           Text(
-            '修改网关地址后将在下次重连生效。',
+            '修改网关地址后将在下次重连生效；若填写直连地址，启动时将优先极速并发探测内网/Tailnet 链路。',
             style: TextStyle(fontSize: 11, color: isDark ? Colors.white38 : Colors.black45),
           ),
         ],
@@ -2819,7 +3028,15 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   Widget _buildAppUpdateSection(bool isDark, Color primary) {
     final release = _latestRelease;
     final hasUpdate = release != null && isAppUpdateAvailable(_appVersion, release.latestVersion);
-    final sizeText = release != null ? _formatApkSize(release.apkSize) : '';
+    final isWin = WindowsUpdater.isWindowsNative;
+    final canSelfUpdate = AppUpdateService.isSelfUpdateSupported;
+    final pkgSize = release != null ? (isWin ? release.windowsSize : release.apkSize) : 0;
+    final sizeText = _formatApkSize(pkgSize);
+    final browserUrl = release == null
+        ? ''
+        : (isWin
+            ? (release.windowsUrl.isNotEmpty ? release.windowsUrl : release.htmlUrl)
+            : (release.apkUrl.isNotEmpty ? release.apkUrl : release.htmlUrl));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2831,7 +3048,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
             ),
             const Spacer(),
-            if (AndroidNativeBridge.isAndroidNative)
+            if (canSelfUpdate)
               TextButton(
                 onPressed: _checkingAppUpdate ? null : () => _checkAppUpdate(force: true),
                 style: TextButton.styleFrom(
@@ -2857,7 +3074,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 color: isDark ? Colors.white70 : Colors.black87,
               ),
             ),
-            if (AndroidNativeBridge.isAndroidNative &&
+            if (canSelfUpdate &&
                 _appUpdateChecked &&
                 !hasUpdate &&
                 _appUpdateError == null) ...[
@@ -2880,7 +3097,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             ],
           ],
         ),
-        if (AndroidNativeBridge.isAndroidNative && hasUpdate) ...[
+        if (canSelfUpdate && hasUpdate) ...[
           const SizedBox(height: 8),
           Container(
             width: double.infinity,
@@ -2936,7 +3153,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                         size: 14,
                       ),
                       label: Text(
-                        _downloadedApkPath != null ? '立即安装' : '下载并安装',
+                        isWin
+                            ? (_downloadedApkPath != null ? '立即更新并重启' : '下载并更新')
+                            : (_downloadedApkPath != null ? '立即安装' : '下载并安装'),
                         style: const TextStyle(fontSize: 11.5),
                       ),
                       style: FilledButton.styleFrom(
@@ -2945,11 +3164,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
                     ),
-                    if (release.htmlUrl.isNotEmpty)
+                    if (browserUrl.isNotEmpty)
                       OutlinedButton(
-                        onPressed: () => PlatformBridge.openExternalUrl(
-                          release.apkUrl.isNotEmpty ? release.apkUrl : release.htmlUrl,
-                        ),
+                        onPressed: () => PlatformBridge.openExternalUrl(browserUrl),
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                           minimumSize: Size.zero,
@@ -3248,6 +3465,565 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildPortalSettingsCard(bool isDark, Color primary) {
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final cardBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final displayDir = _transferInboxDir.trim().isNotEmpty
+        ? _transferInboxDir.trim()
+        : (_defaultTransferInboxDir.trim().isNotEmpty
+            ? _defaultTransferInboxDir.trim()
+            : DesktopWindowService.instance.defaultTransferInboxDir());
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.swap_horiz_rounded, size: 16, color: primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '传送门与跨节点文件接收',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: textPrimary,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: (_transferInboxIsCustom ? primary : AppColors.statusGreen(isDark))
+                      .withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  _transferInboxIsCustom ? '已自定义' : '默认目录',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: _transferInboxIsCustom ? primary : AppColors.statusGreen(isDark),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '其他节点拖入传送门发送过来的文件将自动保存在此目录（默认 Downloads\\TetraSync）：',
+            style: TextStyle(fontSize: 11.5, color: textSecondary),
+          ),
+          const SizedBox(height: 8),
+          InkWell(
+            onTap: displayDir.isEmpty
+                ? null
+                : () {
+                    unawaited(Clipboard.setData(ClipboardData(text: displayDir)));
+                    AppTopToast.show(context, '已复制接收目录路径');
+                  },
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: isDark ? AppColors.darkBg : Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: borderColor, width: 1),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      displayDir.isNotEmpty ? displayDir : '未检测到本地目录',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontFamily: AppFonts.codeFontFamily,
+                        fontFamilyFallback: AppFonts.codeFallbacks,
+                        color: textPrimary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(Icons.copy_rounded, size: 14, color: textSecondary),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              FilledButton.tonalIcon(
+                key: const ValueKey('settings_open_transfer_dir_btn'),
+                onPressed: displayDir.isEmpty
+                    ? null
+                    : () => unawaited(DesktopWindowService.instance.openFolderInExplorer(displayDir)),
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                ),
+                icon: const Icon(Icons.folder_open_rounded, size: 15),
+                label: const Text('打开文件夹', style: TextStyle(fontSize: 12)),
+              ),
+              OutlinedButton.icon(
+                key: const ValueKey('settings_change_transfer_dir_btn'),
+                onPressed: (_savingPortalConfig || _loadingPortalConfig)
+                    ? null
+                    : () async {
+                        final picked = await DesktopWindowService.instance.pickLocalDirectory(
+                          initialDirectory: displayDir,
+                        );
+                        if (picked != null && picked.trim().isNotEmpty) {
+                          await _updateTransferInboxDir(picked.trim());
+                        }
+                      },
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                ),
+                icon: _savingPortalConfig
+                    ? const SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: CircularProgressIndicator(strokeWidth: 1.8),
+                      )
+                    : const Icon(Icons.drive_file_move_outlined, size: 15),
+                label: const Text('更改目录', style: TextStyle(fontSize: 12)),
+              ),
+              if (_transferInboxIsCustom)
+                TextButton(
+                  key: const ValueKey('settings_reset_transfer_dir_btn'),
+                  onPressed: _savingPortalConfig ? null : () => unawaited(_updateTransferInboxDir('')),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  ),
+                  child: const Text('恢复默认', style: TextStyle(fontSize: 12)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Divider(color: borderColor, height: 1),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '收到跨节点文字自动写入剪贴板',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: textPrimary),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '开启后，其他节点发来文字时可直接 Ctrl+V 粘贴',
+                      style: TextStyle(fontSize: 11, color: textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              Switch.adaptive(
+                value: _autoCopyPortalText,
+                activeTrackColor: primary,
+                onChanged: (v) => unawaited(_setAutoCopyPortalText(v)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Divider(color: borderColor, height: 1),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '跨节点传送日志',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: textPrimary),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '共 $_portalLogCount 条收发记录（重启保留，最多保留 200 条）',
+                      style: TextStyle(fontSize: 11, color: textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              OutlinedButton.icon(
+                key: const ValueKey('settings_view_transfer_log_btn'),
+                onPressed: () => unawaited(_showPortalTransferLogDialog(isDark, primary)),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                ),
+                icon: const Icon(Icons.history_rounded, size: 15),
+                label: const Text('查看传送日志', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatPortalLogTime(dynamic rawTs) {
+    final sec = (rawTs as num?)?.toDouble() ?? 0.0;
+    if (sec <= 0) return '';
+    final dt = DateTime.fromMillisecondsSinceEpoch((sec * 1000).round());
+    final mm = dt.month.toString().padLeft(2, '0');
+    final dd = dt.day.toString().padLeft(2, '0');
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final min = dt.minute.toString().padLeft(2, '0');
+    return '$mm-$dd $hh:$min';
+  }
+
+  String _formatPortalBytes(int bytes) {
+    if (bytes < 1024) return '${bytes}B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)}KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)}MB';
+  }
+
+  Future<void> _showPortalTransferLogDialog(bool isDark, Color primary) async {
+    final nodeId = _resolveLocalPortalNodeId();
+    if (nodeId.isEmpty) {
+      AppTopToast.show(context, '请先连接本机节点后再查看日志', isError: true);
+      return;
+    }
+
+    String directionFilter = '';
+    bool loading = true;
+    String error = '';
+    List<Map<String, dynamic>> items = const [];
+    String inboxDir = _transferInboxDir;
+    bool initialized = false;
+
+    Future<void> reload(StateSetter setLocalState) async {
+      setLocalState(() {
+        loading = true;
+        error = '';
+      });
+      try {
+        final data = await ref.read(apiClientProvider).getPortalInbox(
+              nodeId,
+              limit: 200,
+              direction: directionFilter,
+            );
+        final list = (data['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        final dir = data['transfer_inbox_dir']?.toString().trim() ?? '';
+        setLocalState(() {
+          items = list;
+          if (dir.isNotEmpty) inboxDir = dir;
+          loading = false;
+        });
+        if (mounted && directionFilter.isEmpty) {
+          setState(() => _portalLogCount = list.length);
+        }
+      } catch (e) {
+        setLocalState(() {
+          loading = false;
+          error = '加载日志失败: $e';
+        });
+      }
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocalState) {
+          if (!initialized) {
+            initialized = true;
+            unawaited(reload(setLocalState));
+          }
+          final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+          final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+          final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+
+          return Dialog(
+            backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            child: SizedBox(
+              width: 620,
+              height: 500,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 10, 8),
+                    child: Row(
+                      children: [
+                        Icon(Icons.history_rounded, size: 18, color: primary),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '跨节点传送日志',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: textPrimary,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: inboxDir.isEmpty
+                              ? null
+                              : () => unawaited(DesktopWindowService.instance.openFolderInExplorer(inboxDir)),
+                          icon: const Icon(Icons.folder_open_rounded, size: 15),
+                          label: const Text('打开接收目录', style: TextStyle(fontSize: 12)),
+                        ),
+                        IconButton(
+                          tooltip: '刷新',
+                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                          onPressed: loading ? null : () => unawaited(reload(setLocalState)),
+                        ),
+                        IconButton(
+                          tooltip: '清空历史记录',
+                          icon: Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.statusRed(isDark)),
+                          onPressed: items.isEmpty
+                              ? null
+                              : () async {
+                                  final confirmed = await showDialog<bool>(
+                                    context: ctx,
+                                    builder: (confirmCtx) => AlertDialog(
+                                      title: const Text('清空传送日志？', style: TextStyle(fontSize: 15)),
+                                      content: const Text('仅清空历史记录，不会删除已接收的本地文件。'),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () => Navigator.of(confirmCtx).pop(false),
+                                          child: const Text('取消'),
+                                        ),
+                                        FilledButton(
+                                          onPressed: () => Navigator.of(confirmCtx).pop(true),
+                                          child: const Text('清空'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirmed == true) {
+                                    await ref.read(apiClientProvider).clearPortalHistory(nodeId);
+                                    await reload(setLocalState);
+                                  }
+                                },
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () => Navigator.of(ctx).pop(),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Row(
+                      children: [
+                        for (final opt in const [
+                          (id: '', label: '全部'),
+                          (id: 'received', label: '收到'),
+                          (id: 'sent', label: '发出'),
+                        ]) ...[
+                          ChoiceChip(
+                            label: Text(opt.label, style: const TextStyle(fontSize: 11.5)),
+                            selected: directionFilter == opt.id,
+                            onSelected: (_) {
+                              setLocalState(() => directionFilter = opt.id);
+                              unawaited(reload(setLocalState));
+                            },
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                      ],
+                    ),
+                  ),
+                  Divider(color: borderColor, height: 1),
+                  Expanded(
+                    child: loading
+                        ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                        : error.isNotEmpty
+                            ? Center(
+                                child: Text(
+                                  error,
+                                  style: TextStyle(fontSize: 12.5, color: AppColors.statusRed(isDark)),
+                                ),
+                              )
+                            : items.isEmpty
+                                ? Center(
+                                    child: Text(
+                                      '暂无跨节点传送记录',
+                                      style: TextStyle(fontSize: 13, color: textSecondary),
+                                    ),
+                                  )
+                                : ListView.separated(
+                                    padding: const EdgeInsets.all(12),
+                                    itemCount: items.length,
+                                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                                    itemBuilder: (_, idx) {
+                                      final it = items[idx];
+                                      final isSent = it['direction'] == 'sent';
+                                      final isFile = it['kind'] == 'file';
+                                      final isErr = it['status'] == 'error';
+                                      final errMsg = it['error']?.toString().trim() ?? '';
+                                      final badgeColor = isErr
+                                          ? AppColors.statusRed(isDark)
+                                          : (isFile
+                                              ? AppColors.statusGreen(isDark)
+                                              : AppColors.statusAmber(isDark));
+                                      final dirColor = isErr
+                                          ? AppColors.statusRed(isDark)
+                                          : (isSent ? primary : AppColors.statusGreen(isDark));
+                                      final peer = isSent
+                                          ? (it['to_node']?.toString().trim() ?? '')
+                                          : (it['from_node']?.toString().trim() ?? '');
+                                      final sizeVal = (it['size'] as num?)?.toInt() ?? 0;
+                                      final timeStr = _formatPortalLogTime(it['created_at']);
+                                      final title = it['title']?.toString().trim() ?? '';
+                                      final content = it['content']?.toString() ?? '';
+                                      final filePath = it['file_path']?.toString() ?? '';
+                                      final absPath = it['abs_path']?.toString() ?? '';
+                                      final detailText = isFile
+                                          ? (absPath.isNotEmpty ? absPath : (title.isNotEmpty ? title : filePath))
+                                          : content;
+
+                                      return Container(
+                                        padding: const EdgeInsets.all(10),
+                                        decoration: BoxDecoration(
+                                          color: isDark ? AppColors.darkSurface : Colors.white,
+                                          borderRadius: BorderRadius.circular(10),
+                                          border: Border.all(
+                                            color: isErr
+                                                ? AppColors.statusRed(isDark).withValues(alpha: 0.45)
+                                                : borderColor,
+                                            width: 1,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: dirColor.withValues(alpha: 0.14),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                isErr ? '✕ 失败' : (isSent ? '↑ 发出' : '↓ 收到'),
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: dirColor,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Row(
+                                                    children: [
+                                                      Text(
+                                                        isFile ? 'FILE' : 'TEXT',
+                                                        style: TextStyle(
+                                                          fontSize: 10.5,
+                                                          fontWeight: FontWeight.w700,
+                                                          color: badgeColor,
+                                                        ),
+                                                      ),
+                                                      if (peer.isNotEmpty) ...[
+                                                        const SizedBox(width: 6),
+                                                        Text(
+                                                          isSent ? '→ $peer' : '← $peer',
+                                                          style: TextStyle(fontSize: 11.5, color: textPrimary),
+                                                        ),
+                                                      ],
+                                                      const Spacer(),
+                                                      Text(
+                                                        '${_formatPortalBytes(sizeVal)} · $timeStr',
+                                                        style: TextStyle(
+                                                          fontSize: 11,
+                                                          color: textSecondary,
+                                                          fontFeatures: const [FontFeature.tabularFigures()],
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  const SizedBox(height: 4),
+                                                  Text(
+                                                    detailText,
+                                                    maxLines: 2,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      fontFamily: AppFonts.codeFontFamily,
+                                                      fontFamilyFallback: AppFonts.codeFallbacks,
+                                                      color: textPrimary,
+                                                    ),
+                                                  ),
+                                                  if (isErr && errMsg.isNotEmpty) ...[
+                                                    const SizedBox(height: 3),
+                                                    Text(
+                                                      '原因: $errMsg',
+                                                      maxLines: 2,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        color: AppColors.statusRed(isDark),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            OutlinedButton(
+                                              onPressed: () {
+                                                if (isFile) {
+                                                  if (absPath.isNotEmpty) {
+                                                    unawaited(DesktopWindowService.instance.revealInExplorer(absPath));
+                                                  } else if (inboxDir.isNotEmpty) {
+                                                    unawaited(DesktopWindowService.instance.openFolderInExplorer(inboxDir));
+                                                  }
+                                                } else {
+                                                  unawaited(Clipboard.setData(ClipboardData(text: content)));
+                                                  AppTopToast.show(context, '已复制文字内容');
+                                                }
+                                              },
+                                              style: OutlinedButton.styleFrom(
+                                                visualDensity: VisualDensity.compact,
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                              ),
+                                              child: Text(isFile ? '定位文件' : '复制文字', style: const TextStyle(fontSize: 11)),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 }

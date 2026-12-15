@@ -52,7 +52,7 @@ class TestSessionSearchAndIncludeStep(unittest.TestCase):
                         "source": "USER_EXPLICIT",
                         "msg_type": "USER_INPUT",
                         "status": "DONE",
-                        "content": "<USER_REQUEST>\n请排查定时任务自动同步异常\n</USER_REQUEST>",
+                        "content": "<USER_REQUEST>\n请排查山形大学 WebClass 定时同步\n</USER_REQUEST>",
                         "timestamp": "2026-12-07T10:00:00Z",
                     },
                     {
@@ -74,7 +74,7 @@ class TestSessionSearchAndIncludeStep(unittest.TestCase):
                         "source": "USER_EXPLICIT",
                         "msg_type": "USER_INPUT",
                         "status": "DONE",
-                        "content": "旧会话里的定时任务配置备忘",
+                        "content": "旧会话里的山形大学密码备忘",
                         "timestamp": "2026-12-06T09:00:00Z",
                     },
                 ],
@@ -84,12 +84,12 @@ class TestSessionSearchAndIncludeStep(unittest.TestCase):
                 patch.object(provider, "_query_raw_conversation_rows_sync", return_value=None),
                 patch.object(provider, "_compute_effective_archived_ids", return_value={"sess-archived"}),
             ):
-                res_no_arch = provider._search_sessions_sync("定时任务", include_archived=False)
+                res_no_arch = provider._search_sessions_sync("山形大学", include_archived=False)
                 self.assertEqual([h.session_id for h in res_no_arch.hits], ["sess-alpha"])
                 self.assertEqual(res_no_arch.hits[0].step_index, 0)
-                self.assertIn("自动同步", res_no_arch.hits[0].snippet)
+                self.assertIn("WebClass", res_no_arch.hits[0].snippet)
 
-                res_with_arch = provider._search_sessions_sync("定时任务", include_archived=True)
+                res_with_arch = provider._search_sessions_sync("山形大学", include_archived=True)
                 self.assertEqual({h.session_id for h in res_with_arch.hits}, {"sess-alpha", "sess-archived"})
 
                 res_single = provider._search_sessions_sync("ntfy", session_id="sess-alpha")

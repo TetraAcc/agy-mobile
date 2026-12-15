@@ -23,7 +23,13 @@ from agy_hub.agent.auth import (
     verify_ws_gateway_signature,
 )
 from agy_hub.agent.automations import AutomationError, AutomationStore
-from agy_hub.agent.config import AgentConfig, resolve_engine, resolve_host_os
+from agy_hub.agent.config import (
+    AgentConfig,
+    default_transfer_inbox_dir,
+    resolve_engine,
+    resolve_host_os,
+    resolve_transfer_inbox_dir,
+)
 from agy_hub.agent.message_queue import SessionMessageQueueManager
 from agy_hub.agent.power import NodePowerManager
 from agy_hub.agent.providers.base import BaseEngineProvider, InvalidSessionIdError
@@ -77,6 +83,13 @@ from agy_hub.common.schemas import (
     PendingApprovalsResponse,
     PinSessionRequest,
     PinSessionResponse,
+    PortalConfigResponse,
+    PortalConfigUpdateRequest,
+    PortalInboxItem,
+    PortalInboxReadRequest,
+    PortalInboxResponse,
+    PortalInboxSendTextRequest,
+    PortalLogRecordRequest,
     QueuePauseRequest,
     QuotaResponse,
     RemoteOAuthCompleteRequest,
@@ -126,6 +139,7 @@ def create_agent_app(
     updater: NodeSelfUpdater | None = None,
     power_manager: NodePowerManager | None = None,
     automation_store: AutomationStore | None = None,
+    config_path: Path | None = None,
 ) -> FastAPI:
     root_registry = registry or RootRegistry()
     engine_provider = provider or _build_default_provider(config, root_registry)
@@ -143,9 +157,14 @@ def create_agent_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         queue_manager.start()
+        auto_ide_task = asyncio.create_task(
+            engine_provider.ensure_engine_started(wait_ready=False, reason="agent_startup")
+        )
         try:
             yield
         finally:
+            if not auto_ide_task.done():
+                auto_ide_task.cancel()
             await node_power_manager.shutdown()
             await terminal_manager.close_all()
             await queue_manager.shutdown()
@@ -162,20 +181,81 @@ def create_agent_app(
     app.state.power_manager = node_power_manager
     app.state.terminal_manager = terminal_manager
     app.state.automation_store = store_automations
+    portal_inbox: list[PortalInboxItem] = []
+
+    current_inbox_dir = resolve_transfer_inbox_dir(config)
+    try:
+        root_registry.register_root("transfer_inbox", current_inbox_dir, name="跨节点接收目录", readonly=False)
+    except SandboxError:
+        current_inbox_dir = default_transfer_inbox_dir()
+        root_registry.register_root("transfer_inbox", current_inbox_dir, name="跨节点接收目录", readonly=False)
+
+    portal_state: dict[str, Any] = {
+        "inbox_dir": current_inbox_dir,
+        "is_custom": bool((config.transfer_inbox_dir or "").strip()),
+    }
+
+    history_file = (
+        Path(os.path.expanduser(config.portal_history_file)).resolve()
+        if (config.portal_history_file or "").strip()
+        else (engine_provider.brain_dir / ".tetrasync_portal_history.json").resolve()
+    )
+
+    if history_file.is_file():
+        try:
+            raw_hist = json.loads(history_file.read_text(encoding="utf-8"))
+            if isinstance(raw_hist, list):
+                for entry in raw_hist[:200]:
+                    try:
+                        portal_inbox.append(PortalInboxItem.model_validate(entry))
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
+    def _persist_portal_history() -> None:
+        try:
+            history_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp_hist = history_file.with_suffix(".tmp")
+            payload = [it.model_dump() for it in portal_inbox[:200]]
+            tmp_hist.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp_hist, history_file)
+        except Exception:
+            pass
+
+    def _append_portal_inbox(item: PortalInboxItem) -> None:
+        portal_inbox.insert(0, item)
+        if len(portal_inbox) > 200:
+            del portal_inbox[200:]
+        _persist_portal_history()
+
+    def _portal_unread_summary() -> tuple[int, str]:
+        unread = [it for it in portal_inbox if it.direction == "received" and not it.read]
+        if not unread:
+            return 0, "none"
+        return len(unread), unread[0].kind
 
     @app.get("/internal/health")
     async def internal_health() -> dict[str, Any]:
+        import socket
+        from agy_hub.agent.pair_cli import detect_preferred_advertise_ip
+
         engine_alive, engine_status, engine_message = await engine_provider.get_engine_health_detail()
+        unread_count, unread_kind = _portal_unread_summary()
         return {
             "status": "healthy",
             "version": __version__,
             "platform": engine_provider.platform_name,
             "engine": engine_provider.engine_type,
             "os": resolve_host_os(),
+            "hostname": socket.gethostname(),
+            "advertise_ip": detect_preferred_advertise_ip(),
             "engine_alive": engine_alive,
             "engine_status": engine_status,
             "engine_message": engine_message,
             "terminal_elevated_available": is_windows_process_elevated(),
+            "portal_unread_count": unread_count,
+            "portal_unread_kind": unread_kind,
             "time": time.time(),
         }
 
@@ -294,16 +374,20 @@ def create_agent_app(
             clean_sid = engine_provider.validate_session_id(sid)
         except InvalidSessionIdError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-        return await asyncio.to_thread(
-            extract_session_changes,
-            engine_provider.brain_dir,
-            clean_sid,
-            include_hunks=include_hunks,
-            file_path_filter=file_path,
-            scope=scope,
-            step_index_filter=step_index,
-            turn_id_filter=turn_id,
-        )
+        def _load_changes() -> SessionChangesResponse:
+            auth_max = engine_provider.read_authoritative_max_step_index_sync(clean_sid)
+            return extract_session_changes(
+                engine_provider.brain_dir,
+                clean_sid,
+                include_hunks=include_hunks,
+                file_path_filter=file_path,
+                scope=scope,
+                step_index_filter=step_index,
+                turn_id_filter=turn_id,
+                max_step_index=auth_max,
+            )
+
+        return await asyncio.to_thread(_load_changes)
 
     @app.get("/agent/sessions/{sid}/steps/{step_index}/tool-output", response_model=ToolCallOutputResponse)
     async def get_session_step_tool_output(
@@ -1053,6 +1137,9 @@ def create_agent_app(
         ):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid filename")
 
+        if root_id == "transfer_inbox":
+            Path(portal_state["inbox_dir"]).mkdir(parents=True, exist_ok=True)
+
         try:
             target_dir = root_registry.resolve_in_root(root_id, sub_path)
             _, root_path, _ = root_registry.get_root(root_id)
@@ -1099,12 +1186,221 @@ def create_agent_app(
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Write failed: {exc}") from exc
 
         rel_path = os.path.relpath(dest, root_path).replace("\\", "/")
+        import uuid
+
+        from_node = str(request.query_params.get("from_node") or "").strip()
+        _append_portal_inbox(
+            PortalInboxItem(
+                id=uuid.uuid4().hex[:12],
+                direction="received",
+                kind="file",
+                from_node=from_node,
+                title=dest.name,
+                file_path=rel_path,
+                abs_path=str(dest),
+                root_id=root_id,
+                size=total_bytes,
+                status="ok",
+                created_at=time.time(),
+                read=False,
+            )
+        )
         return FileTransferReceiveResponse(
             ok=True,
             root_id=root_id,
             path=rel_path,
             name=dest.name,
             size=total_bytes,
+        )
+
+    @app.get("/agent/portal/inbox", response_model=PortalInboxResponse)
+    async def get_portal_inbox(
+        limit: int = Query(default=100, ge=1, le=200),
+        direction: str = Query(default=""),
+        _caller: GatewayCaller = Depends(require_gateway_signature),
+    ) -> PortalInboxResponse:
+        unread_count, unread_kind = _portal_unread_summary()
+        dir_filter = direction.strip().lower()
+        filtered = (
+            [it for it in portal_inbox if it.direction == dir_filter]
+            if dir_filter in ("received", "sent")
+            else list(portal_inbox)
+        )
+        return PortalInboxResponse(
+            items=filtered[:limit],
+            unread_count=unread_count,
+            latest_unread_kind=unread_kind,  # type: ignore[arg-type]
+            transfer_inbox_dir=str(portal_state["inbox_dir"]),
+        )
+
+    @app.post("/agent/portal/inbox/text", response_model=PortalInboxItem)
+    async def receive_portal_text(
+        payload: PortalInboxSendTextRequest,
+        caller: GatewayCaller = Depends(require_write_caller),
+    ) -> PortalInboxItem:
+        import uuid
+
+        clean_text = payload.text.strip()
+        if not clean_text:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Text content cannot be empty")
+        title = (payload.title or "").strip() or (clean_text.splitlines()[0][:40] if clean_text else "跨节点文字")
+        item = PortalInboxItem(
+            id=uuid.uuid4().hex[:12],
+            direction="received",
+            kind="text",
+            from_node=(payload.from_node or caller.username or "").strip(),
+            title=title,
+            content=clean_text,
+            size=len(clean_text.encode("utf-8")),
+            status="ok",
+            created_at=time.time(),
+            read=False,
+        )
+        _append_portal_inbox(item)
+        return item
+
+    @app.post("/agent/portal/inbox/read", response_model=PortalInboxResponse)
+    async def mark_portal_inbox_read(
+        payload: PortalInboxReadRequest | None = None,
+        _caller: GatewayCaller = Depends(require_gateway_signature),
+    ) -> PortalInboxResponse:
+        target_id = (payload.item_id if payload else "").strip()
+        changed = False
+        for it in portal_inbox:
+            if (not target_id or it.id == target_id) and not it.read:
+                it.read = True
+                changed = True
+        if changed:
+            _persist_portal_history()
+        unread_count, unread_kind = _portal_unread_summary()
+        return PortalInboxResponse(
+            items=list(portal_inbox),
+            unread_count=unread_count,
+            latest_unread_kind=unread_kind,  # type: ignore[arg-type]
+            transfer_inbox_dir=str(portal_state["inbox_dir"]),
+        )
+
+    @app.post("/agent/portal/log", response_model=PortalInboxItem)
+    async def append_portal_log(
+        payload: PortalLogRecordRequest,
+        caller: GatewayCaller = Depends(require_write_caller),
+    ) -> PortalInboxItem:
+        import uuid
+
+        item = PortalInboxItem(
+            id=uuid.uuid4().hex[:12],
+            direction=payload.direction,
+            kind=payload.kind,
+            from_node=(payload.from_node or caller.username or "").strip(),
+            to_node=payload.to_node.strip(),
+            title=payload.title.strip(),
+            content=payload.content,
+            file_path=payload.file_path.strip(),
+            abs_path=payload.abs_path.strip(),
+            root_id=payload.root_id.strip(),
+            size=max(0, int(payload.size)),
+            status=payload.status,
+            error=payload.error.strip(),
+            created_at=time.time(),
+            read=(payload.direction == "sent"),
+        )
+        _append_portal_inbox(item)
+        return item
+
+    @app.post("/agent/portal/history/clear", response_model=PortalInboxResponse)
+    async def clear_portal_history(
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> PortalInboxResponse:
+        portal_inbox.clear()
+        _persist_portal_history()
+        return PortalInboxResponse(
+            items=[],
+            unread_count=0,
+            latest_unread_kind="none",
+            transfer_inbox_dir=str(portal_state["inbox_dir"]),
+        )
+
+    @app.get("/agent/portal/config", response_model=PortalConfigResponse)
+    async def get_portal_config(
+        _caller: GatewayCaller = Depends(require_gateway_signature),
+    ) -> PortalConfigResponse:
+        return PortalConfigResponse(
+            transfer_inbox_dir=str(portal_state["inbox_dir"]),
+            default_transfer_inbox_dir=str(default_transfer_inbox_dir()),
+            is_custom=bool(portal_state["is_custom"]),
+            history_file=str(history_file),
+            log_count=len(portal_inbox),
+        )
+
+    @app.post("/agent/portal/config", response_model=PortalConfigResponse)
+    async def update_portal_config(
+        payload: PortalConfigUpdateRequest,
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> PortalConfigResponse:
+        raw = payload.transfer_inbox_dir.strip()
+        default_dir = default_transfer_inbox_dir()
+        if not raw:
+            target_dir = default_dir
+            is_custom = False
+        else:
+            target_dir = Path(os.path.expanduser(raw)).resolve()
+            if is_sensitive_path(target_dir):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Target directory is sensitive and forbidden",
+                )
+            if target_dir.exists() and not target_dir.is_dir():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Target path exists and is not a directory",
+                )
+            is_custom = target_dir != default_dir
+
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot create directory: {exc}",
+            ) from exc
+
+        try:
+            root_registry.register_root(
+                "transfer_inbox",
+                target_dir,
+                name="跨节点接收目录",
+                readonly=False,
+            )
+        except SandboxError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+        portal_state["inbox_dir"] = target_dir
+        portal_state["is_custom"] = is_custom
+        config.transfer_inbox_dir = str(target_dir) if is_custom else None
+
+        if config_path is not None and config_path.is_file():
+            try:
+                raw_cfg = json.loads(config_path.read_text(encoding="utf-8"))
+                if isinstance(raw_cfg, dict):
+                    if is_custom:
+                        raw_cfg["transfer_inbox_dir"] = str(target_dir)
+                    else:
+                        raw_cfg.pop("transfer_inbox_dir", None)
+                    tmp_cfg = config_path.with_suffix(".tmp")
+                    tmp_cfg.write_text(
+                        json.dumps(raw_cfg, ensure_ascii=False, indent=2),
+                        encoding="utf-8",
+                    )
+                    os.replace(tmp_cfg, config_path)
+            except Exception:
+                pass
+
+        return PortalConfigResponse(
+            transfer_inbox_dir=str(target_dir),
+            default_transfer_inbox_dir=str(default_dir),
+            is_custom=is_custom,
+            history_file=str(history_file),
+            log_count=len(portal_inbox),
         )
 
     _INLINE_MEDIA_MIME = {

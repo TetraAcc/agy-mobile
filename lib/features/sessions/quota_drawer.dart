@@ -715,31 +715,65 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
 
   Widget _buildGroupBySwitcher(BuildContext context) {
     final runningCount = _collectAllEntries().where((e) => _isSessionRunning(e.session)).length;
+    final trackBg = isDark ? AppColors.darkSurface : const Color(0xFFE8ECF1);
+    final thumbBg = isDark ? AppColors.darkCard : Colors.white;
+    final thumbBorder = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     return Container(
       height: 34,
-      padding: const EdgeInsets.all(2),
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurface : AppColors.lightBg,
-        borderRadius: BorderRadius.circular(8),
+        color: trackBg,
+        borderRadius: BorderRadius.circular(9),
         border: Border.all(
           color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-          width: 0.9,
+          width: 1.0,
         ),
       ),
-      child: Row(
+      child: Stack(
         children: [
-          _buildGroupBySegment(
-            context,
-            key: const ValueKey('sidebar_group_by_project'),
-            mode: SidebarGroupBy.project,
-            label: '按项目',
+          AnimatedAlign(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: _groupBy == SidebarGroupBy.project
+                ? Alignment.centerLeft
+                : Alignment.centerRight,
+            child: FractionallySizedBox(
+              widthFactor: 0.5,
+              heightFactor: 1.0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: thumbBg,
+                  borderRadius: BorderRadius.circular(6.5),
+                  border: Border.all(color: thumbBorder, width: 1.0),
+                  boxShadow: isDark
+                      ? null
+                      : [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.04),
+                            blurRadius: 3,
+                            offset: const Offset(0, 1),
+                          ),
+                        ],
+                ),
+              ),
+            ),
           ),
-          _buildGroupBySegment(
-            context,
-            key: const ValueKey('sidebar_group_by_activity'),
-            mode: SidebarGroupBy.activity,
-            label: '按活跃',
-            badgeCount: runningCount,
+          Row(
+            children: [
+              _buildGroupBySegment(
+                context,
+                key: const ValueKey('sidebar_group_by_project'),
+                mode: SidebarGroupBy.project,
+                label: '按项目',
+              ),
+              _buildGroupBySegment(
+                context,
+                key: const ValueKey('sidebar_group_by_activity'),
+                mode: SidebarGroupBy.activity,
+                label: '按活跃',
+                badgeCount: runningCount,
+              ),
+            ],
           ),
         ],
       ),
@@ -754,36 +788,31 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     int badgeCount = 0,
   }) {
     final selected = _groupBy == mode;
-    final statusGreen = AppColors.statusGreen(isDark);
+    final statusGreen = isDark ? AppColors.statusGreen(true) : const Color(0xFF10B981);
     return Expanded(
       child: InkWell(
         key: key,
         onTap: () => _setGroupBy(mode),
-        borderRadius: BorderRadius.circular(6),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected
-                ? (isDark ? AppColors.darkCard : AppColors.lightCard)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-          ),
+        borderRadius: BorderRadius.circular(6.5),
+        child: Center(
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             mainAxisSize: MainAxisSize.min,
             children: [
               Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                child: AnimatedDefaultTextStyle(
+                  duration: const Duration(milliseconds: 160),
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                     color: selected
                         ? (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary)
                         : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                  ),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ),
@@ -1237,8 +1266,8 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 padding: EdgeInsets.zero,
                 icon: Icon(
-                  Icons.view_sidebar_outlined,
-                  size: 18,
+                  Icons.keyboard_double_arrow_left_rounded,
+                  size: 19,
                   color: secondaryText,
                 ),
                 onPressed: widget.onCollapseSidebar,
@@ -1284,7 +1313,6 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     final primary = Theme.of(context).colorScheme.primary;
     final railBg = isDark ? AppColors.darkRail : AppColors.lightRail;
     final railBorder = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final ctaFg = AppColors.accentForeground(isDark, primary);
     final secondaryText = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final tertiaryText = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
 
@@ -1304,9 +1332,19 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       Expanded(
                         child: Material(
                           color: widget.canWrite
-                              ? primary
+                              ? (isDark ? AppColors.darkNewChatBg : AppColors.lightNewChatBg)
                               : (isDark ? AppColors.darkCard : AppColors.lightCard),
-                          borderRadius: BorderRadius.circular(9),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(9),
+                            side: BorderSide(
+                              color: widget.canWrite
+                                  ? (isDark
+                                      ? AppColors.darkNewChatBorder
+                                      : AppColors.lightNewChatBorder)
+                                  : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                              width: 1.0,
+                            ),
+                          ),
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
                             onTap: widget.canWrite
@@ -1325,7 +1363,11 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                                     Icon(
                                       Icons.add_rounded,
                                       size: 18,
-                                      color: widget.canWrite ? ctaFg : secondaryText,
+                                      color: widget.canWrite
+                                          ? (isDark
+                                              ? AppColors.darkNewChatFg
+                                              : AppColors.lightNewChatFg)
+                                          : secondaryText,
                                     ),
                                     const SizedBox(width: 6),
                                     Flexible(
@@ -1336,7 +1378,11 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                                         style: TextStyle(
                                           fontSize: 13.5,
                                           fontWeight: FontWeight.w600,
-                                          color: widget.canWrite ? ctaFg : secondaryText,
+                                          color: widget.canWrite
+                                              ? (isDark
+                                                  ? AppColors.darkNewChatFg
+                                                  : AppColors.lightNewChatFg)
+                                              : secondaryText,
                                         ),
                                       ),
                                     ),
@@ -1688,7 +1734,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
   }
 
   Widget _buildNodeAndQuotaCard(BuildContext context) {
-    final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final surfaceBg = isDark ? AppColors.darkSurface : Colors.white;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
     final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
@@ -1727,259 +1773,228 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
 
     Color dotColorFor(HostNode node) {
       if (!node.isOnline) return textTertiary.withValues(alpha: 0.45);
-      return node.engineAlive ? AppColors.statusGreen(isDark) : AppColors.statusAmber(isDark);
-    }
-
-    Widget buildNodeDropdownTrigger() {
-      if (activeNode == null) {
-        return Text(
-          '暂无可用节点',
-          style: TextStyle(fontSize: 13, color: textTertiary),
-        );
-      }
-
-      final triggerRow = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: dotColorFor(activeNode),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              activeNode.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: textPrimary,
-              ),
-            ),
-          ),
-          if (widget.nodes.length > 1) ...[
-            const SizedBox(width: 2),
-            Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: textSecondary),
-          ],
-        ],
-      );
-
-      if (widget.nodes.length <= 1) {
-        return triggerRow;
-      }
-
-      return PopupMenuButton<String>(
-        key: const ValueKey('sidebar_node_dropdown'),
-        tooltip: '切换控制主机',
-        padding: EdgeInsets.zero,
-        color: isDark ? AppColors.darkCard : AppColors.lightBg,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: border),
-        ),
-        onSelected: (nodeId) => widget.onSwitchNode(nodeId),
-        itemBuilder: (_) {
-          return widget.nodes.map((node) {
-            final selected = node.id == widget.selectedNode;
-            return PopupMenuItem<String>(
-              value: node.id,
-              height: 36,
-              child: Row(
-                children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: dotColorFor(node),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      node.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-                        color: selected ? textPrimary : textSecondary,
-                      ),
-                    ),
-                  ),
-                  if (selected) Icon(Icons.check_rounded, size: 15, color: primary),
-                ],
-              ),
-            );
-          }).toList();
-        },
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: triggerRow,
-        ),
-      );
+      return node.engineAlive
+          ? (isDark ? AppColors.statusGreen(true) : const Color(0xFF10B981))
+          : AppColors.statusAmber(isDark);
     }
 
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 2, 12, 10),
-      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+      padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
       decoration: BoxDecoration(
         color: surfaceBg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: border, width: 0.9),
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: border, width: 1.0),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(child: buildNodeDropdownTrigger()),
-              Tooltip(
-                message: '刷新节点状态与实时配额',
-                child: InkWell(
-                  key: const ValueKey('sidebar_refresh_quota_btn'),
-                  onTap: widget.isLoadingQuota
-                      ? null
-                      : () {
-                          widget.onRefreshNodes?.call();
-                          widget.onRequestQuota();
-                        },
-                  borderRadius: BorderRadius.circular(6),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: widget.isLoadingQuota
-                        ? SizedBox(
-                            width: 12,
-                            height: 12,
-                            child: CircularProgressIndicator(strokeWidth: 1.6, color: primary),
-                          )
-                        : Icon(Icons.refresh_rounded, size: 15, color: textSecondary),
+          MenuAnchor(
+            style: MenuStyle(
+              backgroundColor: WidgetStatePropertyAll(
+                isDark ? AppColors.darkCard : Colors.white,
+              ),
+              surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+              elevation: const WidgetStatePropertyAll(4),
+              shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  side: BorderSide(color: border, width: 1.0),
+                ),
+              ),
+              padding: const WidgetStatePropertyAll(
+                EdgeInsets.symmetric(vertical: 6),
+              ),
+            ),
+            menuChildren: [
+              if (widget.nodes.length > 1) ...[
+                for (final node in widget.nodes)
+                  MenuItemButton(
+                    key: ValueKey('sidebar_node_option_${node.id}'),
+                    onPressed: () => widget.onSwitchNode(node.id),
+                    leadingIcon: Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: dotColorFor(node),
+                      ),
+                    ),
+                    trailingIcon: node.id == widget.selectedNode
+                        ? Icon(Icons.check_rounded, size: 15, color: primary)
+                        : null,
+                    child: Text(
+                      node.name,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: node.id == widget.selectedNode
+                            ? FontWeight.w600
+                            : FontWeight.normal,
+                        color: node.id == widget.selectedNode
+                            ? textPrimary
+                            : textSecondary,
+                      ),
+                    ),
+                  ),
+                Divider(height: 1, thickness: 1.0, color: border),
+              ],
+              if (accountEmail.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 7, 12, 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.account_circle_outlined, size: 14, color: textTertiary),
+                      const SizedBox(width: 6),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 165),
+                        child: Text(
+                          accountEmail,
+                          key: const ValueKey('sidebar_node_account_email'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: textPrimary,
+                          ),
+                        ),
+                      ),
+                      if (accountTier.isNotEmpty) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: primary.withValues(alpha: isDark ? 0.14 : 0.09),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            accountTier,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                Divider(height: 1, thickness: 1.0, color: border),
+              ],
+              MenuItemButton(
+                key: const ValueKey('sidebar_refresh_quota_btn'),
+                leadingIcon: widget.isLoadingQuota
+                    ? SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 1.6, color: primary),
+                      )
+                    : Icon(Icons.refresh_rounded, size: 15, color: textSecondary),
+                onPressed: widget.isLoadingQuota
+                    ? null
+                    : () {
+                        widget.onRefreshNodes?.call();
+                        widget.onRequestQuota();
+                      },
+                child: Text(
+                  '刷新节点与配额',
+                  style: TextStyle(fontSize: 12.5, color: textPrimary),
+                ),
+              ),
+              if (widget.onSwitchAccount != null)
+                MenuItemButton(
+                  key: const ValueKey('sidebar_switch_account_btn'),
+                  leadingIcon: Icon(Icons.switch_account_outlined, size: 15, color: textSecondary),
+                  onPressed: () {
+                    _closeIfDrawer(context);
+                    widget.onSwitchAccount?.call();
+                  },
+                  child: Text(
+                    '切换账号',
+                    style: TextStyle(fontSize: 12.5, color: textPrimary),
+                  ),
+                ),
+              if (widget.onRestartEngine != null)
+                MenuItemButton(
+                  key: const ValueKey('sidebar_restart_engine_btn'),
+                  leadingIcon: Icon(Icons.restart_alt_rounded, size: 15, color: textSecondary),
+                  onPressed: () {
+                    _closeIfDrawer(context);
+                    widget.onRestartEngine?.call();
+                  },
+                  child: Text(
+                    '重启 IDE',
+                    style: TextStyle(fontSize: 12.5, color: textPrimary),
+                  ),
+                ),
+            ],
+            builder: (_, controller, __) => Tooltip(
+              message: '切换节点、账号与 IDE 选项',
+              child: InkWell(
+                key: const ValueKey('sidebar_node_menu_btn'),
+                borderRadius: BorderRadius.circular(6),
+                onTap: () {
+                  if (controller.isOpen) {
+                    controller.close();
+                  } else {
+                    controller.open();
+                  }
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    children: [
+                      if (activeNode != null) ...[
+                        Container(
+                          width: 7.5,
+                          height: 7.5,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: dotColorFor(activeNode),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Expanded(
+                        child: Text(
+                          activeNode?.name ?? '暂无可用节点',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: activeNode != null ? textPrimary : textTertiary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      if (widget.isLoadingQuota)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: SizedBox(
+                            width: 11,
+                            height: 11,
+                            child: CircularProgressIndicator(strokeWidth: 1.5, color: primary),
+                          ),
+                        ),
+                      AnimatedRotation(
+                        turns: controller.isOpen ? 0.5 : 0.0,
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        child: Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          size: 16,
+                          color: textSecondary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-            ],
+            ),
           ),
-          if (accountEmail.isNotEmpty) ...[
-            const SizedBox(height: 5),
-            Row(
-              children: [
-                Icon(Icons.account_circle_outlined, size: 12.5, color: textTertiary),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    accountEmail,
-                    key: const ValueKey('sidebar_node_account_email'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: textSecondary,
-                    ),
-                  ),
-                ),
-                if (accountTier.isNotEmpty) ...[
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: primary.withValues(alpha: isDark ? 0.14 : 0.09),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      accountTier,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: primary,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ],
-          if (widget.onSwitchAccount != null || widget.onRestartEngine != null) ...[
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                if (widget.onSwitchAccount != null)
-                  Expanded(
-                    child: InkWell(
-                      key: const ValueKey('sidebar_switch_account_btn'),
-                      borderRadius: BorderRadius.circular(7),
-                      onTap: () {
-                        _closeIfDrawer(context);
-                        widget.onSwitchAccount?.call();
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04),
-                          borderRadius: BorderRadius.circular(7),
-                          border: Border.all(
-                            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-                            width: 0.7,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.switch_account_outlined, size: 13, color: textSecondary),
-                            const SizedBox(width: 5),
-                            Text(
-                              '切换账号',
-                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: textSecondary),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                if (widget.onSwitchAccount != null && widget.onRestartEngine != null)
-                  const SizedBox(width: 6),
-                if (widget.onRestartEngine != null)
-                  Expanded(
-                    child: InkWell(
-                      key: const ValueKey('sidebar_restart_engine_btn'),
-                      borderRadius: BorderRadius.circular(7),
-                      onTap: () {
-                        _closeIfDrawer(context);
-                        widget.onRestartEngine?.call();
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04),
-                          borderRadius: BorderRadius.circular(7),
-                          border: Border.all(
-                            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-                            width: 0.7,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.restart_alt_rounded, size: 13.5, color: textSecondary),
-                            const SizedBox(width: 4),
-                            Text(
-                              '重启 IDE',
-                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: textSecondary),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
           const SizedBox(height: 8),
           Tooltip(
             message: _isQuotaExpanded
@@ -2443,7 +2458,11 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                           Row(
                             children: [
                               if (isRunning) ...[
-                                _RunningSessionPulseDot(color: primary),
+                                _RunningSessionPulseDot(
+                                  color: isDark
+                                      ? AppColors.statusGreen(true)
+                                      : const Color(0xFF10B981),
+                                ),
                                 const SizedBox(width: 7),
                               ] else if (s.isPinned) ...[
                                 Icon(
@@ -3218,13 +3237,21 @@ class _RunningSessionPulseDot extends StatefulWidget {
 class _RunningSessionPulseDotState extends State<_RunningSessionPulseDot>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  late final Animation<double> _scaleAnim;
+  late final Animation<double> _fadeAnim;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1800),
+      duration: const Duration(milliseconds: 2000),
+    );
+    _scaleAnim = Tween<double>(begin: 1.0, end: 2.1).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeOut),
+    );
+    _fadeAnim = Tween<double>(begin: 0.55, end: 0.0).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeOut),
     );
     final isWidgetTest = WidgetsBinding.instance.runtimeType
         .toString()
@@ -3247,27 +3274,14 @@ class _RunningSessionPulseDotState extends State<_RunningSessionPulseDot>
     return SizedBox(
       width: 10,
       height: 10,
-      child: AnimatedBuilder(
-        animation: _controller,
-        builder: (context, _) {
-          final t = _controller.value;
-          final ringScale = 1.0 + t * 1.15;
-          final ringAlpha = (1.0 - t).clamp(0.0, 1.0) * 0.55;
-          return Stack(
-            alignment: Alignment.center,
-            children: [
-              Transform.scale(
-                scale: ringScale,
-                child: Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: widget.color.withValues(alpha: ringAlpha),
-                  ),
-                ),
-              ),
-              Container(
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          ScaleTransition(
+            scale: _scaleAnim,
+            child: FadeTransition(
+              opacity: _fadeAnim,
+              child: Container(
                 width: 7,
                 height: 7,
                 decoration: BoxDecoration(
@@ -3275,9 +3289,17 @@ class _RunningSessionPulseDotState extends State<_RunningSessionPulseDot>
                   color: widget.color,
                 ),
               ),
-            ],
-          );
-        },
+            ),
+          ),
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: widget.color,
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import subprocess
 import sys
 import time
 from typing import Awaitable, Callable, Literal
@@ -51,11 +52,15 @@ async def default_power_executor(platform_name: str, action: PowerAction) -> Non
         sys.platform,
         cmd,
     )
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    exec_kwargs: dict[str, object] = {
+        "stdin": asyncio.subprocess.DEVNULL,
+        "stdout": asyncio.subprocess.PIPE,
+        "stderr": asyncio.subprocess.PIPE,
+    }
+    if is_windows:
+        exec_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+    proc = await asyncio.create_subprocess_exec(*cmd, **exec_kwargs)
     _, err_b = await proc.communicate()
     if proc.returncode not in (0, None):
         err_msg = err_b.decode("utf-8", errors="replace").strip()

@@ -979,7 +979,7 @@ async def test_quota_masked_account_and_force_refresh(tmp_path: Path, monkeypatc
     cli_dir = gemini_dir / "antigravity-cli"
     brain_dir = cli_dir / "brain"
     brain_dir.mkdir(parents=True)
-    (gemini_dir / "google_accounts.json").write_text('{"active": "member.one@example.com", "old": []}', encoding="utf-8")
+    (gemini_dir / "google_accounts.json").write_text('{"active": "demo@example.com", "old": []}', encoding="utf-8")
     fake_agy = tmp_path / "agy"
     fake_agy.write_text("#!/bin/sh\n", encoding="utf-8")
 
@@ -1006,7 +1006,7 @@ async def test_quota_masked_account_and_force_refresh(tmp_path: Path, monkeypatc
             log_dir.mkdir(parents=True, exist_ok=True)
             (log_dir / "cli-20261204_105534.log").write_text(
                 "I1204 10:55:34.231462 1 server_oauth.go:221] "
-                "applyAuthResult: email=bob.two@example.com, authMethod=consumer, quotaProject=\n",
+                "applyAuthResult: email=bob@example.com, authMethod=consumer, quotaProject=\n",
                 encoding="utf-8",
             )
         return f"Gemini Models\tFive Hour Limit Remaining\t{pct}%\t2026-12-01T11:29:37Z\n"
@@ -1015,7 +1015,7 @@ async def test_quota_masked_account_and_force_refresh(tmp_path: Path, monkeypatc
 
     q1 = await deck.fetch_quota()
     assert calls == 1
-    assert q1.account_email == "me***@example.com"
+    assert q1.account_email == "de***@example.com"
     assert abs(q1.groups[0].buckets[0].remaining_fraction - 0.90) < 1e-6
 
     q2_cached = await deck.fetch_quota(force=False)
@@ -1050,7 +1050,7 @@ async def test_quota_masked_account_and_force_refresh(tmp_path: Path, monkeypatc
         if method == "GetUserStatus":
             return {
                 "userStatus": {
-                    "email": "charlie.win@example.com",
+                    "email": "alice@example.com",
                     "userTier": {"name": "Google AI Pro"},
                 }
             }
@@ -1058,7 +1058,7 @@ async def test_quota_masked_account_and_force_refresh(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr(win, "_rpc_post", fake_rpc)
     win_q = await win.fetch_quota(force=True)
-    assert win_q.account_email == "ch***@example.com"
+    assert win_q.account_email == "al***@example.com"
     assert win_q.account_tier == "Google AI Pro"
     assert len(win_q.groups) == 1
 
@@ -1759,3 +1759,161 @@ def test_receive_node_file_transfer_writes_and_deduplicates(tmp_agent_env: dict)
         d2 = resp2.json()
         assert d2["path"] == "inbox/demo (1).txt"
         assert (scratch_dir / "inbox" / "demo (1).txt").read_bytes() == b"hello transfer 2"
+
+
+def test_portal_inbox_text_file_and_read_lifecycle(tmp_agent_env: dict) -> None:
+    app = create_agent_app(
+        tmp_agent_env["config"],
+        provider=tmp_agent_env["provider"],
+        registry=tmp_agent_env["registry"],
+    )
+    with TestClient(app) as client:
+        # 1. Initial health has zero unread portal items
+        h0 = client.get("/internal/health", headers=_signed_headers("GET", "/internal/health"))
+        assert h0.status_code == 200
+        assert h0.json()["portal_unread_count"] == 0
+        assert h0.json()["portal_unread_kind"] == "none"
+
+        # 2. Send cross-node text
+        t_resp = client.post(
+            "/agent/portal/inbox/text",
+            headers=_signed_headers("POST", "/agent/portal/inbox/text", can_write=True),
+            json={"text": "hello from windows", "from_node": "windows"},
+        )
+        assert t_resp.status_code == 200
+        assert t_resp.json()["kind"] == "text"
+
+        h1 = client.get("/internal/health", headers=_signed_headers("GET", "/internal/health"))
+        assert h1.status_code == 200
+        assert h1.json()["portal_unread_count"] == 1
+        assert h1.json()["portal_unread_kind"] == "text"
+
+        inbox1 = client.get("/agent/portal/inbox", headers=_signed_headers("GET", "/agent/portal/inbox"))
+        assert inbox1.status_code == 200
+        assert inbox1.json()["unread_count"] == 1
+        assert inbox1.json()["items"][0]["content"] == "hello from windows"
+
+        # 3. Receive cross-node file transfer -> updates latest unread kind to file
+        f_resp = client.post(
+            "/agent/files/receive-transfer",
+            params={"root_id": "scratch", "filename": "hello.txt", "from_node": "lab_pc"},
+            content=b"file payload",
+            headers=_signed_headers("POST", "/agent/files/receive-transfer", can_write=True),
+        )
+        assert f_resp.status_code == 200
+
+        h2 = client.get("/internal/health", headers=_signed_headers("GET", "/internal/health"))
+        assert h2.status_code == 200
+        assert h2.json()["portal_unread_count"] == 2
+        assert h2.json()["portal_unread_kind"] == "file"
+
+        # 4. Mark all read clears unread badge & kind
+        r_resp = client.post(
+            "/agent/portal/inbox/read",
+            headers=_signed_headers("POST", "/agent/portal/inbox/read"),
+            json={"item_id": ""},
+        )
+        assert r_resp.status_code == 200
+        assert r_resp.json()["unread_count"] == 0
+        assert r_resp.json()["latest_unread_kind"] == "none"
+
+
+def test_portal_config_change_and_history_persistence(tmp_path: Path, tmp_agent_env: dict) -> None:
+    cfg_path = tmp_path / "agent_config.json"
+    cfg_obj = tmp_agent_env["config"].model_copy(
+        update={
+            "portal_history_file": str(tmp_path / "portal_history.json"),
+        }
+    )
+    cfg_path.write_text(json.dumps(cfg_obj.model_dump(), ensure_ascii=False), encoding="utf-8")
+
+    custom_dir = tmp_path / "custom_inbox"
+    app1 = create_agent_app(
+        cfg_obj,
+        provider=tmp_agent_env["provider"],
+        registry=tmp_agent_env["registry"],
+        config_path=cfg_path,
+    )
+    with TestClient(app1) as client1:
+        # 1. Default config check (Downloads/TetraSync)
+        c0 = client1.get("/agent/portal/config", headers=_signed_headers("GET", "/agent/portal/config"))
+        assert c0.status_code == 200
+        assert c0.json()["is_custom"] is False
+        assert c0.json()["default_transfer_inbox_dir"].endswith("TetraSync")
+
+        # 2. Update transfer_inbox_dir dynamically and persist to agent_config.json
+        c1 = client1.post(
+            "/agent/portal/config",
+            headers=_signed_headers("POST", "/agent/portal/config", can_write=True),
+            json={"transfer_inbox_dir": str(custom_dir)},
+        )
+        assert c1.status_code == 200
+        assert c1.json()["is_custom"] is True
+        assert Path(c1.json()["transfer_inbox_dir"]).resolve() == custom_dir.resolve()
+        saved_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        assert Path(saved_cfg["transfer_inbox_dir"]).resolve() == custom_dir.resolve()
+
+        # 3. Receive file via transfer_inbox root -> writes to custom_dir with abs_path
+        f_resp = client1.post(
+            "/agent/files/receive-transfer",
+            params={"root_id": "transfer_inbox", "filename": "report.pdf", "from_node": "deck"},
+            content=b"%PDF-1.4 demo",
+            headers=_signed_headers("POST", "/agent/files/receive-transfer", can_write=True),
+        )
+        assert f_resp.status_code == 200
+        assert (custom_dir / "report.pdf").read_bytes() == b"%PDF-1.4 demo"
+
+        # 4. Append sent log does not increment unread_count
+        l_resp = client1.post(
+            "/agent/portal/log",
+            headers=_signed_headers("POST", "/agent/portal/log", can_write=True),
+            json={
+                "direction": "sent",
+                "kind": "text",
+                "from_node": "windows",
+                "to_node": "deck",
+                "content": "ping deck",
+            },
+        )
+        assert l_resp.status_code == 200
+        inbox1 = client1.get("/agent/portal/inbox", headers=_signed_headers("GET", "/agent/portal/inbox"))
+        assert inbox1.status_code == 200
+        assert inbox1.json()["unread_count"] == 1
+        assert len(inbox1.json()["items"]) == 2
+
+        # 5. Reset to default directory
+        c2 = client1.post(
+            "/agent/portal/config",
+            headers=_signed_headers("POST", "/agent/portal/config", can_write=True),
+            json={"transfer_inbox_dir": ""},
+        )
+        assert c2.status_code == 200
+        assert c2.json()["is_custom"] is False
+
+    # 6. Recreate app instance (simulating Agent restart) and verify history survives
+    app2 = create_agent_app(
+        cfg_obj,
+        provider=tmp_agent_env["provider"],
+        registry=tmp_agent_env["registry"],
+        config_path=cfg_path,
+    )
+    with TestClient(app2) as client2:
+        inbox2 = client2.get("/agent/portal/inbox", headers=_signed_headers("GET", "/agent/portal/inbox"))
+        assert inbox2.status_code == 200
+        assert len(inbox2.json()["items"]) == 2
+
+        sent_only = client2.get(
+            "/agent/portal/inbox",
+            params={"direction": "sent"},
+            headers=_signed_headers("GET", "/agent/portal/inbox"),
+        )
+        assert sent_only.status_code == 200
+        assert len(sent_only.json()["items"]) == 1
+        assert sent_only.json()["items"][0]["content"] == "ping deck"
+
+        clr = client2.post(
+            "/agent/portal/history/clear",
+            headers=_signed_headers("POST", "/agent/portal/history/clear", can_write=True),
+        )
+        assert clr.status_code == 200
+        assert clr.json()["items"] == []

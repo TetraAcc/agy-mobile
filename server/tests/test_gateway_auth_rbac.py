@@ -92,6 +92,9 @@ def test_login_cookie_and_bearer_dual_channel(tmp_path: Path) -> None:
 
 
 def test_refresh_token_rotation_and_reuse_detection(tmp_path: Path) -> None:
+    import time
+    from agy_hub.common.security import hash_token
+
     client, db = _setup_gateway(tmp_path)
     with client:
         r1 = client.post("/api/v2/auth/login", json={"username": "admin_u", "password": "AdminPassword!123"})
@@ -103,7 +106,20 @@ def test_refresh_token_rotation_and_reuse_detection(tmp_path: Path) -> None:
         rt2 = r2.json()["tokens"]["refresh_token"]
         assert rt2 != rt1
 
-        # Replaying old rt1 must fail and revoke all sessions (including rt2)
+        # Concurrent retry within 30s grace window succeeds without revoking rt2
+        client.cookies.clear()
+        grace = client.post("/api/v2/auth/refresh", json={"refresh_token": rt1})
+        assert grace.status_code == 200
+        assert grace.json()["tokens"]["refresh_token"] == ""
+
+        # Simulate elapsed grace window (>30s), then replaying old rt1 must fail & revoke rt2
+        with db._open() as conn:
+            conn.execute(
+                "UPDATE refresh_sessions SET revoked_at = ? WHERE token_hash = ?",
+                (time.time() - 35.0, hash_token(rt1)),
+            )
+            conn.commit()
+
         client.cookies.clear()
         replay = client.post("/api/v2/auth/refresh", json={"refresh_token": rt1})
         assert replay.status_code == 401
@@ -345,7 +361,15 @@ def test_native_app_refresh_does_not_rotate_and_survives_web_reuse_revocation(tm
         web_rt2 = web_r1.json()["tokens"]["refresh_token"]
         assert web_rt2 != web_rt1
 
-        # Replay old web_rt1 -> revokes web_rt2, but native_rt keeps working
+        # Replay old web_rt1 after grace window -> revokes web_rt2, but native_rt keeps working
+        from agy_hub.common.security import hash_token
+
+        with db._open() as conn:
+            conn.execute(
+                "UPDATE refresh_sessions SET revoked_at = ? WHERE token_hash = ?",
+                (time.time() - 35.0, hash_token(web_rt1)),
+            )
+            conn.commit()
         client.cookies.clear()
         assert client.post("/api/v2/auth/refresh", json={"refresh_token": web_rt1}).status_code == 401
         client.cookies.clear()
@@ -368,7 +392,7 @@ def test_gateway_default_github_repo_and_token_header(tmp_path: Path, monkeypatc
     import httpx
 
     cfg = GatewayConfig(signing_secret=TEST_SIGNING_SECRET, internal_secret=TEST_INTERNAL_SECRET, nodes={})
-    assert cfg.github_repo == "TetraAcc/TetraSync"
+    assert cfg.github_repo == "TetraAcc/agy-mobile"
 
     db = HubDatabase(tmp_path / "hub_gh.db")
     db.create_user(
@@ -383,7 +407,7 @@ def test_gateway_default_github_repo_and_token_header(tmp_path: Path, monkeypatc
 
     def _gh_handler(request: httpx.Request) -> httpx.Response:
         seen_auth.append(request.headers.get("authorization", ""))
-        assert "/repos/TetraAcc/TetraSync/releases/latest" in str(request.url)
+        assert "/repos/TetraAcc/agy-mobile/releases/latest" in str(request.url)
         return httpx.Response(200, json={"tag_name": "v2.5.1", "assets": []})
 
     monkeypatch.setenv("AGY_GITHUB_TOKEN", "ghp_test_token_123")
@@ -474,4 +498,56 @@ def test_private_repo_apk_signed_redirect(tmp_path: Path, monkeypatch) -> None:
         exp = client.get("/api/v2/app/latest/apk?asset_id=844030957&exp=1&sig=0000000000000000", follow_redirects=False)
         assert exp.status_code == 403
 
+    db.close()
+
+
+def test_admin_node_pairing_and_one_time_pair_code_flow(tmp_path: Path) -> None:
+    client, db = _setup_gateway(tmp_path)
+    with client:
+        adm_login = client.post("/api/v2/auth/login", json={"username": "admin_u", "password": "AdminPassword!123"})
+        adm_hdr = {"Authorization": f"Bearer {adm_login.json()['tokens']['access_token']}"}
+        mem_login = client.post("/api/v2/auth/login", json={"username": "guest_ro", "password": "GuestPassword!123"})
+        mem_hdr = {"Authorization": f"Bearer {mem_login.json()['tokens']['access_token']}"}
+
+        # Member cannot call admin pairing endpoints
+        assert client.post("/api/v2/admin/nodes/pair-code", headers=mem_hdr, json={}).status_code == 403
+        assert (
+            client.post(
+                "/api/v2/admin/nodes/pair",
+                headers=mem_hdr,
+                json={"node_id": "new_pc", "name": "New PC", "base_url": "http://100.64.0.10:8765"},
+            ).status_code
+            == 403
+        )
+
+        # Direct admin pairing
+        pair_res = client.post(
+            "/api/v2/admin/nodes/pair",
+            headers=adm_hdr,
+            json={"node_id": "new_pc", "name": "New PC", "base_url": "http://100.64.0.10:8765"},
+        )
+        assert pair_res.status_code == 200
+        pb = pair_res.json()
+        assert pb["node_id"] == "new_pc"
+        assert pb["internal_secret"] == TEST_INTERNAL_SECRET
+
+        # 6-digit pairing code create & single-use redeem
+        code_res = client.post("/api/v2/admin/nodes/pair-code", headers=adm_hdr, json={"ttl_seconds": 180})
+        assert code_res.status_code == 200
+        code = code_res.json()["code"]
+        assert len(code) == 6 and code.isdigit()
+
+        redeem_ok = client.post(
+            "/api/v2/pair/redeem",
+            json={"code": code, "node_id": "lab_2", "name": "Lab 2", "base_url": "http://100.64.0.11:8765"},
+        )
+        assert redeem_ok.status_code == 200
+        assert redeem_ok.json()["internal_secret"] == TEST_INTERNAL_SECRET
+
+        # Replaying same code is rejected
+        redeem_again = client.post(
+            "/api/v2/pair/redeem",
+            json={"code": code, "node_id": "lab_3", "name": "Lab 3", "base_url": "http://100.64.0.12:8765"},
+        )
+        assert redeem_again.status_code == 401
     db.close()
