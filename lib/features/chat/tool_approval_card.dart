@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
@@ -89,35 +90,37 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
     super.dispose();
   }
 
-  static String _scopeLabel(String scope) {
+  String _scopeLabel(String scope) {
+    final l10n = context.l10n;
     switch (scope) {
       case 'once':
-        return '仅允许此次';
+        return l10n.chatApprovalAllowOnce;
       case 'conversation':
-        return '本会话允许';
+        return l10n.chatApprovalAllowSession;
       case 'workspace':
-        return '工作区始终允许';
+        return l10n.chatApprovalAllowWorkspace;
       case 'project':
-        return '本项目允许';
+        return l10n.chatApprovalAllowProject;
       case 'global':
-        return '全局始终允许';
+        return l10n.chatApprovalAllowGlobal;
       default:
         return scope;
     }
   }
 
-  static String _allowButtonText(String scope) {
+  String _allowButtonText(String scope) {
+    final l10n = context.l10n;
     switch (scope) {
       case 'conversation':
-        return '本会话允许';
+        return l10n.chatApprovalAllowSessionShort;
       case 'workspace':
-        return '工作区允许';
+        return l10n.chatApprovalAllowWorkspaceShort;
       case 'project':
-        return '项目允许';
+        return l10n.chatApprovalAllowProjectShort;
       case 'global':
-        return '全局允许';
+        return l10n.chatApprovalAllowGlobalShort;
       default:
-        return '允许此次';
+        return l10n.chatApprovalAllowOnceShort;
     }
   }
 
@@ -240,7 +243,7 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                               borderRadius: BorderRadius.circular(99),
                             ),
                             child: Text(
-                              '队列 1/${widget.approvals.length}',
+                              context.l10n.chatApprovalQueueBadge(widget.approvals.length),
                               style: TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w700,
@@ -268,7 +271,7 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                   ),
                   if (item.target.isNotEmpty)
                     IconButton(
-                      tooltip: '复制目标内容',
+                      tooltip: context.l10n.chatApprovalCopyTargetTooltip,
                       visualDensity: VisualDensity.compact,
                       constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                       padding: EdgeInsets.zero,
@@ -281,7 +284,7 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                         Clipboard.setData(ClipboardData(text: item.target));
                         AppTopToast.show(
                           context,
-                          '已复制审批目标内容',
+                          context.l10n.chatApprovalCopiedTargetToast,
                           duration: const Duration(milliseconds: 1500),
                         );
                       },
@@ -318,7 +321,7 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                             if (item.shellName.isNotEmpty)
                               _MetaPill(text: item.shellName, isDark: isDark),
                             if (item.cwd.isNotEmpty)
-                              _MetaPill(text: '工作目录: ${item.cwd}', isDark: isDark),
+                              _MetaPill(text: context.l10n.chatApprovalCwd(item.cwd), isDark: isDark),
                           ],
                         ),
                       ],
@@ -338,7 +341,7 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                             ),
                             decoration: InputDecoration(
                               isDense: true,
-                              labelText: '编辑后执行命令',
+                              labelText: context.l10n.chatApprovalEditCmdLabel,
                               labelStyle: TextStyle(fontSize: 11, color: accent),
                               filled: true,
                               fillColor: isDark ? const Color(0xFF111114) : Colors.white,
@@ -391,7 +394,7 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                                 ),
                                 const SizedBox(width: 4),
                                 Text(
-                                  _showMcpArgs ? '收起参数明细' : '查看工具参数',
+                                  _showMcpArgs ? context.l10n.chatApprovalHideArgs : context.l10n.chatApprovalShowArgs,
                                   style: TextStyle(
                                     fontSize: 11,
                                     color: isDark ? Colors.white60 : Colors.black54,
@@ -435,7 +438,7 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
-                              '授权范围：',
+                              context.l10n.chatApprovalScopeLabel,
                               style: TextStyle(
                                 fontSize: 11,
                                 color: isDark ? Colors.white54 : Colors.black54,
@@ -467,7 +470,7 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                           Padding(
                             padding: const EdgeInsets.only(top: 4),
                             child: Text(
-                              '将记住规则：${item.suggestedPersistPattern}',
+                              context.l10n.chatApprovalPersistPattern(item.suggestedPersistPattern),
                               style: TextStyle(
                                 fontFamily: 'monospace',
                                 fontSize: 10.5,
@@ -490,7 +493,7 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                           ),
                           decoration: InputDecoration(
                             isDense: true,
-                            hintText: '可选：告诉 Agent 拒绝原因或替代方案...',
+                            hintText: context.l10n.chatApprovalDenyHint,
                             hintStyle: TextStyle(
                               fontSize: 11.5,
                               color: isDark ? Colors.white30 : Colors.black38,
@@ -519,7 +522,7 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        '当前账号为只读权限，无权远程审批此操作。',
+                        context.l10n.chatApprovalReadOnlyNotice,
                         style: TextStyle(
                           fontSize: 11.5,
                           color: isDark ? Colors.white60 : Colors.black54,
@@ -533,7 +536,7 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                   children: [
                     if (item.editableCommand)
                       IconButton(
-                        tooltip: _editingCommand ? '取消编辑命令' : '编辑命令后再允许',
+                        tooltip: _editingCommand ? context.l10n.chatApprovalCancelEditCmd : context.l10n.chatApprovalEditCmdTooltip,
                         visualDensity: VisualDensity.compact,
                         constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                         padding: EdgeInsets.zero,
@@ -550,7 +553,7 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                       ),
                     if (isPermission)
                       IconButton(
-                        tooltip: _showDenyReason ? '隐藏拒绝附言' : '添加拒绝附言',
+                        tooltip: _showDenyReason ? context.l10n.chatApprovalHideDenyReason : context.l10n.chatApprovalAddDenyReason,
                         visualDensity: VisualDensity.compact,
                         constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                         padding: EdgeInsets.zero,
@@ -577,9 +580,9 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
                       icon: const Icon(Icons.close_rounded, size: 15),
-                      label: const Text(
-                        '拒绝',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      label: Text(
+                        context.l10n.chatApprovalDenyBtn,
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -604,7 +607,7 @@ class _ToolApprovalDockState extends State<ToolApprovalDock> {
                             )
                           : const Icon(Icons.check_rounded, size: 15),
                       label: Text(
-                        busy ? '提交中' : _allowButtonText(_selectedScope),
+                        busy ? context.l10n.chatMsgSubmitting : _allowButtonText(_selectedScope),
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                       ),
                     ),

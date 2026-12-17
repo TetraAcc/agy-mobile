@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/config/responsive_layout.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
@@ -108,14 +109,14 @@ class _SessionArtifactsSheetState extends State<SessionArtifactsSheet> {
       '针对产物 `${item.name}`（`${item.relPath}`）提出修改意见：\n${feedback.trim()}',
     );
     if (!mounted) return;
-    AppTopToast.show(context, err ?? '已发送文档修改意见', isError: err != null);
+    AppTopToast.show(context, err ?? context.l10n.wsArtifactsFeedbackSent, isError: err != null);
     if (err == null) Navigator.pop(context);
   }
 
   Future<void> _approvePlan(SessionArtifactItem item) async {
     final err = await widget.onSendPrompt('请按照文档 `${item.name}` 的方案继续执行。');
     if (!mounted) return;
-    AppTopToast.show(context, err ?? '已发送批准执行指令', isError: err != null);
+    AppTopToast.show(context, err ?? context.l10n.wsArtifactsApprovedSent, isError: err != null);
     if (err == null) Navigator.pop(context);
   }
 
@@ -147,7 +148,7 @@ class _SessionArtifactsSheetState extends State<SessionArtifactsSheet> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '会话文档与产物 (Artifacts)',
+                          context.l10n.wsArtifactsTitle,
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.bold,
@@ -165,7 +166,7 @@ class _SessionArtifactsSheetState extends State<SessionArtifactsSheet> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.refresh_rounded, size: 18),
-                    tooltip: '刷新',
+                    tooltip: context.l10n.commonRefresh,
                     onPressed: _load,
                   ),
                   IconButton(
@@ -182,14 +183,14 @@ class _SessionArtifactsSheetState extends State<SessionArtifactsSheet> {
                     : _error != null
                         ? Center(
                             child: Text(
-                              '加载失败: $_error',
+                              context.l10n.wsArtifactsLoadFailed('$_error'),
                               style: TextStyle(color: Colors.redAccent.shade200, fontSize: 12),
                             ),
                           )
                         : _items.isEmpty
                             ? Center(
                                 child: Text(
-                                  '当前会话暂无生成的方案、脚本或图片产物',
+                                  context.l10n.wsArtifactsEmpty,
                                   style: TextStyle(
                                     color: isDark ? Colors.white38 : Colors.black38,
                                     fontSize: 12.5,
@@ -216,13 +217,13 @@ class _SessionArtifactsSheetState extends State<SessionArtifactsSheet> {
   String _resolveBadgeLabel(SessionArtifactItem item) {
     final t = item.artifactType.toLowerCase();
     final lower = item.name.toLowerCase();
-    if (lower.endsWith('.html') || lower.endsWith('.htm')) return '交互预览';
-    if (t.contains('plan') || lower.contains('plan')) return '方案文档';
-    if (t.contains('walkthrough') || lower.contains('walkthrough')) return '验收总结';
-    if (t.contains('task') || lower == 'task.md') return '任务清单';
-    if (item.isImage) return '配图';
-    if (item.isMarkdown) return '交付文档';
-    return '附件';
+    if (lower.endsWith('.html') || lower.endsWith('.htm')) return context.l10n.wsArtifactsTagPreview;
+    if (t.contains('plan') || lower.contains('plan')) return context.l10n.wsArtifactsTagPlan;
+    if (t.contains('walkthrough') || lower.contains('walkthrough')) return context.l10n.wsArtifactsTagWalkthrough;
+    if (t.contains('task') || lower == 'task.md') return context.l10n.wsArtifactsTagTask;
+    if (item.isImage) return context.l10n.wsArtifactsTagImage;
+    if (item.isMarkdown) return context.l10n.wsArtifactsTagDoc;
+    return context.l10n.wsArtifactsTagAttachment;
   }
 
   Widget _buildArtifactCard(SessionArtifactItem item, bool isDark, Color primary) {
@@ -323,7 +324,7 @@ class _SessionArtifactsSheetState extends State<SessionArtifactsSheet> {
                 ),
                 IconButton(
                   icon: Icon(Icons.download_rounded, size: 18, color: textSecondary),
-                  tooltip: '下载',
+                  tooltip: context.l10n.chatMsgDownload,
                   visualDensity: VisualDensity.compact,
                   onPressed: () => widget.onDownload(item),
                 ),
@@ -338,14 +339,14 @@ class _SessionArtifactsSheetState extends State<SessionArtifactsSheet> {
                 TextButton.icon(
                   onPressed: () => _sendArtifactReview(item),
                   icon: const Icon(Icons.rate_review_outlined, size: 14),
-                  label: const Text('修改意见', style: TextStyle(fontSize: 12)),
+                  label: Text(context.l10n.wsArtifactsFeedbackBtn, style: const TextStyle(fontSize: 12)),
                   style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                 ),
                 const SizedBox(width: 6),
                 ElevatedButton.icon(
                   onPressed: () => _approvePlan(item),
                   icon: const Icon(Icons.play_arrow_rounded, size: 15),
-                  label: const Text('批准执行', style: TextStyle(fontSize: 12)),
+                  label: Text(context.l10n.wsArtifactsApproveBtn, style: const TextStyle(fontSize: 12)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: primary,
                     foregroundColor: AppColors.accentForeground(isDark, primary),
@@ -390,7 +391,7 @@ class _ArtifactFeedbackDialogState extends State<_ArtifactFeedbackDialog> {
     return AlertDialog(
       backgroundColor: widget.isDark ? const Color(0xFF18181B) : Colors.white,
       title: Text(
-        '批注 ${widget.artifactName}',
+        context.l10n.wsArtifactsAnnotateTitle(widget.artifactName),
         style: TextStyle(
           fontSize: 15,
           fontWeight: FontWeight.bold,
@@ -403,7 +404,7 @@ class _ArtifactFeedbackDialogState extends State<_ArtifactFeedbackDialog> {
         autofocus: true,
         style: TextStyle(fontSize: 13, color: widget.isDark ? Colors.white : Colors.black87),
         decoration: InputDecoration(
-          hintText: '输入希望 Agent 调整的地方...',
+          hintText: context.l10n.wsArtifactsAnnotateHint,
           hintStyle: TextStyle(color: widget.isDark ? Colors.white30 : Colors.black26),
           filled: true,
           fillColor: widget.isDark ? const Color(0xFF111113) : const Color(0xFFF4F4F5),
@@ -413,11 +414,11 @@ class _ArtifactFeedbackDialogState extends State<_ArtifactFeedbackDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(context.l10n.commonCancel),
         ),
         ElevatedButton(
           onPressed: () => Navigator.pop(context, _ctrl.text),
-          child: const Text('发送'),
+          child: Text(context.l10n.wsArtifactsSend),
         ),
       ],
     );

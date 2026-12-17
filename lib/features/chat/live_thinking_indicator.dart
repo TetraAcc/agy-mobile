@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/duration_utils.dart';
 
@@ -75,8 +76,9 @@ class _LiveThinkingIndicatorState extends State<LiveThinkingIndicator>
 
   @override
   Widget build(BuildContext context) {
-    final baseLabel =
-        widget.focusText.trim().isNotEmpty ? widget.focusText.trim() : '正在思考并执行...';
+    final baseLabel = widget.focusText.trim().isNotEmpty
+        ? widget.focusText.trim()
+        : context.l10n.chatThinkingDefault;
     final elapsed = DateTime.now().difference(_anchorTime);
     final elapsedText = formatLiveElapsed(elapsed);
     final primary = Theme.of(context).colorScheme.primary;

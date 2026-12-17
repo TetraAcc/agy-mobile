@@ -3,7 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/responsive_layout.dart';
+import '../../core/l10n/error_l10n.dart';
+import '../../core/l10n/l10n_ext.dart';
+import '../../core/l10n/locale_provider.dart';
 import '../../core/theme/app_colors.dart';
+import '../onboarding/onboarding_wizard_dialog.dart';
 import 'auth_controller.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -50,6 +54,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
+    final appLang = ref.watch(localeProvider);
+    final l10n = context.l10n;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bgColor = isDark ? AppColors.darkBg : AppColors.lightBg;
     final useDesktopCard = ResponsiveLayout.isTabletOrLarger(context);
@@ -121,7 +127,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                   const SizedBox(height: 18),
                   Text(
-                    'TetraSync',
+                    l10n.appTitle,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 22,
@@ -132,7 +138,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '登录工作台以连接受控主机',
+                    l10n.loginSubtitle,
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 13, color: mutedColor),
                   ),
@@ -152,7 +158,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              auth.errorMessage,
+                              localizeError(context, auth.errorMessage),
                               style: const TextStyle(color: Colors.redAccent, fontSize: 12.5),
                             ),
                           ),
@@ -167,8 +173,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     textInputAction: TextInputAction.next,
                     style: TextStyle(color: textColor, fontSize: 14.5),
                     decoration: inputDec(
-                      label: '账号',
-                      hint: '请输入用户名',
+                      label: l10n.loginUsernameLabel,
+                      hint: l10n.loginUsernameHint,
                       icon: Icons.person_outline_rounded,
                     ),
                   ),
@@ -181,8 +187,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     onSubmitted: (_) => auth.isLoading ? null : _submit(),
                     style: TextStyle(color: textColor, fontSize: 14.5),
                     decoration: inputDec(
-                      label: '密码',
-                      hint: '请输入密码',
+                      label: l10n.loginPasswordLabel,
+                      hint: l10n.loginPasswordHint,
                       icon: Icons.lock_outline_rounded,
                       suffixIcon: IconButton(
                         icon: Icon(
@@ -208,7 +214,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         color: mutedColor,
                       ),
                       label: Text(
-                        _showServerField ? '收起服务器设置' : '网关: ${auth.serverConfig.baseUrl}',
+                        _showServerField
+                            ? l10n.loginServerHide
+                            : '${l10n.loginServerShow}: ${auth.serverConfig.baseUrl}',
                         style: TextStyle(fontSize: 12, color: mutedColor),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -221,8 +229,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       keyboardType: TextInputType.url,
                       style: TextStyle(color: textColor, fontSize: 13.5),
                       decoration: inputDec(
-                        label: '网关地址',
-                        hint: 'https://agy.example.com',
+                        label: l10n.loginServerLabel,
+                        hint: l10n.loginServerHint,
                         icon: Icons.link_rounded,
                       ),
                     ),
@@ -250,9 +258,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               color: accentPrimary,
                             ),
                           )
-                        : const Text(
-                            '立即登录',
-                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                        : Text(
+                            l10n.loginButton,
+                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                           ),
                   ),
       ],
@@ -286,36 +294,121 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               ),
             ),
           SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: useDesktopCard ? 420 : 380),
-                  child: useDesktopCard
-                      ? Container(
-                          padding: const EdgeInsets.fromLTRB(28, 30, 28, 26),
+            child: Stack(
+              children: [
+                Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: useDesktopCard ? 420 : 380),
+                      child: useDesktopCard
+                          ? Container(
+                              padding: const EdgeInsets.fromLTRB(28, 30, 28, 26),
+                              decoration: BoxDecoration(
+                                color: cardFill,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: isDark
+                                      ? AppColors.darkBorderStrong
+                                      : AppColors.lightBorderStrong,
+                                  width: 0.9,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.07),
+                                    blurRadius: 32,
+                                    offset: const Offset(0, 14),
+                                  ),
+                                ],
+                              ),
+                              child: formColumn,
+                            )
+                          : formColumn,
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 12,
+                  right: 16,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      InkWell(
+                        key: const ValueKey('login_onboarding_btn'),
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => showOnboardingWizardDialog(context),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                           decoration: BoxDecoration(
                             color: cardFill,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: isDark
-                                  ? AppColors.darkBorderStrong
-                                  : AppColors.lightBorderStrong,
-                              width: 0.9,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.07),
-                                blurRadius: 32,
-                                offset: const Offset(0, 14),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: borderColor),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.help_outline_rounded, size: 15, color: mutedColor),
+                              const SizedBox(width: 5),
+                              Text(
+                                l10n.onboardingEntryLabel,
+                                style: TextStyle(fontSize: 12, color: textColor),
                               ),
                             ],
                           ),
-                          child: formColumn,
-                        )
-                      : formColumn,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      PopupMenuButton<AppLanguageOption>(
+                        key: const ValueKey('login_language_btn'),
+                        tooltip: l10n.loginSwitchLanguage,
+                        onSelected: (opt) => ref.read(localeProvider.notifier).setLanguage(opt),
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: AppLanguageOption.system,
+                            child: Text(l10n.langFollowSystem),
+                          ),
+                          PopupMenuItem(
+                            value: AppLanguageOption.zh,
+                            child: Text(l10n.langZh),
+                          ),
+                          PopupMenuItem(
+                            value: AppLanguageOption.ja,
+                            child: Text(l10n.langJa),
+                          ),
+                          PopupMenuItem(
+                            value: AppLanguageOption.en,
+                            child: Text(l10n.langEn),
+                          ),
+                        ],
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: cardFill,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: borderColor),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.translate_rounded, size: 15, color: mutedColor),
+                              const SizedBox(width: 6),
+                              Text(
+                                switch (appLang) {
+                                  AppLanguageOption.zh => l10n.langZh,
+                                  AppLanguageOption.ja => l10n.langJa,
+                                  AppLanguageOption.en => l10n.langEn,
+                                  AppLanguageOption.system => l10n.langFollowSystem,
+                                },
+                                style: TextStyle(fontSize: 12, color: textColor),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
         ],

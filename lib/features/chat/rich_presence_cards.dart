@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/file_utils.dart';
 import '../../core/widgets/app_top_toast.dart';
+import '../../l10n/generated/app_localizations_zh.dart';
 import '../../models/models.dart';
 
 class PluginCardInfo {
@@ -334,10 +336,12 @@ class RichPresenceParser {
     String markdown, {
     required bool hasPluginCards,
     String nodeName = '',
+    AppLocalizations? l10n,
   }) {
     if (markdown.trim().isEmpty) return null;
+    final t = l10n ?? AppLocalizationsZh();
     final masked = _maskCodeSegments(markdown);
-    final hostLabel = nodeName.trim().isNotEmpty ? '【${nodeName.trim()}】' : '对应宿主机';
+    final hostLabel = nodeName.trim().isNotEmpty ? '【${nodeName.trim()}】' : t.chatPresenceHostFallback;
 
     if (!hasPluginCards) {
       final hasPluginAuthSignal = RegExp(
@@ -348,8 +352,8 @@ class RichPresenceParser {
       if (hasPluginAuthSignal) {
         return ActionNeededNotice(
           kind: ActionNeededKind.pluginAuth,
-          title: '插件账号需要重新授权',
-          description: '检测到插件鉴权失效。请在$hostLabel的 Antigravity → Plugins Manager 中重新登录对应账号，完成后点击下方按钮让 Agent 继续。',
+          title: t.chatPresenceAuthTitle,
+          description: t.chatPresenceAuthDesc(hostLabel),
           retryPrompt: '我已在宿主机完成插件重新登录，请重试刚才的操作。',
           icon: Icons.vpn_key_outlined,
         );
@@ -363,8 +367,8 @@ class RichPresenceParser {
     if (hasBrowserGate) {
       return ActionNeededNotice(
         kind: ActionNeededKind.browserIntervention,
-        title: '需要宿主机浏览器人工接管',
-        description: '当前网页流程遇到登录、支付或人机验证，无法自动绕过。请在$hostLabel的浏览器窗口完成操作后点击下方按钮继续。',
+        title: t.chatPresenceBrowserTitle,
+        description: t.chatPresenceBrowserDesc(hostLabel),
         retryPrompt: '我已在宿主机浏览器完成验证/操作，请继续执行。',
         icon: Icons.open_in_browser_rounded,
       );
@@ -374,13 +378,14 @@ class RichPresenceParser {
   }
 
   /// Format tool call chips with dedicated icons & human-friendly labels for plugins, MCP, and built-ins.
-  static ToolChipPresentation describeToolCall(ToolCallItem tool) {
+  static ToolChipPresentation describeToolCall(ToolCallItem tool, [AppLocalizations? l10n]) {
+    final t = l10n ?? AppLocalizationsZh();
     final name = tool.name.trim();
     final args = tool.args;
 
     if (name == 'edit_file' || name == 'replace_file_content' || name == 'multi_replace_file_content') {
       final p = FileUtils.cleanPath(args['Path'] ?? args['path'] ?? args['TargetFile'] ?? args['target_file']);
-      final f = p.isEmpty ? '文件' : p.split(RegExp(r'[\\/]')).last;
+      final f = p.isEmpty ? 'file' : p.split(RegExp(r'[\\/]')).last;
       return ToolChipPresentation(
         label: 'edit: $f',
         icon: Icons.edit_note_rounded,
@@ -389,7 +394,7 @@ class RichPresenceParser {
     }
     if (name == 'write_file') {
       final p = FileUtils.cleanPath(args['Path'] ?? args['path']);
-      final f = p.isEmpty ? '文件' : p.split(RegExp(r'[\\/]')).last;
+      final f = p.isEmpty ? 'file' : p.split(RegExp(r'[\\/]')).last;
       return ToolChipPresentation(
         label: 'write: $f',
         icon: Icons.post_add_rounded,
@@ -398,7 +403,7 @@ class RichPresenceParser {
     }
     if (name == 'read_file') {
       final p = FileUtils.cleanPath(args['Path'] ?? args['path']);
-      final f = p.isEmpty ? '文件' : p.split(RegExp(r'[\\/]')).last;
+      final f = p.isEmpty ? 'file' : p.split(RegExp(r'[\\/]')).last;
       return ToolChipPresentation(
         label: 'read: $f',
         icon: Icons.menu_book_rounded,
@@ -426,7 +431,7 @@ class RichPresenceParser {
       final cleanServer = server.contains('_') ? server.split('_').first : server;
       final label = [cleanServer, toolName].where((e) => e.isNotEmpty).join('/');
       return ToolChipPresentation(
-        label: label.isNotEmpty ? 'MCP: $label' : 'MCP 工具调用',
+        label: label.isNotEmpty ? 'MCP: $label' : t.chatPresenceMcpDefault,
         icon: Icons.hub_rounded,
         isPluginOrMcp: true,
       );
@@ -441,8 +446,8 @@ class RichPresenceParser {
       );
     }
     if (name == 'list_plugin_accounts') {
-      return const ToolChipPresentation(
-        label: '检查插件账号',
+      return ToolChipPresentation(
+        label: t.chatPresencePluginAccount,
         icon: Icons.manage_accounts_outlined,
         isPluginOrMcp: true,
       );
@@ -451,7 +456,7 @@ class RichPresenceParser {
       final rawQueries = args['queries'];
       final qText = rawQueries is List && rawQueries.isNotEmpty ? rawQueries.first.toString().trim() : '';
       return ToolChipPresentation(
-        label: qText.isNotEmpty ? '插件市场: $qText' : '搜索插件市场',
+        label: qText.isNotEmpty ? 'Marketplace: $qText' : t.chatPresencePluginMarket,
         icon: Icons.extension_rounded,
         isPluginOrMcp: true,
       );
@@ -459,57 +464,57 @@ class RichPresenceParser {
     if (name == 'search_web') {
       final q = (args['query'] ?? '').toString().trim();
       return ToolChipPresentation(
-        label: q.isNotEmpty ? '搜索: $q' : '网页搜索',
+        label: q.isNotEmpty ? t.chatPresenceWebSearchQuery(q) : t.chatPresenceWebSearch,
         icon: Icons.travel_explore_rounded,
       );
     }
     if (name == 'invoke_subagent') {
       final role = (args['Role'] ?? args['TypeName'] ?? '').toString().trim();
       return ToolChipPresentation(
-        label: role.isNotEmpty ? '子代理: $role' : '启动子代理',
+        label: role.isNotEmpty ? t.chatPresenceSubagentRole(role) : t.chatPresenceSubagentStart,
         icon: Icons.smart_toy_outlined,
       );
     }
     if (name == 'webview_browser') {
-      return const ToolChipPresentation(
-        label: '浏览器操作',
+      return ToolChipPresentation(
+        label: t.chatPresenceBrowserAction,
         icon: Icons.language_rounded,
       );
     }
     if (name == 'generate_image') {
-      return const ToolChipPresentation(
-        label: '生成图片',
+      return ToolChipPresentation(
+        label: t.chatPresenceGenImage,
         icon: Icons.image_outlined,
       );
     }
     if (name == 'schedule') {
-      return const ToolChipPresentation(
-        label: '定时任务',
+      return ToolChipPresentation(
+        label: t.chatPresenceSchedule,
         icon: Icons.alarm_rounded,
       );
     }
     if (name == 'ask_question') {
-      return const ToolChipPresentation(
-        label: '交互确认',
+      return ToolChipPresentation(
+        label: t.chatPresenceAskUser,
         icon: Icons.quiz_outlined,
       );
     }
     if (name == 'update_steps') {
-      return const ToolChipPresentation(
-        label: '更新进度',
+      return ToolChipPresentation(
+        label: t.chatPresenceUpdateSteps,
         icon: Icons.checklist_rounded,
       );
     }
     if (name == 'update_focus') {
       final focus = (args['focus'] ?? '').toString().trim();
       return ToolChipPresentation(
-        label: focus.isNotEmpty ? focus : '更新焦点',
+        label: focus.isNotEmpty ? focus : t.chatPresenceUpdateFocus,
         icon: Icons.track_changes_rounded,
       );
     }
     if (name == 'enter_plan_mode' || name == 'exit_plan_mode') {
       return ToolChipPresentation(
-        label: name == 'enter_plan_mode' ? '进入规划模式' : '提交执行计划',
+        label: name == 'enter_plan_mode' ? t.chatPresenceEnterPlan : t.chatPresenceSubmitPlan,
         icon: Icons.architecture_rounded,
       );
     }
@@ -645,7 +650,7 @@ class _PluginPresenceCardState extends State<PluginPresenceCard> {
                             borderRadius: BorderRadius.circular(5),
                           ),
                           child: Text(
-                            isAuth ? '需重新登录' : '插件卡片',
+                            isAuth ? context.l10n.chatPresencePluginAuthTag : context.l10n.chatPresencePluginCardTag,
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
@@ -674,9 +679,9 @@ class _PluginPresenceCardState extends State<PluginPresenceCard> {
           Text(
             isAuth
                 ? (widget.onRemoteSignIn != null
-                    ? '该插件需要重新完成 OAuth 登录。可直接点下方「远程登录授权」在手机/浏览器完成授权，完成后再通知 Agent 继续。'
-                    : 'OAuth 授权由宿主机客户端托管，远程端暂无法直接登录。请在$hostLabel的 Antigravity → Plugins Manager 中重新点击 Sign in，完成后可点下方按钮重试。')
-                : '该卡片对应 Antigravity 插件（ID: ${widget.info.catalogId}）。请在$hostLabel的 Antigravity 插件市场中安装或启用。',
+                    ? context.l10n.chatPresenceOauthDesc
+                    : context.l10n.chatPresenceHostOauthDesc(hostLabel))
+                : context.l10n.chatPresenceInstallDesc(widget.info.catalogId, hostLabel),
             style: TextStyle(
               fontSize: 11.5,
               height: 1.48,
@@ -696,7 +701,7 @@ class _PluginPresenceCardState extends State<PluginPresenceCard> {
                   Clipboard.setData(ClipboardData(text: widget.info.catalogId));
                   AppTopToast.show(
                     context,
-                    '已复制插件 ID: ${widget.info.catalogId}',
+                    context.l10n.chatPresenceCopiedPluginId(widget.info.catalogId),
                     duration: const Duration(milliseconds: 1600),
                   );
                 },
@@ -708,7 +713,7 @@ class _PluginPresenceCardState extends State<PluginPresenceCard> {
                       Icon(Icons.copy_rounded, size: 12, color: isDark ? Colors.white54 : Colors.black45),
                       const SizedBox(width: 4),
                       Text(
-                        '复制插件 ID',
+                        context.l10n.chatPresenceCopyPluginId,
                         style: TextStyle(
                           fontSize: 11,
                           color: isDark ? Colors.white54 : Colors.black54,
@@ -737,9 +742,9 @@ class _PluginPresenceCardState extends State<PluginPresenceCard> {
                     ),
                   ),
                   icon: const Icon(Icons.key_rounded, size: 13),
-                  label: const Text(
-                    '远程登录授权',
-                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                  label: Text(
+                    context.l10n.chatPresenceRemoteOauth,
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                   ),
                 ),
               if (widget.onQuickReply != null)
@@ -750,7 +755,7 @@ class _PluginPresenceCardState extends State<PluginPresenceCard> {
                           Icon(Icons.check_circle_outline_rounded, size: 14, color: AppColors.statusGreen(isDark)),
                           const SizedBox(width: 4),
                           Text(
-                            '已通知重试',
+                            context.l10n.chatPresenceRetriedToast,
                             style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w600,
@@ -776,7 +781,7 @@ class _PluginPresenceCardState extends State<PluginPresenceCard> {
                               )
                             : const Icon(Icons.refresh_rounded, size: 14),
                         label: Text(
-                          isAuth ? '我已登录，重试' : '已安装，继续',
+                          isAuth ? context.l10n.chatPresenceBtnReloginRetry : context.l10n.chatPresenceBtnInstalledContinue,
                           style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                         ),
                       ),
@@ -868,7 +873,7 @@ class _ActionNeededCardState extends State<ActionNeededCard> {
               alignment: Alignment.centerRight,
               child: _sent
                   ? Text(
-                      '已通知继续执行',
+                      context.l10n.chatPresenceContinuedToast,
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
@@ -891,7 +896,7 @@ class _ActionNeededCardState extends State<ActionNeededCard> {
                               child: CircularProgressIndicator(strokeWidth: 1.8, color: accent),
                             )
                           : const Icon(Icons.play_arrow_rounded, size: 15),
-                      label: const Text('我已处理，继续', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                      label: Text(context.l10n.chatPresenceBtnHandledContinue, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
                     ),
             ),
           ],
@@ -973,7 +978,7 @@ class AgentEmbedCard extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(5),
                               ),
                               child: Text(
-                                'HTML 交互预览',
+                                context.l10n.chatPresenceHtmlPreview,
                                 style: TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.w700,
@@ -1006,7 +1011,7 @@ class AgentEmbedCard extends StatelessWidget {
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                     icon: const Icon(Icons.web_asset_rounded, size: 14),
-                    label: const Text('预览', style: TextStyle(fontSize: 12)),
+                    label: Text(context.l10n.chatMsgPreview, style: const TextStyle(fontSize: 12)),
                   ),
                 ],
               ),

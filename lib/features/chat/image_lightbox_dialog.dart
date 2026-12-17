@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 
 /// Opens an immersive full-screen image lightbox with optional [heroTag],
@@ -217,7 +218,7 @@ class _ImmersiveImageLightboxPageState
                             const SizedBox(width: 6),
                             if (widget.onOpenExternal != null)
                               IconButton(
-                                tooltip: '在新标签页打开原图',
+                                tooltip: context.l10n.chatLightboxOpenNewTab,
                                 visualDensity: VisualDensity.compact,
                                 constraints: const BoxConstraints(
                                   minWidth: 32,
@@ -232,7 +233,7 @@ class _ImmersiveImageLightboxPageState
                                 onPressed: widget.onOpenExternal,
                               ),
                             IconButton(
-                              tooltip: '关闭（或向下拖动图片）',
+                              tooltip: context.l10n.chatLightboxCloseHint,
                               visualDensity: VisualDensity.compact,
                               constraints: const BoxConstraints(
                                 minWidth: 32,

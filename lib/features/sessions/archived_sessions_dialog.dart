@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
@@ -82,11 +83,12 @@ class _ArchivedSessionsDialogState extends State<ArchivedSessionsDialog> {
     setState(() {
       _items = _items.where((e) => e.id != item.id).toList();
     });
-    AppTopToast.show(context, '已召回「${item.title}」');
+    AppTopToast.show(context, context.l10n.archivedRestoredToast(item.title));
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final primary = Theme.of(context).colorScheme.primary;
     final muted = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
@@ -111,20 +113,20 @@ class _ArchivedSessionsDialogState extends State<ArchivedSessionsDialog> {
         children: [
           Icon(Icons.archive_outlined, size: 18, color: primary),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: Text(
-              '已归档会话',
-              style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+              l10n.archivedTitle,
+              style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
             ),
           ),
           IconButton(
-            tooltip: '刷新已归档列表',
+            tooltip: l10n.archivedRefreshTooltip,
             icon: const Icon(Icons.refresh_rounded, size: 18),
             visualDensity: VisualDensity.compact,
             onPressed: _loading ? null : _load,
           ),
           IconButton(
-            tooltip: '关闭',
+            tooltip: l10n.commonClose,
             icon: const Icon(Icons.close_rounded, size: 18),
             visualDensity: VisualDensity.compact,
             onPressed: () => Navigator.pop(context),
@@ -148,7 +150,7 @@ class _ArchivedSessionsDialogState extends State<ArchivedSessionsDialog> {
                 onChanged: (val) => setState(() => _query = val),
                 style: TextStyle(fontSize: 12.5, color: isDark ? Colors.white : Colors.black87),
                 decoration: InputDecoration(
-                  hintText: '搜索已归档会话标题或项目...',
+                  hintText: l10n.archivedSearchHint,
                   hintStyle: TextStyle(fontSize: 12, color: muted),
                   prefixIcon: Icon(Icons.search_rounded, size: 16, color: muted),
                   suffixIcon: _query.isNotEmpty
@@ -177,14 +179,14 @@ class _ArchivedSessionsDialogState extends State<ArchivedSessionsDialog> {
                             children: [
                               Text(_error!, style: TextStyle(fontSize: 12.5, color: muted), textAlign: TextAlign.center),
                               const SizedBox(height: 10),
-                              OutlinedButton(onPressed: _load, child: const Text('重试')),
+                              OutlinedButton(onPressed: _load, child: Text(l10n.commonRetry)),
                             ],
                           ),
                         )
                       : filtered.isEmpty
                           ? Center(
                               child: Text(
-                                _items.isEmpty ? '暂无已归档会话' : '未找到匹配的已归档会话',
+                                _items.isEmpty ? l10n.archivedEmpty : l10n.archivedNoMatch,
                                 style: TextStyle(fontSize: 12.5, color: muted),
                               ),
                             )
@@ -271,7 +273,7 @@ class _ArchivedSessionsDialogState extends State<ArchivedSessionsDialog> {
                                                 textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
                                               ),
-                                              child: Text(busy ? '处理中' : '召回'),
+                                              child: Text(busy ? l10n.archivedRestoreBusy : l10n.archivedRestoreBtn),
                                             ),
                                           ],
                                         ],

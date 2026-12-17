@@ -386,16 +386,25 @@ class LatexMathConverter {
     multiLine: true,
   );
 
-  // Matches display math $$...$$ or \[...\]
+  // Matches display math $$...$$ or \[...\] (not preceded by another \)
   static final RegExp _displayMathRe = RegExp(
-    r'\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]',
+    r'\$\$([\s\S]+?)\$\$|(?<!\\)\\\[([\s\S]+?)(?<!\\)\\\]',
     multiLine: true,
   );
 
-  // Matches inline math \(...\)
+  // Matches inline math \(...\) (not preceded by another \)
   static final RegExp _parenInlineMathRe = RegExp(
-    r'\\\(([^\n]+?)\\\)',
+    r'(?<!\\)\\\(([^\n]+?)(?<!\\)\\\)',
   );
+
+  static bool looksLikeMathBody(String body) {
+    // Reject prose annotations like \(说明\) or \[注：...\] that have no math
+    // commands, operators, digits, or single-letter variables.
+    return RegExp(r'[\\^_=+\-*/<>|0-9]|[A-Za-z]').hasMatch(body);
+  }
+
+  static bool _looksLikeParenOrBracketMath(String body) =>
+      looksLikeMathBody(body);
 
   // Matches inline math $...$ adhering to Pandoc/KaTeX boundary rules:
   // - Not preceded by `\` or `$` or alphanumeric/digit directly attached to currency
@@ -450,15 +459,19 @@ class LatexMathConverter {
 
     // 1. Display math $$...$$ and \[...\]
     out = out.replaceAllMapped(_displayMathRe, (m) {
+      final isBracket = m.group(1) == null;
       final body = (m.group(1) ?? m.group(2) ?? '').trim();
       if (body.isEmpty) return m.group(0)!;
+      if (isBracket && !_looksLikeParenOrBracketMath(body)) return m.group(0)!;
       return convertMathExpression(body, escapeForMarkdown: true);
     });
 
     // 2. Inline \(...\)
     out = out.replaceAllMapped(_parenInlineMathRe, (m) {
       final body = (m.group(1) ?? '').trim();
-      if (body.isEmpty) return m.group(0)!;
+      if (body.isEmpty || !_looksLikeParenOrBracketMath(body)) {
+        return m.group(0)!;
+      }
       return convertMathExpression(body, escapeForMarkdown: true);
     });
 

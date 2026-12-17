@@ -1,0 +1,977 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AGY Remote v3.0.0 — Cross-Platform Control Hub for Google Antigravity</title>
+  <style>
+    :root {
+      --bg: #0d1014;
+      --rail: #10141a;
+      --surface: #161b22;
+      --card: #1c222d;
+      --card-hi: #232a38;
+      --border: #2a3242;
+      --text: #eef2f8;
+      --muted: #93a0b5;
+      --primary: #52d1a0;
+      --primary-on: #06281c;
+      --primary-bg: rgba(82, 209, 160, 0.14);
+      --amber: #eab308;
+      --amber-bg: rgba(234, 179, 8, 0.12);
+      --blue: #60a5fa;
+      --blue-bg: rgba(96, 165, 250, 0.12);
+      --rose: #fb7185;
+      --rose-bg: rgba(251, 113, 133, 0.12);
+      --code-bg: #0a0d12;
+      --shadow: 0 22px 54px rgba(0, 0, 0, 0.45);
+    }
+    html[data-theme="light"] {
+      --bg: #f2f4f7;
+      --rail: #f7f9fb;
+      --surface: #ffffff;
+      --card: #f8fafc;
+      --card-hi: #eef2f7;
+      --border: #dce2ec;
+      --text: #151b26;
+      --muted: #5b667a;
+      --primary: #147a56;
+      --primary-on: #ffffff;
+      --primary-bg: rgba(20, 122, 86, 0.10);
+      --amber: #b45309;
+      --amber-bg: rgba(180, 83, 9, 0.10);
+      --blue: #1d5cd6;
+      --blue-bg: rgba(29, 92, 214, 0.10);
+      --rose: #be123c;
+      --rose-bg: rgba(190, 18, 60, 0.10);
+      --code-bg: #f1f5f9;
+      --shadow: 0 18px 42px rgba(15, 23, 42, 0.08);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans JP", "PingFang SC", sans-serif;
+      line-height: 1.55;
+    }
+    a { color: var(--primary); text-decoration: none; }
+    code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; }
+    .container { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+
+    /* Top Nav */
+    .topbar {
+      position: sticky; top: 0; z-index: 40;
+      background: color-mix(in srgb, var(--surface) 88%, transparent);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1180px; margin: 0 auto; padding: 10px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 15px; }
+    .brand-mark {
+      width: 28px; height: 28px; border-radius: 8px;
+      background: var(--primary-bg); border: 1px solid var(--primary);
+      color: var(--primary); display: grid; place-items: center; font-size: 13px; font-weight: 800;
+    }
+    .ver-pill {
+      font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      background: var(--primary-bg); color: var(--primary); border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent);
+    }
+    .nav-links { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+    .nav-links a { color: var(--muted); font-weight: 500; }
+    .nav-links a:hover { color: var(--text); }
+    .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .pill-btn {
+      background: var(--card); color: var(--muted); border: 1px solid var(--border);
+      border-radius: 8px; padding: 5px 10px; font-size: 12px; cursor: pointer; font-weight: 500;
+    }
+    .pill-btn.active {
+      background: var(--primary-bg); color: var(--primary); border-color: var(--primary); font-weight: 700;
+    }
+
+    /* Hero */
+    .hero { padding: 48px 0 32px; text-align: center; }
+    .hero h1 {
+      font-size: clamp(28px, 4vw, 44px); margin: 0 0 12px; letter-spacing: -0.02em; line-height: 1.18;
+    }
+    .hero p {
+      max-width: 720px; margin: 0 auto 22px; color: var(--muted); font-size: 15.5px;
+    }
+    .hero-actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+    .btn-primary {
+      background: var(--primary); color: var(--primary-on); border: none;
+      border-radius: 10px; padding: 10px 18px; font-size: 13.5px; font-weight: 700; cursor: pointer;
+    }
+    .btn-secondary {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 18px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+    }
+    .section { padding: 30px 0 42px; }
+    .section-head { margin-bottom: 18px; }
+    .section-head h2 { margin: 0 0 6px; font-size: 22px; letter-spacing: -0.01em; }
+    .section-head p { margin: 0; color: var(--muted); font-size: 13.5px; }
+
+    /* 3-Pane Workbench Demo */
+    .workbench {
+      display: grid; grid-template-columns: 230px 1fr 310px;
+      height: 580px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 16px; overflow: hidden; box-shadow: var(--shadow);
+    }
+    @media (max-width: 960px) {
+      .workbench { grid-template-columns: 1fr; height: auto; }
+      .wb-side, .wb-right { max-height: 320px; }
+    }
+    .wb-side {
+      background: var(--rail); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; padding: 12px; gap: 10px; overflow-y: auto;
+    }
+    .node-switch { display: flex; flex-direction: column; gap: 6px; }
+    .node-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      background: var(--card); border: 1px solid var(--border); border-radius: 9px;
+      padding: 7px 9px; font-size: 12px; cursor: pointer; color: var(--text); text-align: left;
+    }
+    .node-item.active { border-color: var(--primary); background: var(--primary-bg); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); flex-shrink: 0; }
+    .seg-row { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--card); padding: 3px; border-radius: 8px; border: 1px solid var(--border); }
+    .seg-btn {
+      border: none; background: transparent; color: var(--muted); font-size: 11px; padding: 5px 4px;
+      border-radius: 6px; cursor: pointer; font-weight: 600;
+    }
+    .seg-btn.active { background: var(--surface); color: var(--primary); }
+    .sess-list { display: flex; flex-direction: column; gap: 4px; }
+    .sess-group-lbl { font-size: 10.5px; color: var(--muted); font-weight: 700; margin: 6px 2px 2px; text-transform: uppercase; }
+    .sess-item {
+      padding: 7px 9px; border-radius: 8px; font-size: 12px; cursor: pointer;
+      color: var(--muted); border: 1px solid transparent; display: flex; justify-content: space-between; gap: 6px;
+    }
+    .sess-item.active { background: var(--card); color: var(--text); border-color: var(--border); font-weight: 600; }
+
+    /* Center Chat */
+    .wb-chat { display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+    .wb-chat-top {
+      height: 46px; padding: 0 14px; border-bottom: 1px solid var(--border);
+      background: var(--surface); display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600;
+    }
+    .chat-stream { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+    .msg {
+      max-width: 88%; padding: 10px 13px; border-radius: 12px; font-size: 13px;
+      border: 1px solid var(--border); background: var(--surface);
+    }
+    .msg.user {
+      align-self: flex-end; background: var(--primary-bg);
+      border-color: color-mix(in srgb, var(--primary) 40%, transparent);
+    }
+    .math-block {
+      margin: 8px 0 4px; padding: 10px 12px; border-radius: 9px;
+      background: var(--code-bg); border: 1px solid var(--border);
+      font-family: "Cambria Math", "Times New Roman", serif; font-size: 14.5px; overflow-x: auto;
+    }
+    .msg-actions { display: flex; gap: 8px; margin-top: 6px; }
+    .micro-btn {
+      font-size: 11px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--card); color: var(--muted); cursor: pointer;
+    }
+    .micro-btn:hover { color: var(--text); border-color: var(--primary); }
+    .approval-card {
+      border: 1px solid color-mix(in srgb, var(--amber) 50%, transparent);
+      background: var(--amber-bg); border-radius: 11px; padding: 10px 12px; font-size: 12.5px;
+    }
+    .approval-head { font-weight: 700; color: var(--amber); margin-bottom: 5px; display: flex; justify-content: space-between; }
+    .approval-cmd {
+      background: var(--code-bg); border: 1px solid var(--border); border-radius: 7px;
+      padding: 6px 8px; font-size: 11.5px; margin: 6px 0 8px;
+    }
+    .approval-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+    .app-btn {
+      border-radius: 7px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text);
+    }
+    .app-btn.allow { background: var(--primary); color: var(--primary-on); border-color: var(--primary); }
+    .app-btn.deny { color: var(--rose); border-color: color-mix(in srgb, var(--rose) 45%, transparent); }
+    .chat-input-wrap {
+      padding: 10px 12px; border-top: 1px solid var(--border); background: var(--surface);
+      display: flex; gap: 8px;
+    }
+    .chat-input {
+      flex: 1; background: var(--card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 9px; padding: 8px 10px; font-size: 12.5px; outline: none;
+    }
+
+    /* Right Workspace */
+    .wb-right {
+      background: var(--rail); border-left: 1px solid var(--border);
+      display: flex; flex-direction: column; min-width: 0;
+    }
+    .ws-tabs {
+      display: flex; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--surface); flex-wrap: wrap;
+    }
+    .ws-tab {
+      border: 1px solid transparent; background: transparent; color: var(--muted);
+      font-size: 11.5px; font-weight: 600; padding: 5px 8px; border-radius: 7px; cursor: pointer;
+    }
+    .ws-tab.active { background: var(--primary-bg); color: var(--primary); border-color: color-mix(in srgb, var(--primary) 35%, transparent); }
+    .ws-body { flex: 1; padding: 12px; overflow-y: auto; font-size: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .diff-line { font-family: monospace; font-size: 11px; padding: 2px 6px; border-radius: 4px; white-space: pre-wrap; }
+    .diff-add { background: rgba(82, 209, 160, 0.14); color: var(--primary); }
+    .diff-del { background: var(--rose-bg); color: var(--rose); }
+    .term-box {
+      background: #090b10; color: #d1fae5; border: 1px solid var(--border); border-radius: 9px;
+      padding: 10px; font-family: monospace; font-size: 11.5px; min-height: 220px; white-space: pre-wrap;
+    }
+
+    /* Onboarding Wizard Section */
+    .wizard-box {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      padding: 20px; box-shadow: var(--shadow); max-width: 760px; margin: 0 auto;
+    }
+    .wizard-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .step-badge {
+      font-size: 11.5px; font-weight: 700; color: var(--primary); background: var(--primary-bg);
+      padding: 3px 10px; border-radius: 999px;
+    }
+    .choice-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0; }
+    @media (max-width: 640px) { .choice-grid { grid-template-columns: 1fr; } }
+    .choice-card {
+      background: var(--card); border: 1.5px solid var(--border); border-radius: 11px; padding: 12px;
+      cursor: pointer; text-align: left; color: var(--text); display: flex; flex-direction: column; gap: 4px;
+    }
+    .choice-card.selected { border-color: var(--primary); background: var(--primary-bg); }
+    .choice-head { display: flex; justify-content: space-between; font-weight: 700; font-size: 13.5px; }
+    .choice-tag { font-size: 10.5px; padding: 2px 7px; border-radius: 5px; background: var(--primary-bg); color: var(--primary); }
+    .choice-desc { font-size: 12px; color: var(--muted); }
+    .mac-note { font-size: 12px; color: var(--rose); margin: 4px 0 8px; }
+    .cmd-box {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; font-size: 11.5px; color: var(--primary); margin-top: 6px; overflow-x: auto;
+    }
+    .field-input {
+      width: 100%; background: var(--card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 9px; padding: 9px 11px; font-size: 13px; margin-top: 4px;
+    }
+    .wizard-footer {
+      display: flex; align-items: center; justify-content: space-between; margin-top: 14px;
+      padding-top: 12px; border-top: 1px solid var(--border);
+    }
+
+    /* Architecture & Platform Matrix */
+    .arch-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      padding: 20px; margin-bottom: 18px; overflow-x: auto;
+    }
+    .table-wrap {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow-x: auto;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 12px 14px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    th { background: var(--rail); font-weight: 700; font-size: 12px; color: var(--muted); text-transform: uppercase; }
+    tr:last-child td { border-bottom: none; }
+    .status-ok { color: var(--primary); font-weight: 700; }
+    .status-pwa { color: var(--blue); font-weight: 700; }
+    .status-no { color: var(--rose); font-weight: 700; }
+
+    footer {
+      padding: 26px 0 40px; text-align: center; color: var(--muted); font-size: 12.5px;
+      border-top: 1px solid var(--border); margin-top: 24px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark">A</span>
+        <span>AGY Remote</span>
+        <span class="ver-pill">v3.0.0</span>
+      </div>
+      <nav class="nav-links">
+        <a href="#demo" id="navDemo">Workbench Demo</a>
+        <a href="#wizard" id="navWizard">Setup Wizard</a>
+        <a href="#arch" id="navArch">Architecture &amp; Matrix</a>
+      </nav>
+      <div class="controls">
+        <button class="pill-btn active" onclick="setLang('en', this)">English</button>
+        <button class="pill-btn" onclick="setLang('ja', this)">日本語</button>
+        <button class="pill-btn" onclick="setLang('zh', this)">简体中文</button>
+        <button class="pill-btn" id="themeBtn" onclick="toggleTheme()">Light</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <h1 id="heroTitle"></h1>
+      <p id="heroDesc"></p>
+      <div class="hero-actions">
+        <a href="#demo"><button class="btn-primary" id="heroBtnDemo"></button></a>
+        <a href="#wizard"><button class="btn-secondary" id="heroBtnWizard"></button></a>
+      </div>
+    </section>
+
+    <section class="section" id="demo">
+      <div class="section-head">
+        <h2 id="demoTitle"></h2>
+        <p id="demoSub"></p>
+      </div>
+      <div class="workbench">
+        <aside class="wb-side">
+          <div class="node-switch" id="nodeList"></div>
+          <div class="seg-row">
+            <button class="seg-btn active" id="grpProjBtn" onclick="setGroupBy('project')"></button>
+            <button class="seg-btn" id="grpActBtn" onclick="setGroupBy('activity')"></button>
+          </div>
+          <div class="sess-list" id="sessionList"></div>
+        </aside>
+
+        <section class="wb-chat">
+          <div class="wb-chat-top">
+            <span id="chatHeaderTitle"></span>
+            <span class="ver-pill" id="chatNodeBadge"></span>
+          </div>
+          <div class="chat-stream" id="chatStream"></div>
+          <form class="chat-input-wrap" onsubmit="sendDemoMsg(event)">
+            <input class="chat-input" id="chatInput" type="text" />
+            <button class="btn-primary" type="submit" id="chatSendBtn" style="padding:7px 14px;font-size:12px;"></button>
+          </form>
+        </section>
+
+        <aside class="wb-right">
+          <div class="ws-tabs" id="wsTabs"></div>
+          <div class="ws-body" id="wsBody"></div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="section" id="wizard">
+      <div class="section-head">
+        <h2 id="wizSecTitle"></h2>
+        <p id="wizSecSub"></p>
+      </div>
+      <div class="wizard-box">
+        <div class="wizard-top">
+          <span class="step-badge" id="wizBadge">1 / 5</span>
+          <div id="wizCrumbs" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+          <button class="pill-btn" id="wizResetBtn" onclick="resetWizard()"></button>
+        </div>
+        <h3 id="wizTitle" style="margin:0 0 4px;font-size:17px;"></h3>
+        <p id="wizSub" style="margin:0 0 12px;font-size:12.5px;color:var(--muted);"></p>
+        <div id="wizBody"></div>
+        <div class="wizard-footer">
+          <div id="wizDots" style="display:flex;gap:6px;"></div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn-secondary" id="wizPrevBtn" onclick="wizPrev()" style="padding:7px 13px;font-size:12.5px;"></button>
+            <button class="btn-primary" id="wizNextBtn" onclick="wizNext()" style="padding:7px 15px;font-size:12.5px;"></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="arch">
+      <div class="section-head">
+        <h2 id="archTitle"></h2>
+        <p id="archSub"></p>
+      </div>
+      <div class="arch-card">
+        <svg viewBox="0 0 920 185" width="100%" height="auto" style="min-width:640px;display:block;">
+          <rect x="14" y="24" width="215" height="136" rx="12" fill="var(--card)" stroke="var(--border)" />
+          <text x="121" y="54" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">Clients</text>
+          <text x="121" y="80" text-anchor="middle" fill="var(--muted)" font-size="11.5">Windows Desktop + Capsule</text>
+          <text x="121" y="102" text-anchor="middle" fill="var(--muted)" font-size="11.5">Android APK + Home Widgets</text>
+          <text x="121" y="124" text-anchor="middle" fill="var(--muted)" font-size="11.5">Web / iOS Safari PWA</text>
+
+          <line x1="229" y1="92" x2="320" y2="92" stroke="var(--primary)" stroke-width="2" stroke-dasharray="5 4" />
+          <text x="274" y="79" text-anchor="middle" fill="var(--primary)" font-size="10.5" font-weight="700">Tailscale / HTTPS</text>
+
+          <rect x="320" y="24" width="240" height="136" rx="12" fill="var(--primary-bg)" stroke="var(--primary)" />
+          <text x="440" y="54" text-anchor="middle" fill="var(--primary)" font-size="13.5" font-weight="700">Edge Gateway (:8768)</text>
+          <text x="440" y="80" text-anchor="middle" fill="var(--text)" font-size="11.5">scrypt Auth + JWT / Cookie</text>
+          <text x="440" y="102" text-anchor="middle" fill="var(--text)" font-size="11.5">RBAC &amp; Web Static Hosting</text>
+          <text x="440" y="124" text-anchor="middle" fill="var(--text)" font-size="11.5">Discord / ntfy Notifications</text>
+
+          <line x1="560" y1="92" x2="655" y2="92" stroke="var(--primary)" stroke-width="2" />
+          <text x="607" y="79" text-anchor="middle" fill="var(--primary)" font-size="10.5" font-weight="700">HMAC-SHA256</text>
+
+          <rect x="655" y="24" width="250" height="136" rx="12" fill="var(--card)" stroke="var(--border)" />
+          <text x="780" y="54" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">Stateless Node Agents (:8765)</text>
+          <text x="780" y="80" text-anchor="middle" fill="var(--muted)" font-size="11.5">Windows Tray App (IDE / CLI)</text>
+          <text x="780" y="102" text-anchor="middle" fill="var(--muted)" font-size="11.5">Linux CLI + systemd (IDE / CLI)</text>
+          <text x="780" y="124" text-anchor="middle" fill="var(--muted)" font-size="11.5">PTY Terminal &amp; Root Sandbox</text>
+        </svg>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th id="thRole"></th>
+              <th id="thPlatform"></th>
+              <th id="thStatus"></th>
+              <th id="thNotes"></th>
+            </tr>
+          </thead>
+          <tbody id="matrixBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer id="footerText"></footer>
+
+  <script>
+    const appState = {
+      lang: 'en',
+      theme: 'dark',
+      nodeId: 'win',
+      groupBy: 'project',
+      sessionId: 's1',
+      wsTab: 'files',
+      approvalState: 'pending',
+      wizStep: 0,
+      wizTopo: 'single',
+      wizOs: 'windows',
+      wizEngine: 'ide',
+      wizUser: 'admin',
+      wizPass: '',
+      termLog: ['AGY Remote PTY Ready. Type `help`, `status`, `ls`, or `clear`.'],
+      btwItems: [],
+      diffComment: ''
+    };
+
+    const copy = {
+      en: {
+        navDemo: 'Workbench Demo', navWizard: 'Setup Wizard', navArch: 'Architecture & Matrix',
+        themeLight: 'Light', themeDark: 'Dark',
+        heroTitle: 'Remote Control Hub for Google Antigravity',
+        heroDesc: 'Separated Edge Gateway + Stateless Node Agents with a trilingual (EN / JA / ZH) Flutter workspace for Windows Desktop, Android, and Web / iOS PWA.',
+        heroBtnDemo: 'Try Interactive Demo', heroBtnWizard: '5-Step Setup Wizard',
+        demoTitle: 'Interactive 3-Pane Workbench',
+        demoSub: 'Switch host nodes, resolve a tool approval, inspect LaTeX math, or test Files / Diff Review / Terminal / Side /btw.',
+        grpProj: 'By project', grpAct: 'By recent activity',
+        chatPlaceholder: 'Send a demo message...', chatSend: 'Send',
+        revert: 'Revert', regen: 'Regenerate',
+        approvalTitle: 'Tool Execution Approval', approvalAllow: 'Allow', approvalDeny: 'Deny', approvalAlways: 'Always Allow',
+        approvalDone: 'Approved — `pytest -q` passed (176/176).',
+        approvalDenied: 'Denied by user.',
+        tabs: { files: 'Files', review: 'Review', terminal: 'Terminal', btw: 'Side /btw' },
+        diffHint: 'Add inline review comment...', diffBtn: 'Add Comment',
+        btwHint: 'Ask in side thread without interrupting...', btwSend: 'Ask',
+        wizSecTitle: 'Interactive 5-Step Setup Wizard',
+        wizSecSub: 'Matches the built-in onboarding flow inside AGY Remote v3.0.0.',
+        wizReset: 'Restart', prev: 'Back', next: 'Next', done: 'Done', copy: 'Copy', copied: 'Copied',
+        archTitle: 'Architecture & Platform Support',
+        archSub: 'Zero-trust Gateway-to-Agent HMAC signing over Tailscale or your own reverse-proxied domain.',
+        thRole: 'Role', thPlatform: 'Platform', thStatus: 'Status', thNotes: 'Details',
+        footer: 'AGY Remote v3.0.0 · Open-Source Showcase (MIT)',
+        nodes: [
+          { id: 'win', name: 'Workstation-Win', meta: 'Windows · IDE' },
+          { id: 'lin', name: 'DevServer-Linux', meta: 'Linux · CLI' }
+        ],
+        sessions: [
+          { id: 's1', title: 'dsp-fourier-solver', proj: 'math-core', group: 'Running' },
+          { id: 's2', title: 'gateway-auth-audit', proj: 'agy-hub', group: 'Today' }
+        ],
+        matrix: [
+          ['Host Node', 'Windows 10 / 11', 'Supported', 'ok', 'GUI Tray Node App + IDE/CLI. Install agy CLI if using remote account switching.'],
+          ['Host Node', 'Linux', 'Supported', 'ok', 'Python CLI + systemd service (IDE or headless CLI engine).'],
+          ['Host Node', 'macOS', 'Not Supported Yet', 'no', 'macOS host nodes are not supported yet; Mac users can control Win/Linux via Web.'],
+          ['Client', 'Windows Desktop', 'Supported', 'ok', 'Native 3-pane workspace, system tray daemon, and Transfer Capsule.'],
+          ['Client', 'Android', 'Supported', 'ok', 'Native APK with home-screen widgets, DownloadManager, and foreground status.'],
+          ['Client', 'Web Browser', 'Supported', 'ok', 'Served directly by Edge Gateway (:8768) with zero extra install.'],
+          ['Client', 'iOS', 'Web / PWA Only', 'pwa', 'No native iOS app yet — open Gateway URL in Safari and "Add to Home Screen".']
+        ]
+      },
+      ja: {
+        navDemo: 'デモ体験', navWizard: '導入ウィザード', navArch: '構成・対応表',
+        themeLight: 'ライト', themeDark: 'ダーク',
+        heroTitle: 'Google Antigravity 向けリモート制御ハブ',
+        heroDesc: 'Edge Gateway とステートレスなホストノードを分離し、Windows・Android・Web / iOS PWA から日英中3言語で安全に開発を継続できます。',
+        heroBtnDemo: 'ワークベンチを試す', heroBtnWizard: '5ステップ導入ウィザード',
+        demoTitle: '3ペイン・ワークベンチ体験',
+        demoSub: 'ホストノードの切替、ツール実行承認、LaTeX 数式表示、ファイル／レビュー／ターミナル／/btw 分岐を試せます。',
+        grpProj: 'プロジェクト別', grpAct: '最近のアクティビティ',
+        chatPlaceholder: 'デモメッセージを送信...', chatSend: '送信',
+        revert: 'ここまで戻す', regen: '再生成',
+        approvalTitle: 'ツールの実行を承認', approvalAllow: '許可', approvalDeny: '拒否', approvalAlways: '常に許可',
+        approvalDone: '許可されました — `pytest -q` が成功しました (176/176)。',
+        approvalDenied: 'ユーザーにより拒否されました。',
+        tabs: { files: 'ファイル', review: 'レビュー', terminal: 'ターミナル', btw: 'サイド /btw' },
+        diffHint: '差分コメントを追加...', diffBtn: '追加',
+        btwHint: 'メイン会話を止めずに質問...', btwSend: '送信',
+        wizSecTitle: '5ステップ導入ウィザード',
+        wizSecSub: 'AGY Remote v3.0.0 アプリ内蔵のオンボーディングと同じ分岐フローです。',
+        wizReset: '最初から', prev: '戻る', next: '次へ', done: '完了', copy: 'コピー', copied: '完了',
+        archTitle: 'アーキテクチャと対応プラットフォーム',
+        archSub: 'Tailscale または独自ドメインのリバースプロキシ上で HMAC-SHA256 署名付きプロキシを実行します。',
+        thRole: '役割', thPlatform: 'プラットフォーム', thStatus: '対応状況', thNotes: '備考',
+        footer: 'AGY Remote v3.0.0 · オープンソース紹介ページ (MIT)',
+        nodes: [
+          { id: 'win', name: 'Workstation-Win', meta: 'Windows · IDE' },
+          { id: 'lin', name: 'DevServer-Linux', meta: 'Linux · CLI' }
+        ],
+        sessions: [
+          { id: 's1', title: 'dsp-fourier-solver', proj: 'math-core', group: '実行中' },
+          { id: 's2', title: 'gateway-auth-audit', proj: 'agy-hub', group: '今日' }
+        ],
+        matrix: [
+          ['ホストノード', 'Windows 10 / 11', '対応', 'ok', 'GUI トレイアプリ + IDE/CLI。アカウント切替を使う場合は agy CLI も導入。'],
+          ['ホストノード', 'Linux', '対応', 'ok', 'Python CLI + systemd サービス（IDE / ヘッドレス CLI）。'],
+          ['ホストノード', 'macOS', '現在未対応', 'no', 'macOS ホストノードは未対応です。Mac からは Web 版で Win/Linux を操作可能。'],
+          ['クライアント', 'Windows デスクトップ', '対応', 'ok', '3ペイン統合画面・トレイ常駐・転送カプセル対応。'],
+          ['クライアント', 'Android', '対応', 'ok', 'ホーム画面ウィジェット・システムダウンローダー対応のネイティブ APK。'],
+          ['クライアント', 'Web ブラウザ', '対応', 'ok', 'Gateway (:8768) からそのまま配信され、追加インストール不要。'],
+          ['クライアント', 'iOS', 'Web / PWA のみ', 'pwa', 'iOS ネイティブ版は未対応 — Safari で開き「ホーム画面に追加」を利用。']
+        ]
+      },
+      zh: {
+        navDemo: '工作台演示', navWizard: '接入向导', navArch: '架构与平台',
+        themeLight: '浅色', themeDark: '深色',
+        heroTitle: 'Google Antigravity 跨平台远程协同控制中心',
+        heroDesc: '分离式 Edge Gateway + 无状态节点架构，提供中/英/日三语客户端，覆盖 Windows 桌面、Android 原生与 Web / iOS PWA。',
+        heroBtnDemo: '体验交互工作台', heroBtnWizard: '5 步接入向导',
+        demoTitle: '交互式三栏工作台演示',
+        demoSub: '可点击切换节点、操作工具执行审批、查看 LaTeX 数学公式渲染与右侧文件 / 评审 / 终端 / 顺便问。',
+        grpProj: '按项目', grpAct: '按活跃',
+        chatPlaceholder: '输入演示消息...', chatSend: '发送',
+        revert: '回退', regen: '重做',
+        approvalTitle: '工具执行审批', approvalAllow: '允许', approvalDeny: '拒绝', approvalAlways: '始终允许',
+        approvalDone: '已允许 — `pytest -q` 全部通过 (176/176)。',
+        approvalDenied: '用户已拒绝执行。',
+        tabs: { files: '文件', review: '评审', terminal: '终端', btw: '顺便问 /btw' },
+        diffHint: '添加行内评审批注...', diffBtn: '添加批注',
+        btwHint: '不打断主对话，顺便问一句...', btwSend: '提问',
+        wizSecTitle: '交互式 5 步接入向导',
+        wizSecSub: '与 AGY Remote v3.0.0 内置的新人引导向导保持一致。',
+        wizReset: '重新开始', prev: '上一步', next: '下一步', done: '完成', copy: '复制', copied: '已复制',
+        archTitle: '系统架构与平台支持矩阵',
+        archSub: '通过 Tailscale 虚拟内网或自有域名反代接入 Gateway，网关与节点之间全程 HMAC-SHA256 防重放签名。',
+        thRole: '角色', thPlatform: '平台', thStatus: '支持状态', thNotes: '说明',
+        footer: 'AGY Remote v3.0.0 · 开源展示页 (MIT)',
+        nodes: [
+          { id: 'win', name: 'Workstation-Win', meta: 'Windows · IDE' },
+          { id: 'lin', name: 'DevServer-Linux', meta: 'Linux · CLI' }
+        ],
+        sessions: [
+          { id: 's1', title: 'dsp-fourier-solver', proj: 'math-core', group: '运行中' },
+          { id: 's2', title: 'gateway-auth-audit', proj: 'agy-hub', group: '今日' }
+        ],
+        matrix: [
+          ['宿主机节点', 'Windows 10 / 11', '已支持', 'ok', '提供 GUI 托盘节点 App（IDE/CLI）。若需远程切换官方账号，还需安装 agy CLI。'],
+          ['宿主机节点', 'Linux', '已支持', 'ok', '无托盘 App，通过 Python CLI 配对并以 systemd 后台服务运行。'],
+          ['宿主机节点', 'macOS', '暂不支持', 'no', '暂不支持控制 macOS 宿主机；Mac 用户可通过 Web 版远程控制 Win/Linux 节点。'],
+          ['客户端', 'Windows 桌面端', '已支持', 'ok', '三栏工作台、托盘常驻守护与边缘「传送门小胶囊」。'],
+          ['客户端', 'Android', '已支持', 'ok', '原生 APK，支持桌面时钟/看板小组件与系统下载器。'],
+          ['客户端', 'Web 浏览器', '已支持', 'ok', '由 Gateway (:8768) 直接托管，开箱即用。'],
+          ['客户端', 'iOS', '仅 Web / PWA', 'pwa', '暂不支持 iOS 原生安装包，请用 Safari 打开并「添加到主屏幕」。']
+        ]
+      }
+    };
+
+    const wizI18n = {
+      en: [
+        { t: 'Choose Deployment Mode', s: 'A Gateway service is required, but no extra server is needed for a single PC:' },
+        { t: 'Choose OS & Engine', s: 'Select the environment of the target computer:' },
+        { t: 'Set Gateway Admin Account', s: 'Used only to fill in the next step\'s CLI command locally (never uploaded or saved).' },
+        { t: 'Setup Checklist', s: '' },
+        { t: 'Core Workflow', s: 'Main features ready after sign-in:' }
+      ],
+      ja: [
+        { t: '構成を選択', s: 'Gateway サービスが必要ですが、1台のみなら専用サーバーは不要です：' },
+        { t: 'OS とエンジンを選択', s: '操作対象PCの環境を選択してください：' },
+        { t: 'ゲートウェイ管理者アカウント設定', s: '次の手順のコマンド生成にのみ使用します（送信・保存はされません）。' },
+        { t: 'セットアップ手順', s: '' },
+        { t: '基本機能ガイド', s: 'ログイン後に利用できる主な機能：' }
+      ],
+      zh: [
+        { t: '选择部署方式', s: '本应用需要运行 Gateway（网关）服务，但单台电脑无需额外服务器：' },
+        { t: '选择系统与引擎', s: '选择你要远程控制的电脑环境：' },
+        { t: '设置网关管理员账号', s: '仅用于本地生成下一步的建号命令，不会上传或保存；如已有账号可直接下一步。' },
+        { t: '接入步骤', s: '' },
+        { t: '核心功能速览', s: '登录后即可使用以下常用入口：' }
+      ]
+    };
+
+    function setLang(lang, btn) {
+      appState.lang = lang;
+      document.querySelectorAll('.controls .pill-btn').forEach((b, i) => {
+        if (i < 3) b.classList.toggle('active', b === btn);
+      });
+      renderAll();
+    }
+
+    function toggleTheme() {
+      appState.theme = appState.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', appState.theme);
+      renderAll();
+    }
+
+    function setGroupBy(mode) {
+      appState.groupBy = mode;
+      renderDemo();
+    }
+
+    function resolveApproval(status) {
+      appState.approvalState = status;
+      renderDemo();
+    }
+
+    function sendDemoMsg(e) {
+      e.preventDefault();
+      const input = document.getElementById('chatInput');
+      const val = input.value.trim();
+      if (!val) return;
+      input.value = '';
+      const stream = document.getElementById('chatStream');
+      const u = document.createElement('div');
+      u.className = 'msg user';
+      u.textContent = val;
+      const a = document.createElement('div');
+      a.className = 'msg';
+      a.textContent = appState.lang === 'zh'
+        ? `已在 [${appState.nodeId === 'win' ? 'Workstation-Win' : 'DevServer-Linux'}] 接收演示指令。`
+        : (appState.lang === 'ja'
+          ? `[${appState.nodeId === 'win' ? 'Workstation-Win' : 'DevServer-Linux'}] でデモ指示を受信しました。`
+          : `Received demo command on [${appState.nodeId === 'win' ? 'Workstation-Win' : 'DevServer-Linux'}].`);
+      stream.appendChild(u);
+      stream.appendChild(a);
+      stream.scrollTop = stream.scrollHeight;
+    }
+
+    function runTermCmd(e) {
+      e.preventDefault();
+      const inp = document.getElementById('termInput');
+      const cmd = inp.value.trim();
+      if (!cmd) return;
+      inp.value = '';
+      if (cmd === 'clear') {
+        appState.termLog = [];
+      } else if (cmd === 'help') {
+        appState.termLog.push('$ help', 'Available: help, status, ls, clear');
+      } else if (cmd === 'status') {
+        appState.termLog.push('$ status', `node=${appState.nodeId} gateway=healthy hmac=ok`);
+      } else if (cmd === 'ls') {
+        appState.termLog.push('$ ls', 'lib/  server/  test/  pubspec.yaml  README.md');
+      } else {
+        appState.termLog.push(`$ ${cmd}`, `executed (${cmd})`);
+      }
+      renderWorkspace();
+    }
+
+    function addDiffComment(e) {
+      e.preventDefault();
+      const inp = document.getElementById('diffInput');
+      if (!inp.value.trim()) return;
+      appState.diffComment = inp.value.trim();
+      inp.value = '';
+      renderWorkspace();
+    }
+
+    function addBtw(e) {
+      e.preventDefault();
+      const inp = document.getElementById('btwInput');
+      const q = inp.value.trim();
+      if (!q) return;
+      inp.value = '';
+      appState.btwItems.push({ q, a: 'Context-aware side answer without interrupting the main session.' });
+      renderWorkspace();
+    }
+
+    function copyText(btn, text) {
+      if (navigator.clipboard) navigator.clipboard.writeText(text);
+      const t = copy[appState.lang];
+      btn.textContent = t.copied;
+      setTimeout(() => { btn.textContent = t.copy; }, 1200);
+    }
+
+    function genPass() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+      let out = '';
+      for (let i = 0; i < 14; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      appState.wizPass = out;
+      renderWizard();
+    }
+
+    function wizPrev() { if (appState.wizStep > 0) { appState.wizStep--; renderWizard(); } }
+    function wizNext() {
+      if (appState.wizStep < 4) { appState.wizStep++; renderWizard(); }
+      else { resetWizard(); }
+    }
+    function resetWizard() { appState.wizStep = 0; renderWizard(); }
+
+    function renderDemo() {
+      const t = copy[appState.lang];
+      document.getElementById('nodeList').innerHTML = t.nodes.map(n => `
+        <button class="node-item ${appState.nodeId === n.id ? 'active' : ''}" onclick="appState.nodeId='${n.id}';renderDemo()">
+          <span style="display:flex;align-items:center;gap:6px;"><span class="dot"></span><span>${n.name}</span></span>
+          <span style="font-size:10px;color:var(--muted);">${n.meta}</span>
+        </button>
+      `).join('');
+
+      document.getElementById('grpProjBtn').textContent = t.grpProj;
+      document.getElementById('grpActBtn').textContent = t.grpAct;
+      document.getElementById('grpProjBtn').classList.toggle('active', appState.groupBy === 'project');
+      document.getElementById('grpActBtn').classList.toggle('active', appState.groupBy === 'activity');
+
+      document.getElementById('sessionList').innerHTML = t.sessions.map(s => `
+        <div class="sess-group-lbl">${appState.groupBy === 'project' ? s.proj : s.group}</div>
+        <div class="sess-item ${appState.sessionId === s.id ? 'active' : ''}" onclick="appState.sessionId='${s.id}';renderDemo()">
+          <span>${s.title}</span>
+        </div>
+      `).join('');
+
+      const activeNode = t.nodes.find(n => n.id === appState.nodeId);
+      const activeSess = t.sessions.find(s => s.id === appState.sessionId);
+      document.getElementById('chatHeaderTitle').textContent = activeSess.title;
+      document.getElementById('chatNodeBadge').textContent = activeNode.name;
+      document.getElementById('chatInput').placeholder = t.chatPlaceholder;
+      document.getElementById('chatSendBtn').textContent = t.chatSend;
+
+      let approvalHtml = `
+        <div class="approval-card">
+          <div class="approval-head"><span>${t.approvalTitle}</span><span>run_command</span></div>
+          <div class="approval-cmd"><code>pytest -q server/tests</code></div>
+          <div class="approval-btns">
+            <button class="app-btn allow" onclick="resolveApproval('allowed')">${t.approvalAllow}</button>
+            <button class="app-btn deny" onclick="resolveApproval('denied')">${t.approvalDeny}</button>
+            <button class="app-btn" onclick="resolveApproval('allowed')">${t.approvalAlways}</button>
+          </div>
+        </div>
+      `;
+      if (appState.approvalState === 'allowed') {
+        approvalHtml = `<div class="msg" style="border-color:var(--primary);">${t.approvalDone}</div>`;
+      } else if (appState.approvalState === 'denied') {
+        approvalHtml = `<div class="msg" style="border-color:var(--rose);color:var(--rose);">${t.approvalDenied}</div>`;
+      }
+
+      document.getElementById('chatStream').innerHTML = `
+        <div class="msg user">
+          Verify Parseval's Theorem for x(t) and run the test suite.
+          <div class="msg-actions"><button class="micro-btn">${t.revert}</button></div>
+        </div>
+        <div class="msg">
+          <div>Rendered with native <code>flutter_math_fork</code> (LaTeX):</div>
+          <div class="math-block">X(&omega;) = &int;<sub>-&infin;</sub><sup>&infin;</sup> x(t) e<sup>-j&omega;t</sup> dt &nbsp;&hArr;&nbsp; &int;<sub>-&infin;</sub><sup>&infin;</sup> |x(t)|&sup2; dt = (1 / 2&pi;) &int;<sub>-&infin;</sub><sup>&infin;</sup> |X(&omega;)|&sup2; d&omega;</div>
+          <div class="msg-actions"><button class="micro-btn">${t.regen}</button></div>
+        </div>
+        ${approvalHtml}
+      `;
+      renderWorkspace();
+    }
+
+    function renderWorkspace() {
+      const t = copy[appState.lang];
+      document.getElementById('wsTabs').innerHTML = Object.entries(t.tabs).map(([k, lbl]) => `
+        <button class="ws-tab ${appState.wsTab === k ? 'active' : ''}" onclick="appState.wsTab='${k}';renderWorkspace()">${lbl}</button>
+      `).join('');
+      const body = document.getElementById('wsBody');
+      if (appState.wsTab === 'files') {
+        body.innerHTML = `
+          <div style="font-weight:700;">lib/features/chat/markdown_message_body.dart</div>
+          <pre style="margin:0;padding:10px;background:var(--code-bg);border:1px solid var(--border);border-radius:8px;overflow:auto;font-size:11px;">Math.tex(
+  tex,
+  mathStyle: isBlock ? MathStyle.display : MathStyle.text,
+  onErrorFallback: (_) => Text(fallback),
+)</pre>
+        `;
+      } else if (appState.wsTab === 'review') {
+        body.innerHTML = `
+          <div style="font-weight:700;">pubspec.yaml (+1 / -0)</div>
+          <div class="diff-line diff-add">+  flutter_math_fork: ^0.7.4</div>
+          <div class="diff-line diff-del">-  // legacy plain text only</div>
+          ${appState.diffComment ? `<div class="msg" style="max-width:100%;font-size:11.5px;">Comment: ${appState.diffComment}</div>` : ''}
+          <form onsubmit="addDiffComment(event)" style="display:flex;gap:6px;margin-top:6px;">
+            <input class="chat-input" id="diffInput" placeholder="${t.diffHint}" />
+            <button class="btn-primary" type="submit" style="padding:6px 10px;font-size:11.5px;">${t.diffBtn}</button>
+          </form>
+        `;
+      } else if (appState.wsTab === 'terminal') {
+        body.innerHTML = `
+          <div class="term-box">${appState.termLog.join('\n')}</div>
+          <form onsubmit="runTermCmd(event)" style="display:flex;gap:6px;">
+            <input class="chat-input" id="termInput" placeholder="help / status / ls / clear" />
+            <button class="btn-primary" type="submit" style="padding:6px 10px;font-size:11.5px;">Run</button>
+          </form>
+        `;
+      } else {
+        body.innerHTML = `
+          <div style="font-size:11.5px;color:var(--muted);">Branch: <b>side-thread-1</b></div>
+          ${appState.btwItems.map(b => `<div class="msg" style="max-width:100%;"><b>Q:</b> ${b.q}<br/><b>A:</b> ${b.a}</div>`).join('')}
+          <form onsubmit="addBtw(event)" style="display:flex;gap:6px;margin-top:auto;">
+            <input class="chat-input" id="btwInput" placeholder="${t.btwHint}" />
+            <button class="btn-primary" type="submit" style="padding:6px 10px;font-size:11.5px;">${t.btwSend}</button>
+          </form>
+        `;
+      }
+    }
+
+    function renderWizard() {
+      const l = appState.lang;
+      const t = copy[l];
+      const meta = wizI18n[l][appState.wizStep];
+      document.getElementById('wizBadge').textContent = `${appState.wizStep + 1} / 5`;
+      document.getElementById('wizResetBtn').textContent = t.wizReset;
+      document.getElementById('wizPrevBtn').textContent = t.prev;
+      document.getElementById('wizPrevBtn').style.visibility = appState.wizStep === 0 ? 'hidden' : 'visible';
+      document.getElementById('wizNextBtn').textContent = appState.wizStep === 4 ? t.done : t.next;
+      document.getElementById('wizTitle').textContent = meta.t;
+      const subEl = document.getElementById('wizSub');
+      subEl.textContent = meta.s;
+      subEl.style.display = meta.s ? 'block' : 'none';
+      document.getElementById('wizDots').innerHTML = [0,1,2,3,4].map(i =>
+        `<span style="width:${i===appState.wizStep?18:7}px;height:7px;border-radius:99px;background:${i===appState.wizStep?'var(--primary)':'var(--border)'};display:inline-block;"></span>`
+      ).join('');
+
+      const body = document.getElementById('wizBody');
+      if (appState.wizStep === 0) {
+        const s1 = l === 'zh'
+          ? ['单机使用', '1 台电脑', '同一台电脑同时运行 Gateway 与节点，手机通过 Tailscale 直连。', '多机协同', '多台电脑', '一台常开电脑跑总网关，其余电脑安装节点端通过 6 位配对码接入。']
+          : (l === 'ja'
+            ? ['1台のみ使用', '1台構成', '同じPCで Gateway とノードを起動し、Tailscale 経由で接続します。', '複数台を管理', '複数台構成', '常時稼働PCで Gateway を動かし、他のPCを 6桁コードで連携します。']
+            : ['Single PC', '1 Host', 'Run both Gateway and Node on one PC; connect via Tailscale.', 'Multi-PC', 'Multi-Host', 'Run Gateway on one always-on host; pair other PCs with a 6-digit code.']);
+        body.innerHTML = `<div class="choice-grid">
+          <button class="choice-card ${appState.wizTopo==='single'?'selected':''}" onclick="appState.wizTopo='single';renderWizard()">
+            <div class="choice-head"><span>${s1[0]}</span><span class="choice-tag">${s1[1]}</span></div>
+            <div class="choice-desc">${s1[2]}</div>
+          </button>
+          <button class="choice-card ${appState.wizTopo==='multi'?'selected':''}" onclick="appState.wizTopo='multi';renderWizard()">
+            <div class="choice-head"><span>${s1[3]}</span><span class="choice-tag">${s1[4]}</span></div>
+            <div class="choice-desc">${s1[5]}</div>
+          </button>
+        </div>`;
+      } else if (appState.wizStep === 1) {
+        const lbl = l === 'zh'
+          ? ['Windows', '托盘节点 App', '提供独立托盘程序，图形化配对与一键启动。', 'Linux', 'CLI + systemd', '无独立托盘 App，命令行配对并作为后台服务运行。', '注：暂不支持控制 macOS 宿主机。', '桌面 IDE', 'Windows 推荐', '接管桌面版 Antigravity（--engine ide）。', 'CLI 命令行', 'Linux 推荐', '无需桌面环境，后台托管 agy 进程（--engine cli）。', '前置：目标机需已安装并登录 Antigravity（IDE 需保持打开，CLI 需先登录）。']
+          : (l === 'ja'
+            ? ['Windows', 'トレイアプリ', 'GUI トレイノードアプリで簡単にペアリングできます。', 'Linux', 'CLI + systemd', 'トレイアプリはなく、CLI で連携し常駐サービスとして動かします。', '注：macOS ホストノードは現在未対応です。', 'デスクトップ IDE', 'Windows 推奨', '起動中の IDE を操作します（--engine ide）。', 'CLI', 'Linux 推奨', 'GUI 不要で agy プロセスを制御します（--engine cli）。', '前提：対象PCで Antigravity を導入・ログイン済みであること（IDE は起動したまま、CLI は事前ログインが必要）。']
+            : ['Windows', 'Tray App', 'Includes GUI Windows Tray Node App with one-click pairing.', 'Linux', 'CLI + systemd', 'No tray app; pair via CLI and run as a background service.', 'Note: macOS host nodes are not supported yet.', 'Desktop IDE', 'Best on Windows', 'Controls running Antigravity IDE (--engine ide).', 'CLI', 'Best on Linux', 'Headless agy CLI process management (--engine cli).', 'Prerequisite: Antigravity must be installed & signed in on the target PC (keep IDE open, or sign in via CLI).']);
+        body.innerHTML = `
+          <div class="choice-grid">
+            <button class="choice-card ${appState.wizOs==='windows'?'selected':''}" onclick="appState.wizOs='windows';appState.wizEngine='ide';renderWizard()">
+              <div class="choice-head"><span>${lbl[0]}</span><span class="choice-tag">${lbl[1]}</span></div>
+              <div class="choice-desc">${lbl[2]}</div>
+            </button>
+            <button class="choice-card ${appState.wizOs==='linux'?'selected':''}" onclick="appState.wizOs='linux';appState.wizEngine='cli';renderWizard()">
+              <div class="choice-head"><span>${lbl[3]}</span><span class="choice-tag">${lbl[4]}</span></div>
+              <div class="choice-desc">${lbl[5]}</div>
+            </button>
+          </div>
+          <div class="mac-note">${lbl[6]}</div>
+          <div class="choice-grid">
+            <button class="choice-card ${appState.wizEngine==='ide'?'selected':''}" onclick="appState.wizEngine='ide';renderWizard()">
+              <div class="choice-head"><span>${lbl[7]}</span><span class="choice-tag">${lbl[8]}</span></div>
+              <div class="choice-desc">${lbl[9]}</div>
+            </button>
+            <button class="choice-card ${appState.wizEngine==='cli'?'selected':''}" onclick="appState.wizEngine='cli';renderWizard()">
+              <div class="choice-head"><span>${lbl[10]}</span><span class="choice-tag">${lbl[11]}</span></div>
+              <div class="choice-desc">${lbl[12]}</div>
+            </button>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:6px;">${lbl[13]}</div>
+        `;
+      } else if (appState.wizStep === 2) {
+        const uLbl = l === 'zh' ? '管理员用户名' : (l === 'ja' ? '管理者ユーザー名' : 'Admin username');
+        const pLbl = l === 'zh' ? '管理员密码' : (l === 'ja' ? '管理者パスワード' : 'Admin password');
+        const gLbl = l === 'zh' ? '随机生成' : (l === 'ja' ? '自動生成' : 'Generate');
+        body.innerHTML = `
+          <label style="font-size:12px;font-weight:600;">${uLbl}</label>
+          <input class="field-input" value="${appState.wizUser}" oninput="appState.wizUser=this.value" />
+          <div style="height:10px;"></div>
+          <label style="font-size:12px;font-weight:600;">${pLbl}</label>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:4px;">
+            <input class="field-input" style="margin-top:0;" value="${appState.wizPass}" oninput="appState.wizPass=this.value" placeholder="********" />
+            <button class="pill-btn" onclick="genPass()">${gLbl}</button>
+          </div>
+        `;
+      } else if (appState.wizStep === 3) {
+        const u = (appState.wizUser || 'admin').trim() || 'admin';
+        const p = appState.wizPass ? `"${appState.wizPass.replace(/"/g, '\\"')}"` : '<YOUR_PASSWORD>';
+        const addCmd = `python server.py user add --username ${u} --password ${p} --role admin`;
+        const eng = appState.wizEngine;
+        const netDesc = l === 'zh'
+          ? 'Tailscale 同账号组网（http://<IP>:8768）；如有自有域名，配置反代后可在登录页展开「配置网关地址」填入。（如手机连不上请放行 8768/8765 端口）'
+          : (l === 'ja'
+            ? 'Tailscale で接続します（http://<IP>:8768）。独自ドメインがある場合は、リバースプロキシ設定後にログイン画面の「ゲートウェイアドレスを設定」へ入力してください。（接続できない場合は 8768/8765 ポート許可を確認）'
+            : 'Connect via Tailscale (http://<IP>:8768). If you have your own domain, configure a reverse proxy and enter it under "Configure Gateway URL" on the login screen. (Allow ports 8768/8765 in firewall if unreachable.)');
+        let c2Title = '2. Gateway', c2Desc = '', c2Cmd = '', c3Title = '3. Node', c3Desc = '', c3Cmd = '';
+        if (appState.wizTopo === 'single' && appState.wizOs === 'windows') {
+          c2Title = l === 'zh' ? '2. 创建账号并启动 Gateway' : (l === 'ja' ? '2. 管理者作成と Gateway 起動' : '2. Create Admin & Start Gateway');
+          c2Cmd = `${addCmd}\npython server.py gateway --port 8768`;
+          c3Title = l === 'zh' ? '3. 启动托盘节点 App 并登录' : (l === 'ja' ? '3. トレイアプリ起動＆ログイン' : '3. Windows Tray App & Login');
+          c3Desc = l === 'zh' ? `运行 Windows 托盘节点端（${eng.toUpperCase()}）并登录。（若需远程切换官方账号，还需安装 agy CLI）` : (l === 'ja' ? `Windows トレイノード（${eng.toUpperCase()}）を起動して接続します。（アカウント切替を使う場合は agy CLI も必要）` : `Run Windows Tray Node App (${eng.toUpperCase()}) and sign in. (Install agy CLI as well if you need remote account switching.)`);
+        } else if (appState.wizTopo === 'single' && appState.wizOs === 'linux') {
+          c2Title = l === 'zh' ? '2. 创建账号并启动网关与节点' : (l === 'ja' ? '2. 管理者作成とノード起動' : '2. Create Admin & Start Gateway / Agent');
+          c2Cmd = `${addCmd}\npython server.py gateway & python server.py agent --platform linux --engine ${eng}`;
+          c3Title = l === 'zh' ? '3. 登录使用' : (l === 'ja' ? '3. ログイン' : '3. Sign In');
+          c3Desc = l === 'zh' ? '在登录页填入网关地址即可登录。' : (l === 'ja' ? 'ゲートウェイアドレスを入力して接続します。' : 'Enter your Gateway URL on the login screen.');
+        } else if (appState.wizTopo === 'multi' && appState.wizOs === 'windows') {
+          c2Title = l === 'zh' ? '2. 生成 6 位配对码' : (l === 'ja' ? '2. 6桁コード発行' : '2. Generate 6-Digit Code');
+          c2Desc = l === 'zh' ? '登录总网关后，在「设置 → 节点与电源」生成 6 位配对码。' : (l === 'ja' ? 'Gateway にログインし、「設定 → ノードと電源」から発行します。' : 'Log in to your Gateway, then go to Settings → Nodes & Power.');
+          c3Title = l === 'zh' ? '3. Windows 托盘节点配对' : (l === 'ja' ? '3. トレイアプリ連携' : '3. Pair Windows Tray App');
+          c3Desc = l === 'zh' ? `运行 Windows 托盘节点 App（${eng.toUpperCase()}），填入网关地址与 6 位码。（若需远程切换官方账号，还需安装 agy CLI）` : (l === 'ja' ? `対象 Windows でトレイノード（${eng.toUpperCase()}）を起動し、URL と 6桁コードを入力。（アカウント切替を使う場合は agy CLI も必要）` : `Launch Windows Tray Node App (${eng.toUpperCase()}) and enter Gateway URL + 6-digit code. (Install agy CLI as well if you need remote account switching.)`);
+        } else {
+          c2Title = l === 'zh' ? '2. Linux 终端配对' : (l === 'ja' ? '2. CLI ペアリング' : '2. Pair via CLI');
+          c2Cmd = 'python -m agy_hub.agent.pair_cli --gateway http://<GATEWAY_IP>:8768 --code <CODE>';
+          c3Title = l === 'zh' ? '3. 启动 Linux 节点' : (l === 'ja' ? '3. Linux ノード起動' : '3. Start Linux Agent');
+          c3Cmd = `python server.py agent --platform linux --engine ${eng}`;
+        }
+        const renderStep = (title, desc, cmd) => `
+          <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px;">
+            <div style="font-size:12.5px;font-weight:700;">${title}</div>
+            ${desc ? `<div style="font-size:12px;color:var(--muted);margin-top:3px;">${desc}</div>` : ''}
+            ${cmd ? `<div class="cmd-box"><code style="white-space:pre-wrap;">${cmd.replace(/</g,'&lt;')}</code><button class="pill-btn" onclick="copyText(this, \`${cmd.replace(/`/g,'\\`')}\`)">${t.copy}</button></div>` : ''}
+          </div>
+        `;
+        body.innerHTML = renderStep(l==='zh'?'1. 网络与网关设置':(l==='ja'?'1. ネットワーク設定':'1. Network & Gateway URL'), netDesc, '') + renderStep(c2Title, c2Desc, c2Cmd) + renderStep(c3Title, c3Desc, c3Cmd);
+      } else {
+        const cards = l === 'zh'
+          ? [['对话与审批', '支持 / 快捷指令、@ 引用文件、工具执行审批与「回退 / 重做」。'], ['右侧工作区', '集成文件预览、Diff 变更评审、远程终端与「顺便问 (/btw)」。'], ['传送门（桌面端）', '边缘悬浮胶囊支持跨节点拖拽传文件与快传文字。']]
+          : (l === 'ja'
+            ? [['対話と承認', '/ コマンド、@ 参照、実行承認、「ここまで戻す / 再生成」に対応。'], ['右ワークスペース', 'ファイル・差分レビュー・ターミナル・/btw サイド質問を統合。'], ['転送カプセル（デスクトップ）', 'ドラッグ＆ドロップでノード間へファイルや文字を即送信できます。']]
+            : [['Chat & Approvals', 'Use / commands, @ mentions, Tool Approval, and Revert / Regenerate.'], ['Workspace Pane', 'Files, Diff Review, Remote Terminal, and non-blocking /btw side threads.'], ['Transfer Capsule (Desktop)', 'Drag-and-drop files or text across nodes from the edge capsule.']]);
+        body.innerHTML = cards.map(c => `<div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px;"><div style="font-size:12.5px;font-weight:700;color:var(--primary);">${c[0]}</div><div style="font-size:12px;color:var(--muted);margin-top:3px;">${c[1]}</div></div>`).join('');
+      }
+    }
+
+    function renderAll() {
+      const t = copy[appState.lang];
+      document.getElementById('navDemo').textContent = t.navDemo;
+      document.getElementById('navWizard').textContent = t.navWizard;
+      document.getElementById('navArch').textContent = t.navArch;
+      document.getElementById('themeBtn').textContent = appState.theme === 'dark' ? t.themeLight : t.themeDark;
+      document.getElementById('heroTitle').textContent = t.heroTitle;
+      document.getElementById('heroDesc').textContent = t.heroDesc;
+      document.getElementById('heroBtnDemo').textContent = t.heroBtnDemo;
+      document.getElementById('heroBtnWizard').textContent = t.heroBtnWizard;
+      document.getElementById('demoTitle').textContent = t.demoTitle;
+      document.getElementById('demoSub').textContent = t.demoSub;
+      document.getElementById('wizSecTitle').textContent = t.wizSecTitle;
+      document.getElementById('wizSecSub').textContent = t.wizSecSub;
+      document.getElementById('archTitle').textContent = t.archTitle;
+      document.getElementById('archSub').textContent = t.archSub;
+      document.getElementById('thRole').textContent = t.thRole;
+      document.getElementById('thPlatform').textContent = t.thPlatform;
+      document.getElementById('thStatus').textContent = t.thStatus;
+      document.getElementById('thNotes').textContent = t.thNotes;
+      document.getElementById('footerText').textContent = t.footer;
+
+      document.getElementById('matrixBody').innerHTML = t.matrix.map(r => `
+        <tr>
+          <td><b>${r[0]}</b></td>
+          <td>${r[1]}</td>
+          <td><span class="status-${r[3]}">${r[2]}</span></td>
+          <td style="color:var(--muted);">${r[4]}</td>
+        </tr>
+      `).join('');
+
+      renderDemo();
+      renderWizard();
+    }
+
+    renderAll();
+  </script>
+</body>
+</html>

@@ -113,6 +113,16 @@ class AppFonts {
     slot: AppFontSlot.latin,
   );
 
+  static const AppFontOption latinPixel = AppFontOption(
+    id: 'latin_pixel',
+    name: '缝合像素',
+    description: '复古点阵 · 英文数字像素风',
+    fontFamily: 'AgyFusionPixel',
+    remoteFile: 'FusionPixel12px-Regular.ttf',
+    fallbacks: ['monospace'],
+    slot: AppFontSlot.latin,
+  );
+
   static const AppFontOption latinSystem = AppFontOption(
     id: 'latin_system',
     name: '跟随系统',
@@ -135,8 +145,45 @@ class AppFonts {
   static const List<AppFontOption> latinOptions = [
     inter,
     mono,
-    latinSystem,
+    latinPixel,
   ];
+
+  static const List<AppFontOption> jaOptions = [
+    system,
+    bizUdpGothic,
+    shipporiMincho,
+    pixel,
+  ];
+
+  static const List<AppFontOption> enOptions = [
+    latinSystem,
+    inter,
+    mono,
+    latinPixel,
+  ];
+
+  static const List<String> jaSystemFallbacks = [
+    'Hiragino Sans',
+    'Yu Gothic UI',
+    'Meiryo',
+    'Noto Sans JP',
+    'sans-serif',
+  ];
+
+  static const List<String> enSystemFallbacks = [
+    'Segoe UI',
+    'SF Pro Text',
+    'Roboto',
+    'sans-serif',
+  ];
+
+  static List<AppFontOption> primaryOptionsForLocale(String langCode) {
+    return switch (langCode) {
+      'en' => enOptions,
+      'ja' => jaOptions,
+      _ => cjkOptions,
+    };
+  }
 
   static const List<AppFontOption> options = [
     system,
@@ -155,6 +202,7 @@ class AppFonts {
       if (opt.id == id) return opt;
     }
     if (id == latinSystem.id) return latinSystem;
+    if (id == latinPixel.id) return latinPixel;
     return system;
   }
 
@@ -171,7 +219,7 @@ class AppFonts {
     for (final opt in latinOptions) {
       if (opt.id == id) return opt;
     }
-    if (id == 'system') return latinSystem;
+    if (id == latinSystem.id || id == 'system') return latinSystem;
     return inter;
   }
 }

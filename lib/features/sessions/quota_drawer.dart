@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/config/responsive_layout.dart';
 import '../../core/config/sidebar_prefs.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/search_highlight_utils.dart';
 import '../../core/widgets/app_top_toast.dart';
@@ -64,6 +65,7 @@ class QuotaDrawer extends StatefulWidget {
   final SidebarGroupBy groupBy;
   final ValueChanged<SidebarGroupBy>? onGroupByChanged;
   final DateTime Function()? nowProvider;
+  final VoidCallback? onOpenAssistant;
   final VoidCallback? onOpenAutomations;
   final int enabledAutomationsCount;
   final bool isAutomationsOpen;
@@ -121,6 +123,7 @@ class QuotaDrawer extends StatefulWidget {
     this.groupBy = SidebarGroupBy.project,
     this.onGroupByChanged,
     this.nowProvider,
+    this.onOpenAssistant,
     this.onOpenAutomations,
     this.enabledAutomationsCount = 0,
     this.isAutomationsOpen = false,
@@ -136,7 +139,7 @@ class QuotaDrawer extends StatefulWidget {
     this.onSelectSearchHit,
     this.secondaryNodeId,
     this.secondarySessionId,
-    this.secondaryPaneBadgeLabel = '右',
+    this.secondaryPaneBadgeLabel = 'R',
     this.onOpenInSplitPane,
     this.onQuickArchiveSession,
     this.onSwitchAccount,
@@ -244,7 +247,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
       if (!mounted || seq != _remoteSearchSeq) return;
       setState(() {
         _isRemoteSearching = false;
-        _remoteSearchError = '历史检索失败：$e';
+        _remoteSearchError = context.l10n.sidebarHistorySearchFailed('$e');
       });
     }
   }
@@ -403,7 +406,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  '正在检索历史正文...',
+                  context.l10n.sidebarHistorySearching,
                   style: TextStyle(fontSize: 11, color: tertiaryText),
                 ),
               ),
@@ -411,8 +414,8 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
               Expanded(
                 child: Text(
                   _remoteSearchResult != null
-                      ? '已搜 ${_remoteSearchResult!.searchedSessions} 个会话${_remoteSearchResult!.truncated ? '（部分）' : ''}'
-                      : '本地 + 历史正文搜索',
+                      ? '${context.l10n.sidebarHistorySearchedCount(_remoteSearchResult!.searchedSessions)}${_remoteSearchResult!.truncated ? context.l10n.sidebarHistorySearchedPartial : ''}'
+                      : context.l10n.sidebarSearchScopeHint,
                   style: TextStyle(fontSize: 11, color: tertiaryText),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -439,7 +442,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                     ),
                   ),
                   child: Text(
-                    '含已归档',
+                    context.l10n.sidebarIncludeArchived,
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: _includeArchivedInSearch ? FontWeight.w600 : FontWeight.w500,
@@ -469,7 +472,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                     Text(
                       _remoteSearchError.isNotEmpty
                           ? _remoteSearchError
-                          : '未找到包含「$_searchQuery」的会话或历史消息',
+                          : context.l10n.sidebarSearchEmpty(_searchQuery),
                       style: TextStyle(fontSize: 12, color: isDark ? Colors.white38 : Colors.black45),
                       textAlign: TextAlign.center,
                     ),
@@ -490,7 +493,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
             child: Text(
-              '会话标题 / 工程 (${results.length})',
+              context.l10n.sidebarSearchTitleHits(results.length),
               style: TextStyle(
                 color: tertiaryText,
                 fontSize: 11,
@@ -505,7 +508,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 5),
             child: Text(
-              '历史对话正文命中 (${remoteHits.length})',
+              context.l10n.sidebarSearchBodyHits(remoteHits.length),
               style: TextStyle(
                 color: tertiaryText,
                 fontSize: 11,
@@ -525,8 +528,8 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     final subColor = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final tertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
     final roleTag = hit.stepIndex == null
-        ? '会话'
-        : (hit.isUser ? '你' : 'AI');
+        ? context.l10n.sidebarSearchTagSession
+        : (hit.isUser ? context.l10n.sidebarSearchTagUser : context.l10n.sidebarSearchTagAi);
     final snippetStyle = TextStyle(fontSize: 11.8, height: 1.38, color: subColor);
 
     return Padding(
@@ -567,7 +570,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        hit.sessionTitle.isNotEmpty ? hit.sessionTitle : '未命名会话',
+                        hit.sessionTitle.isNotEmpty ? hit.sessionTitle : context.l10n.sidebarUntitledSession,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12.2, fontWeight: FontWeight.w600, color: titleColor),
@@ -575,7 +578,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                     ),
                     if (hit.isArchived) ...[
                       const SizedBox(width: 4),
-                      Text('已归档', style: TextStyle(fontSize: 10, color: tertiary)),
+                      Text(context.l10n.sidebarArchived, style: TextStyle(fontSize: 10, color: tertiary)),
                     ] else if (hit.projectName.isNotEmpty) ...[
                       const SizedBox(width: 4),
                       ConstrainedBox(
@@ -604,6 +607,47 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAssistantEntryButton(BuildContext context) {
+    final isDark = widget.isDark;
+    final fg = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const ValueKey('sidebar_assistant_entry'),
+        onTap: () {
+          _closeIfDrawer(context);
+          widget.onOpenAssistant?.call();
+        },
+        child: SizedBox(
+          height: 34,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                Icon(Icons.dashboard_customize_outlined, size: 16, color: fg),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    context.l10n.sidebarAssistant,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: fg,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -644,7 +688,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '自动化',
+                    context.l10n.sidebarAutomations,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -695,7 +739,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '节点能力',
+                    context.l10n.sidebarNodeCapabilities,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -764,13 +808,13 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 context,
                 key: const ValueKey('sidebar_group_by_project'),
                 mode: SidebarGroupBy.project,
-                label: '按项目',
+                label: context.l10n.sidebarGroupByProject,
               ),
               _buildGroupBySegment(
                 context,
                 key: const ValueKey('sidebar_group_by_activity'),
                 mode: SidebarGroupBy.activity,
-                label: '按活跃',
+                label: context.l10n.sidebarGroupByActivity,
                 badgeCount: runningCount,
               ),
             ],
@@ -802,7 +846,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
               Flexible(
                 child: AnimatedDefaultTextStyle(
                   duration: const Duration(milliseconds: 160),
-                  style: TextStyle(
+                  style: DefaultTextStyle.of(context).style.copyWith(
                     fontSize: 12.5,
                     fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                     color: selected
@@ -819,7 +863,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
               if (badgeCount > 0) ...[
                 const SizedBox(width: 5),
                 Semantics(
-                  label: '当前有 $badgeCount 个运行中会话',
+                  label: context.l10n.sidebarRunningSessionsTooltip(badgeCount),
                   child: Container(
                     width: 6,
                     height: 6,
@@ -855,7 +899,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 ),
                 const SizedBox(width: 5),
                 Text(
-                  '已置顶 (${pinnedEntries.length})',
+                  '${context.l10n.sidebarPinned} (${pinnedEntries.length})',
                   style: TextStyle(
                     color: isDark ? Colors.white54 : Colors.black54,
                     fontSize: 11,
@@ -878,7 +922,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
             child: Text(
-              '项目列表',
+              context.l10n.sidebarProjectsTitle,
               style: TextStyle(
                 color: isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary,
                 fontSize: 11.5,
@@ -910,14 +954,14 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                               buildAppContextMenuItem<String>(
                                 value: 'new_in_project',
                                 icon: Icons.add_rounded,
-                                label: '在此项目新建会话',
+                                label: context.l10n.sidebarNewSessionInProject,
                                 isDark: isDark,
                                 iconColor: Theme.of(context).colorScheme.primary,
                               ),
                             buildAppContextMenuItem<String>(
                               value: 'copy_project',
                               icon: Icons.content_copy_rounded,
-                              label: '复制项目名称',
+                              label: context.l10n.sidebarCopyProjectName,
                               isDark: isDark,
                             ),
                           ],
@@ -938,7 +982,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                           Clipboard.setData(ClipboardData(text: entry.key));
                           AppTopToast.show(
                             context,
-                            '已复制项目名称',
+                            context.l10n.sidebarCopiedProjectName,
                             duration: const Duration(milliseconds: 1500),
                           );
                         }
@@ -974,7 +1018,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                           IconButton(
                             icon: const Icon(Icons.add_rounded, size: 17),
                             color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
-                            tooltip: '在此项目内新建会话',
+                            tooltip: context.l10n.sidebarNewSessionInProject,
                             splashRadius: 15,
                             constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
                             padding: EdgeInsets.zero,
@@ -1013,7 +1057,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
             child: Text(
-              '会话列表',
+              context.l10n.sidebarSessionsTitle,
               style: TextStyle(
                 color: isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary,
                 fontSize: 11.5,
@@ -1035,7 +1079,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
           child: Text(
-            '暂无会话',
+            context.l10n.sidebarNoSessions,
             style: TextStyle(fontSize: 12, color: isDark ? Colors.white38 : Colors.black45),
           ),
         ),
@@ -1086,7 +1130,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
       if (running.isNotEmpty)
         (
           key: 'running',
-          title: '运行中 (${running.length})',
+          title: '${context.l10n.sidebarRunning} (${running.length})',
           leading: _ProjectBreathingDot(
             key: const ValueKey('activity_running_dot'),
             color: green,
@@ -1098,7 +1142,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
       if (today.isNotEmpty)
         (
           key: 'today',
-          title: '今日活跃 (${today.length})',
+          title: '${context.l10n.sidebarToday} (${today.length})',
           leading: Icon(Icons.today_rounded, size: 12.5, color: isDark ? Colors.white54 : Colors.black54),
           items: today,
           defaultExpanded: true,
@@ -1106,7 +1150,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
       if (recent7.isNotEmpty)
         (
           key: 'recent7',
-          title: '近 7 天 (${recent7.length})',
+          title: '${context.l10n.sidebarLast7Days} (${recent7.length})',
           leading: Icon(Icons.date_range_rounded, size: 12.5, color: isDark ? Colors.white54 : Colors.black54),
           items: recent7,
           defaultExpanded: true,
@@ -1114,7 +1158,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
       if (older.isNotEmpty)
         (
           key: 'older',
-          title: '更早 (${older.length})',
+          title: '${context.l10n.sidebarOlder} (${older.length})',
           leading: Icon(Icons.history_rounded, size: 12.5, color: isDark ? Colors.white38 : Colors.black45),
           items: older,
           defaultExpanded: olderDefaultExpanded,
@@ -1213,7 +1257,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
         child: Row(
           children: [
             Tooltip(
-              message: searchActive ? '收起会话搜索' : '全局搜索会话与工程',
+              message: searchActive ? context.l10n.sidebarCollapseSearch : context.l10n.sidebarGlobalSearch,
               child: InkWell(
                 key: const ValueKey('sidebar_search_toggle_btn'),
                 onTap: _toggleSearch,
@@ -1261,7 +1305,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
             if (widget.onCollapseSidebar != null)
               IconButton(
                 key: const ValueKey('sidebar_collapse_btn'),
-                tooltip: '收起侧边栏',
+                tooltip: context.l10n.sidebarCollapse,
                 visualDensity: VisualDensity.compact,
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 padding: EdgeInsets.zero,
@@ -1372,7 +1416,9 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                                     const SizedBox(width: 6),
                                     Flexible(
                                       child: Text(
-                                        widget.canWrite ? '新建会话' : '只读权限 (不可新建)',
+                                        widget.canWrite
+                                            ? context.l10n.sidebarNewSession
+                                            : context.l10n.sidebarReadOnlyNoCreate,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
@@ -1396,7 +1442,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       if (widget.canWrite && widget.onOpenNewProject != null) ...[
                         const SizedBox(width: 6),
                         Tooltip(
-                          message: '打开或新建项目工作区',
+                          message: context.l10n.sidebarOpenWorkspaceTooltip,
                           child: Material(
                             color: isDark ? AppColors.darkCard : AppColors.lightCard,
                             shape: RoundedRectangleBorder(
@@ -1427,6 +1473,10 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       ],
                     ],
                   ),
+                if (widget.onOpenAssistant != null) ...[
+                  const SizedBox(height: 5),
+                  _buildAssistantEntryButton(context),
+                ],
                 if (widget.onOpenAutomations != null) ...[
                   const SizedBox(height: 4),
                   _buildAutomationsEntryButton(context),
@@ -1457,7 +1507,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                         color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
                       ),
                       decoration: InputDecoration(
-                        hintText: '搜索会话标题、工程或历史对话...',
+                        hintText: context.l10n.sidebarSearchAllHint,
                         hintStyle: TextStyle(
                           fontSize: 12.5,
                           color: tertiaryText,
@@ -1540,7 +1590,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  '已归档',
+                                  context.l10n.sidebarArchived,
                                   style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w500,
@@ -1587,7 +1637,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                                 child: Text(
                                   widget.currentDisplayName.trim().isNotEmpty
                                       ? widget.currentDisplayName.trim()
-                                      : '账号',
+                                      : context.l10n.sidebarAccountFallback,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -1607,7 +1657,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       visualDensity: VisualDensity.compact,
                       constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                       padding: EdgeInsets.zero,
-                      tooltip: isDark ? '切换为日间模式' : '切换为夜间模式',
+                      tooltip: isDark ? context.l10n.sidebarSwitchToLight : context.l10n.sidebarSwitchToDark,
                       icon: Icon(
                         isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
                         size: 18,
@@ -1620,7 +1670,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       visualDensity: VisualDensity.compact,
                       constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                       padding: EdgeInsets.zero,
-                      tooltip: widget.hasAppUpdate ? '设置（有新版本可用）' : '设置',
+                      tooltip: widget.hasAppUpdate ? context.l10n.sidebarSettingsWithUpdate : context.l10n.sidebarSettings,
                       icon: Stack(
                         clipBehavior: Clip.none,
                         children: [
@@ -1899,7 +1949,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                         widget.onRequestQuota();
                       },
                 child: Text(
-                  '刷新节点与配额',
+                  context.l10n.sidebarRefreshNodesQuota,
                   style: TextStyle(fontSize: 12.5, color: textPrimary),
                 ),
               ),
@@ -1912,7 +1962,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                     widget.onSwitchAccount?.call();
                   },
                   child: Text(
-                    '切换账号',
+                    context.l10n.sidebarSwitchAccount,
                     style: TextStyle(fontSize: 12.5, color: textPrimary),
                   ),
                 ),
@@ -1925,13 +1975,13 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                     widget.onRestartEngine?.call();
                   },
                   child: Text(
-                    '重启 IDE',
+                    context.l10n.sidebarRestartIde,
                     style: TextStyle(fontSize: 12.5, color: textPrimary),
                   ),
                 ),
             ],
             builder: (_, controller, __) => Tooltip(
-              message: '切换节点、账号与 IDE 选项',
+              message: context.l10n.sidebarNodeMenuTooltip,
               child: InkWell(
                 key: const ValueKey('sidebar_node_menu_btn'),
                 borderRadius: BorderRadius.circular(6),
@@ -1959,7 +2009,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       ],
                       Expanded(
                         child: Text(
-                          activeNode?.name ?? '暂无可用节点',
+                          activeNode?.name ?? context.l10n.sidebarNoNodesAvailable,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -1998,8 +2048,12 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
           const SizedBox(height: 8),
           Tooltip(
             message: _isQuotaExpanded
-                ? (showTokenOnlySummary ? '收起 Token 用量详情' : '收起多模型详细配额')
-                : (showTokenOnlySummary ? '点击展开 Token 用量详情' : '点击展开多模型详细配额'),
+                ? (showTokenOnlySummary
+                    ? context.l10n.sidebarCollapseTokenDetails
+                    : context.l10n.sidebarCollapseQuotaDetails)
+                : (showTokenOnlySummary
+                    ? context.l10n.sidebarExpandTokenDetails
+                    : context.l10n.sidebarExpandQuotaDetails),
             child: InkWell(
               key: const ValueKey('sidebar_quota_toggle'),
               onTap: () => setState(() => _isQuotaExpanded = !_isQuotaExpanded),
@@ -2021,8 +2075,13 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       Expanded(
                         child: Text(
                           totalUsage != null
-                              ? '今日 ${_formatCompactTokenCount(todayUsage?.totalTokens ?? 0)} · 累计 ${_formatCompactTokenCount(totalUsage.totalTokens)}'
-                              : '今日 ${_formatCompactTokenCount(todayUsage?.totalTokens ?? 0)}',
+                              ? context.l10n.sidebarTodayAndTotalToken(
+                                  _formatCompactTokenCount(todayUsage?.totalTokens ?? 0),
+                                  _formatCompactTokenCount(totalUsage.totalTokens),
+                                )
+                              : context.l10n.sidebarTodayTokenOnly(
+                                  _formatCompactTokenCount(todayUsage?.totalTokens ?? 0),
+                                ),
                           key: const ValueKey('sidebar_token_summary_text'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -2098,7 +2157,9 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                         child: InkWell(
                           onTap: widget.onRequestQuota,
                           child: Text(
-                            widget.isLoadingQuota ? '正在拉取配额...' : '点击同步官方实时配额',
+                            widget.isLoadingQuota
+                                ? context.l10n.sidebarFetchingQuota
+                                : context.l10n.sidebarSyncQuotaHint,
                             style: TextStyle(fontSize: 11.5, color: textTertiary),
                           ),
                         ),
@@ -2122,7 +2183,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       if (groups.isNotEmpty) const SizedBox(height: 8),
                       _buildTokenUsageBlock(
                         context: context,
-                        title: '今日 Token 用量',
+                        title: context.l10n.sidebarTodayTokenTitle,
                         bucket: todayUsage ?? const TokenUsageBucket(),
                       ),
                     ],
@@ -2130,7 +2191,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       const SizedBox(height: 6),
                       _buildTokenUsageBlock(
                         context: context,
-                        title: '累计总用量',
+                        title: context.l10n.sidebarTotalTokenTitle,
                         bucket: totalUsage ?? const TokenUsageBucket(),
                       ),
                     ],
@@ -2238,11 +2299,11 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
           const SizedBox(height: 6),
           Row(
             children: [
-              buildCell('输入', bucket.inputTokens),
+              buildCell(context.l10n.sidebarTokenInput, bucket.inputTokens),
               const SizedBox(width: 5),
-              buildCell('缓存', bucket.cacheReadTokens),
+              buildCell(context.l10n.sidebarTokenCache, bucket.cacheReadTokens),
               const SizedBox(width: 5),
-              buildCell('输出', bucket.outputTokens),
+              buildCell(context.l10n.sidebarTokenOutput, bucket.outputTokens),
             ],
           ),
           const SizedBox(height: 5),
@@ -2250,12 +2311,12 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
             children: [
               Expanded(
                 child: Text(
-                  '含思考输出 ${_formatCompactTokenCount(bucket.thinkingTokens)}',
+                  context.l10n.sidebarTokenThinking(_formatCompactTokenCount(bucket.thinkingTokens)),
                   style: TextStyle(fontSize: 10.5, color: textSecondary),
                 ),
               ),
               Text(
-                '${bucket.turns} 轮对话',
+                context.l10n.sidebarTokenTurns(bucket.turns),
                 style: TextStyle(
                   fontSize: 10.5,
                   color: textTertiary,
@@ -2272,7 +2333,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
   Widget _buildQuotaGroup(QuotaGroup group) {
     var groupTitle = group.displayName;
     if (groupTitle.toLowerCase().contains('gemini')) {
-      groupTitle = 'Gemini 系列';
+      groupTitle = context.l10n.sidebarQuotaGeminiSeries;
     } else if (groupTitle.toLowerCase().contains('claude')) {
       groupTitle = 'Claude & GPT';
     }
@@ -2299,11 +2360,11 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     final rawName = bucket.displayName.toLowerCase();
     final window = bucket.window.toLowerCase();
 
-    var bucketLabel = '额度';
+    var bucketLabel = context.l10n.sidebarQuotaLabel;
     if (rawId.contains('weekly') || rawName.contains('weekly') || window == 'weekly') {
-      bucketLabel = '周额度';
+      bucketLabel = context.l10n.sidebarQuotaWeeklyLabel;
     } else if (rawId.contains('5h') || rawName.contains('5h') || window == '5h') {
-      bucketLabel = '5小时滑动';
+      bucketLabel = context.l10n.sidebarQuota5hLabel;
     }
 
     final fraction = bucket.remainingFraction.clamp(0.0, 1.0);
@@ -2374,13 +2435,13 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     try {
       final resetTime = DateTime.parse(resetTimeStr).toLocal();
       final diff = resetTime.difference(DateTime.now());
-      if (diff.isNegative) return '已刷新';
+      if (diff.isNegative) return context.l10n.sidebarQuotaRefreshed;
       final days = diff.inDays;
       final hours = diff.inHours % 24;
       final minutes = diff.inMinutes % 60;
-      if (days > 0) return '$days天$hours时重置';
-      if (hours > 0) return '$hours时$minutes分重置';
-      return '$minutes分重置';
+      if (days > 0) return context.l10n.sidebarQuotaResetDays(days, hours);
+      if (hours > 0) return context.l10n.sidebarQuotaResetHours(hours, minutes);
+      return context.l10n.sidebarQuotaResetMinutes(minutes);
     } catch (_) {
       return '';
     }
@@ -2505,7 +2566,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                               if (widget.widgetPinnedSessionIds.contains(s.id)) ...[
                                 const SizedBox(width: 5),
                                 Tooltip(
-                                  message: '已关注到桌面小组件',
+                                  message: context.l10n.sidebarPinnedWidgetTooltip,
                                   child: Icon(
                                     Icons.widgets_rounded,
                                     size: 12,
@@ -2521,7 +2582,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                               children: [
                                 if (isRunning)
                                   Text(
-                                    '刚刚 · 运行中',
+                                    context.l10n.sidebarJustNowRunning,
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       color: primary,
@@ -2604,7 +2665,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  s.isPinned ? '取消置顶' : '置顶',
+                  s.isPinned ? context.l10n.sidebarUnpin : context.l10n.sidebarPin,
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -2625,7 +2686,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  '归档',
+                  context.l10n.sidebarArchive,
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -2700,17 +2761,17 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
 
     final entries = <PopupMenuEntry<String>>[];
     if (widget.onOpenInSplitPane != null) {
-      entries.add(buildItem('open_split', Icons.splitscreen_rounded, '在右侧分屏打开'));
+      entries.add(buildItem('open_split', Icons.splitscreen_rounded, context.l10n.sidebarOpenSplit));
     }
     if (canRename) {
-      entries.add(buildItem('rename', Icons.edit_outlined, '重命名'));
+      entries.add(buildItem('rename', Icons.edit_outlined, context.l10n.sidebarRename));
     }
     if (canPin) {
       entries.add(
         buildItem(
           'pin',
           s.isPinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
-          s.isPinned ? '取消置顶' : '置顶',
+          s.isPinned ? context.l10n.sidebarUnpin : context.l10n.sidebarPin,
         ),
       );
     }
@@ -2719,23 +2780,23 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
         buildItem(
           'widget_pin',
           isWidgetPinned ? Icons.widgets_outlined : Icons.widgets_rounded,
-          isWidgetPinned ? '取消桌面关注' : '固定到桌面小组件',
+          isWidgetPinned ? context.l10n.sidebarUnpinWidget : context.l10n.sidebarPinWidget,
         ),
       );
     }
     if (entries.isNotEmpty) {
       entries.add(const PopupMenuDivider(height: 8));
     }
-    entries.add(buildItem('copy_title', Icons.content_copy_rounded, '复制标题'));
-    entries.add(buildItem('copy_id', Icons.tag_rounded, '复制会话 ID'));
+    entries.add(buildItem('copy_title', Icons.content_copy_rounded, context.l10n.sidebarCopyTitle));
+    entries.add(buildItem('copy_id', Icons.tag_rounded, context.l10n.sidebarCopySessionId));
     if (canArchive || canPermDelete) {
       entries.add(const PopupMenuDivider(height: 8));
     }
     if (canArchive) {
-      entries.add(buildItem('archive', Icons.archive_outlined, '归档'));
+      entries.add(buildItem('archive', Icons.archive_outlined, context.l10n.sidebarArchive));
     }
     if (canPermDelete) {
-      entries.add(buildItem('delete', Icons.delete_outline_rounded, '删除', isDanger: true));
+      entries.add(buildItem('delete', Icons.delete_outline_rounded, context.l10n.commonDelete, isDanger: true));
     }
     return entries;
   }
@@ -2760,7 +2821,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
   Widget _buildSessionPopupMenuButton(BuildContext context, SessionItem s) {
     return PopupMenuButton<String>(
       key: ValueKey('session_more_${s.id}'),
-      tooltip: '会话操作',
+      tooltip: context.l10n.sidebarSessionActionsTooltip,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 172),
       color: isDark ? AppColors.darkCard : AppColors.lightSurface,
@@ -2806,7 +2867,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
         Clipboard.setData(ClipboardData(text: s.title));
         AppTopToast.show(
           context,
-          '已复制会话标题',
+          context.l10n.sidebarCopiedTitle,
           duration: const Duration(milliseconds: 1500),
         );
         break;
@@ -2814,7 +2875,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
         Clipboard.setData(ClipboardData(text: s.id));
         AppTopToast.show(
           context,
-          '已复制会话 ID',
+          context.l10n.sidebarCopiedSessionId,
           duration: const Duration(milliseconds: 1500),
         );
         break;
@@ -2871,13 +2932,13 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 if (widget.onOpenInSplitPane != null)
                   ListTile(
                     leading: Icon(Icons.splitscreen_rounded, color: Theme.of(context).colorScheme.primary),
-                    title: const Text('在右侧分屏打开'),
+                    title: Text(context.l10n.sidebarOpenSplit),
                     onTap: () => runAction('open_split'),
                   ),
                 if (canRename)
                   ListTile(
                     leading: Icon(Icons.edit_outlined, color: iconColor),
-                    title: const Text('重命名'),
+                    title: Text(context.l10n.sidebarRename),
                     onTap: () => runAction('rename'),
                   ),
                 if (canPin)
@@ -2886,7 +2947,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       s.isPinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
                       color: Theme.of(context).colorScheme.primary,
                     ),
-                    title: Text(s.isPinned ? '取消置顶' : '置顶'),
+                    title: Text(s.isPinned ? context.l10n.sidebarUnpin : context.l10n.sidebarPin),
                     onTap: () => runAction('pin'),
                   ),
                 if (canWidgetPin)
@@ -2895,31 +2956,33 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       isWidgetPinned ? Icons.widgets_outlined : Icons.widgets_rounded,
                       color: Theme.of(context).colorScheme.primary,
                     ),
-                    title: Text(isWidgetPinned ? '取消桌面关注' : '固定到桌面小组件'),
+                    title: Text(
+                      isWidgetPinned ? context.l10n.sidebarUnpinWidget : context.l10n.sidebarPinWidget,
+                    ),
                     onTap: () => runAction('widget_pin'),
                   ),
                 if (canRename || canPin) const Divider(height: 1),
                 ListTile(
                   leading: Icon(Icons.content_copy_rounded, color: iconColor),
-                  title: const Text('复制标题'),
+                  title: Text(context.l10n.sidebarCopyTitle),
                   onTap: () => runAction('copy_title'),
                 ),
                 ListTile(
                   leading: Icon(Icons.tag_rounded, color: iconColor),
-                  title: const Text('复制会话 ID'),
+                  title: Text(context.l10n.sidebarCopySessionId),
                   onTap: () => runAction('copy_id'),
                 ),
                 if (canArchive || canPermDelete) const Divider(height: 1),
                 if (canArchive)
                   ListTile(
                     leading: Icon(Icons.archive_outlined, color: iconColor),
-                    title: const Text('归档'),
+                    title: Text(context.l10n.sidebarArchive),
                     onTap: () => runAction('archive'),
                   ),
                 if (canPermDelete)
                   ListTile(
                     leading: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
-                    title: const Text('删除', style: TextStyle(color: Colors.redAccent)),
+                    title: Text(context.l10n.commonDelete, style: const TextStyle(color: Colors.redAccent)),
                     onTap: () => runAction('delete'),
                   ),
               ],
@@ -2944,28 +3007,29 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
   }
 
   void _confirmDeleteSession(BuildContext context, SessionItem s) {
+    final l10n = context.l10n;
     showDialog(
       context: context,
       builder: (ctx) {
         return AlertDialog(
           backgroundColor: isDark ? AppColors.darkCard : AppColors.lightBg,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('归档会话？', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          title: Text(l10n.sidebarArchiveConfirmTitle, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           content: Text(
-            '确定要归档「${s.title}」吗？\n归档后将从会话列表隐藏，可随时在「已归档」中召回。',
+            l10n.sidebarArchiveConfirmBody(s.title),
             style: TextStyle(fontSize: 13, color: isDark ? Colors.white70 : Colors.black87),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: Text('取消', style: TextStyle(color: isDark ? Colors.white60 : Colors.black54)),
+              child: Text(l10n.commonCancel, style: TextStyle(color: isDark ? Colors.white60 : Colors.black54)),
             ),
             FilledButton(
               onPressed: () {
                 Navigator.pop(ctx);
                 widget.onDeleteSession(s.id);
               },
-              child: const Text('确认归档'),
+              child: Text(l10n.sidebarArchiveConfirmBtn),
             ),
           ],
         );
@@ -2976,24 +3040,25 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
   void _confirmPermanentDeleteSession(BuildContext context, SessionItem s) {
     final onPermDelete = widget.onPermanentDeleteSession;
     if (onPermDelete == null) return;
+    final l10n = context.l10n;
     showDialog(
       context: context,
       builder: (ctx) {
         return AlertDialog(
           backgroundColor: isDark ? AppColors.darkCard : AppColors.lightBg,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text(
-            '永久删除会话？',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.redAccent),
+          title: Text(
+            l10n.sidebarDeleteConfirmTitle,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.redAccent),
           ),
           content: Text(
-            '确定要彻底删除「${s.title}」吗？\n该操作会永久移除此会话的对话记录与产物且不可恢复。若只想暂时隐藏，请改用「归档」。',
+            l10n.sidebarDeleteConfirmBody(s.title),
             style: TextStyle(fontSize: 13, color: isDark ? Colors.white70 : Colors.black87),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: Text('取消', style: TextStyle(color: isDark ? Colors.white60 : Colors.black54)),
+              child: Text(l10n.commonCancel, style: TextStyle(color: isDark ? Colors.white60 : Colors.black54)),
             ),
             ElevatedButton(
               onPressed: () {
@@ -3005,7 +3070,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 foregroundColor: Colors.white,
                 elevation: 0,
               ),
-              child: const Text('永久删除'),
+              child: Text(l10n.sidebarDeleteConfirmBtn),
             ),
           ],
         );
@@ -3054,7 +3119,7 @@ class _RenameSessionDialogState extends State<_RenameSessionDialog> {
     if (_saving) return;
     final nextTitle = _controller.text.trim();
     if (nextTitle.isEmpty) {
-      setState(() => _errorText = '会话标题不能为空');
+      setState(() => _errorText = context.l10n.sidebarRenameEmptyError);
       return;
     }
     if (nextTitle == widget.initialTitle) {
@@ -3080,10 +3145,11 @@ class _RenameSessionDialogState extends State<_RenameSessionDialog> {
   @override
   Widget build(BuildContext context) {
     final isDark = widget.isDark;
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: isDark ? AppColors.darkCard : AppColors.lightBg,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: const Text('重命名会话', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+      title: Text(l10n.sidebarRenameTitle, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -3096,7 +3162,7 @@ class _RenameSessionDialogState extends State<_RenameSessionDialog> {
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => _submit(),
             decoration: InputDecoration(
-              hintText: '输入新的会话标题',
+              hintText: l10n.sidebarRenameHint,
               errorText: _errorText,
               counterText: '',
               isDense: true,
@@ -3108,11 +3174,11 @@ class _RenameSessionDialogState extends State<_RenameSessionDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.pop(context),
-          child: Text('取消', style: TextStyle(color: isDark ? Colors.white60 : Colors.black54)),
+          child: Text(l10n.commonCancel, style: TextStyle(color: isDark ? Colors.white60 : Colors.black54)),
         ),
         FilledButton(
           onPressed: _saving ? null : _submit,
-          child: Text(_saving ? '保存中...' : '保存'),
+          child: Text(_saving ? l10n.sidebarSaving : l10n.commonSave),
         ),
       ],
     );
@@ -3155,7 +3221,7 @@ class _ProjectBreathingDotState extends State<_ProjectBreathingDot>
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: '项目内有 ${widget.count} 个运行中会话',
+      label: context.l10n.sidebarProjectRunningTooltip(widget.count),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

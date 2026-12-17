@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/utils/file_utils.dart';
@@ -9,7 +10,7 @@ class SessionChangesBar extends StatefulWidget {
   final SessionChangesData changes;
   final int pendingCommentCount;
   final bool isDark;
-  final String badgeText;
+  final String? badgeText;
   final bool embeddedInComposer;
   final VoidCallback onOpenReview;
   final ValueChanged<SessionFileChange> onOpenFile;
@@ -19,7 +20,7 @@ class SessionChangesBar extends StatefulWidget {
     required this.changes,
     this.pendingCommentCount = 0,
     required this.isDark,
-    this.badgeText = '最新修改',
+    this.badgeText,
     this.embeddedInComposer = false,
     required this.onOpenReview,
     required this.onOpenFile,
@@ -155,7 +156,7 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                           const SizedBox(width: 8),
                           Flexible(
                             child: Text(
-                              '审查变更 · ${changes.totalFiles} 个文件',
+                              context.l10n.wsChangesBarTitle(changes.totalFiles),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -213,8 +214,8 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         child: Text(
                           widget.pendingCommentCount > 0
-                              ? '审查变更 (${widget.pendingCommentCount})'
-                              : '审查变更',
+                              ? context.l10n.wsChangesBarReviewCount(widget.pendingCommentCount)
+                              : context.l10n.wsChangesBarReview,
                           style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w500,
@@ -280,7 +281,7 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                             borderRadius: BorderRadius.circular(5),
                           ),
                           child: Text(
-                            widget.badgeText,
+                            widget.badgeText ?? context.l10n.wsReviewScopeLatest,
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w700,
@@ -291,7 +292,7 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                         const SizedBox(width: 7),
                         Flexible(
                           child: Text(
-                            '${changes.totalFiles} 个文件',
+                            context.l10n.wsChangesBarFileCount(changes.totalFiles),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -363,8 +364,8 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                     ),
                     label: Text(
                       widget.pendingCommentCount > 0
-                          ? '审查变更 (${widget.pendingCommentCount})'
-                          : '审查变更',
+                          ? context.l10n.wsChangesBarReviewCount(widget.pendingCommentCount)
+                          : context.l10n.wsChangesBarReview,
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/config/responsive_layout.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 
 class ContextMenuSheet extends StatelessWidget {
@@ -63,6 +64,7 @@ class ContextMenuSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return SafeArea(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
@@ -75,7 +77,7 @@ class ContextMenuSheet extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                 child: Text(
-                  '工具与上下文',
+                  l10n.chatMenuTitle,
                   style: TextStyle(
                     color: isDark ? Colors.white54 : Colors.black45,
                     fontSize: 12,
@@ -88,7 +90,7 @@ class ContextMenuSheet extends StatelessWidget {
                 _buildMenuItem(
                   context,
                   icon: Icons.bolt_rounded,
-                  title: '快捷指令',
+                  title: l10n.chatMenuQuickCommands,
                   onTap: () {
                     Navigator.pop(context);
                     onOpenQuickCommands!();
@@ -98,7 +100,7 @@ class ContextMenuSheet extends StatelessWidget {
                 _buildMenuItem(
                   context,
                   icon: Icons.upload_file_rounded,
-                  title: '添加本地文件',
+                  title: l10n.chatMenuLocalFile,
                   onTap: () {
                     Navigator.pop(context);
                     onPickFile();
@@ -107,7 +109,7 @@ class ContextMenuSheet extends StatelessWidget {
                 _buildMenuItem(
                   context,
                   icon: Icons.image_outlined,
-                  title: '上传图片',
+                  title: l10n.chatMenuUploadImage,
                   onTap: () {
                     Navigator.pop(context);
                     onPickImage();
@@ -117,7 +119,7 @@ class ContextMenuSheet extends StatelessWidget {
                   _buildMenuItem(
                     context,
                     icon: Icons.photo_camera_outlined,
-                    title: '拍照上传',
+                    title: l10n.chatMenuTakePhoto,
                     onTap: () {
                       Navigator.pop(context);
                       onTakePhoto!();
@@ -128,7 +130,7 @@ class ContextMenuSheet extends StatelessWidget {
                 _buildMenuItem(
                   context,
                   icon: Icons.folder_open_rounded,
-                  title: '工作区文件',
+                  title: l10n.chatMenuWorkspaceFiles,
                   onTap: () {
                     Navigator.pop(context);
                     onOpenWorkspaceFiles!();
@@ -137,7 +139,7 @@ class ContextMenuSheet extends StatelessWidget {
               _buildMenuItem(
                 context,
                 icon: Icons.difference_rounded,
-                title: '变更评审 (Diff)',
+                title: l10n.chatMenuDiffReview,
                 onTap: () {
                   Navigator.pop(context);
                   onRequestGitDiff();
@@ -147,7 +149,7 @@ class ContextMenuSheet extends StatelessWidget {
                 _buildMenuItem(
                   context,
                   icon: Icons.auto_awesome_mosaic_outlined,
-                  title: '会话文档 (Artifacts)',
+                  title: l10n.chatMenuArtifacts,
                   onTap: () {
                     Navigator.pop(context);
                     onOpenSessionArtifacts!();

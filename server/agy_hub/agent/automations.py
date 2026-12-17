@@ -21,6 +21,10 @@ from agy_hub.common.schemas import (
 _AUTOMATION_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _TZ_RE = re.compile(r"^[A-Za-z0-9_/+.-]{1,64}$")
 _NEXT_EXEC_RE = re.compile(r"Next execution scheduled\s+(.+)$")
+_SIDECAR_ERROR_RE = re.compile(
+    r"(?:\bFATAL\b|failed to start|cannot start|invalid cron|invalid schedule|panic:)",
+    re.IGNORECASE,
+)
 
 
 class AutomationError(Exception):
@@ -193,19 +197,29 @@ class AutomationStore:
         parsed.sort(key=lambda e: (e.timestamp_ms, e.event_id), reverse=True)
         return total_count, parsed
 
-    def _read_next_run_text(self, aid: str) -> str:
+    def _read_next_run_info(self, aid: str) -> tuple[str, str]:
+        """Return (next_run_text, startup_error) from the tail of sidecar.log."""
         log_file = self._data_subdir(aid) / "logs" / "sidecar.log"
         if not log_file.is_file():
-            return ""
+            return "", ""
         try:
             lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
         except Exception:
-            return ""
+            return "", ""
         for line in reversed(lines[-80:]):
-            m = _NEXT_EXEC_RE.search(line)
+            stripped = line.strip()
+            if not stripped:
+                continue
+            m = _NEXT_EXEC_RE.search(stripped)
             if m:
-                return m.group(1).strip()
-        return ""
+                return m.group(1).strip(), ""
+            if _SIDECAR_ERROR_RE.search(stripped):
+                return "", stripped
+        return "", ""
+
+    def _read_next_run_text(self, aid: str) -> str:
+        next_run_text, _ = self._read_next_run_info(aid)
+        return next_run_text
 
     def _build_item(
         self,
@@ -234,7 +248,18 @@ class AutomationStore:
 
         event_count, events = self._read_recent_events(aid, limit=event_limit)
         last_evt = events[0] if events else None
-        next_run_text = self._read_next_run_text(aid) if enabled else ""
+        if enabled:
+            next_run_text, startup_error = self._read_next_run_info(aid)
+        else:
+            next_run_text, startup_error = "", ""
+
+        last_run_ok = last_evt.ok if last_evt else None
+        last_run_error = last_evt.error if last_evt else ""
+        if startup_error:
+            next_run_text = ""
+            last_run_ok = False
+            if not last_run_error:
+                last_run_error = startup_error
 
         return AutomationItem(
             id=aid,
@@ -250,8 +275,8 @@ class AutomationStore:
             access_grants=grants,
             next_run_text=next_run_text,
             last_run_at_ms=last_evt.timestamp_ms if last_evt else 0,
-            last_run_ok=last_evt.ok if last_evt else None,
-            last_run_error=last_evt.error if last_evt else "",
+            last_run_ok=last_run_ok,
+            last_run_error=last_run_error,
             event_count=event_count,
             recent_events=events,
         )

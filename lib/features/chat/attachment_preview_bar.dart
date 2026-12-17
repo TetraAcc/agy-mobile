@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../models/models.dart';
 
@@ -75,12 +76,12 @@ class AttachmentPreviewBar extends StatelessWidget {
                     ),
                     Text(
                       att.hasError
-                          ? '上传失败'
+                          ? context.l10n.chatAttachmentFailed
                           : (att.isUploading
-                              ? '正在上传...'
+                              ? context.l10n.chatAttachmentUploading
                               : (att.size > 0
-                                  ? '${(att.size / 1024).toStringAsFixed(1)} KB · 就绪'
-                                  : '已就绪')),
+                                  ? context.l10n.chatAttachmentReadySize((att.size / 1024).toStringAsFixed(1))
+                                  : context.l10n.chatAttachmentReady)),
                       style: TextStyle(
                         fontSize: 9,
                         color: att.hasError

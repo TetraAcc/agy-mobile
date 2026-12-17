@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../models/models.dart';
 
@@ -84,7 +85,7 @@ class _SessionQueueBarState extends State<SessionQueueBar> {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    '待发队列 (${items.length})',
+                    context.l10n.chatQueueHeader(items.length),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -95,8 +96,8 @@ class _SessionQueueBarState extends State<SessionQueueBar> {
                   Expanded(
                     child: Text(
                       hasError
-                          ? '已暂停：${widget.queue.lastError}'
-                          : (paused ? '已暂停自动发送' : '当前回合结束后自动发送'),
+                          ? context.l10n.chatQueuePausedErr(widget.queue.lastError)
+                          : (paused ? context.l10n.chatQueuePausedAuto : context.l10n.chatQueueAutoSend),
                       style: TextStyle(
                         fontSize: 11,
                         color: hasError
@@ -115,7 +116,7 @@ class _SessionQueueBarState extends State<SessionQueueBar> {
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                         minimumSize: const Size(0, 26),
                       ),
-                      child: Text(paused ? '继续' : '暂停', style: const TextStyle(fontSize: 11.5)),
+                      child: Text(paused ? context.l10n.chatQueueResume : context.l10n.chatQueuePause, style: const TextStyle(fontSize: 11.5)),
                     ),
                     TextButton(
                       onPressed: widget.onClearAll,
@@ -125,7 +126,7 @@ class _SessionQueueBarState extends State<SessionQueueBar> {
                         minimumSize: const Size(0, 26),
                       ),
                       child: Text(
-                        '清空',
+                        context.l10n.chatQueueClear,
                         style: TextStyle(fontSize: 11.5, color: AppColors.statusRed(isDark)),
                       ),
                     ),
@@ -188,7 +189,7 @@ class _SessionQueueBarState extends State<SessionQueueBar> {
                         ),
                         if (widget.canWrite) ...[
                           IconButton(
-                            tooltip: '立即发送',
+                            tooltip: context.l10n.chatSteerTooltip,
                             icon: Icon(Icons.send_rounded, size: 15, color: primary),
                             visualDensity: VisualDensity.compact,
                             padding: EdgeInsets.zero,
@@ -196,7 +197,7 @@ class _SessionQueueBarState extends State<SessionQueueBar> {
                             onPressed: () => widget.onSendNow(item.id),
                           ),
                           IconButton(
-                            tooltip: '编辑',
+                            tooltip: context.l10n.chatQuickCmdEdit,
                             icon: Icon(Icons.edit_outlined, size: 15, color: isDark ? Colors.white60 : Colors.black54),
                             visualDensity: VisualDensity.compact,
                             padding: EdgeInsets.zero,
@@ -204,7 +205,7 @@ class _SessionQueueBarState extends State<SessionQueueBar> {
                             onPressed: () => _openEditDialog(item),
                           ),
                           IconButton(
-                            tooltip: '删除',
+                            tooltip: context.l10n.commonDelete,
                             icon: Icon(Icons.delete_outline_rounded, size: 15, color: AppColors.statusRed(isDark)),
                             visualDensity: VisualDensity.compact,
                             padding: EdgeInsets.zero,
@@ -257,7 +258,7 @@ class _EditQueuedMessageDialogState extends State<_EditQueuedMessageDialog> {
     return AlertDialog(
       backgroundColor: widget.isDark ? const Color(0xFF18181B) : Colors.white,
       title: Text(
-        '编辑队列消息',
+        context.l10n.chatQueueEditTitle,
         style: TextStyle(
           fontSize: 15,
           fontWeight: FontWeight.bold,
@@ -278,11 +279,11 @@ class _EditQueuedMessageDialogState extends State<_EditQueuedMessageDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(context.l10n.commonCancel),
         ),
         ElevatedButton(
           onPressed: () => Navigator.pop(context, _ctrl.text),
-          child: const Text('保存'),
+          child: Text(context.l10n.commonSave),
         ),
       ],
     );

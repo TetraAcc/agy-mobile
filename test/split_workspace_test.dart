@@ -64,6 +64,26 @@ void main() {
       expect(s2.pendingTargetNodeId, 'windows');
       expect(s2.pendingTargetSessionId, 'sess-win-2');
     });
+
+    test('closeIfSecondaryMatches closes split only when secondary or pending session matches', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final ctrl = container.read(splitWorkspaceProvider.notifier);
+
+      ctrl.openSplit(targetNodeId: 'windows', targetSessionId: 'sess-2');
+      ctrl.syncSecondaryContext(nodeId: 'windows', sessionId: 'sess-2');
+      expect(container.read(splitWorkspaceProvider).isOpen, isTrue);
+
+      // Deleting an unrelated session leaves split open.
+      expect(ctrl.closeIfSecondaryMatches('sess-other'), isFalse);
+      expect(container.read(splitWorkspaceProvider).isOpen, isTrue);
+
+      // Deleting the secondary session closes split and clears secondary context.
+      expect(ctrl.closeIfSecondaryMatches('sess-2'), isTrue);
+      final after = container.read(splitWorkspaceProvider);
+      expect(after.isOpen, isFalse);
+      expect(after.secondarySessionId, '');
+    });
   });
 
   group('QuotaDrawer split-pane rules', () {

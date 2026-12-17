@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../models/models.dart';
 
@@ -57,7 +58,7 @@ class _SessionStepsBarState extends State<SessionStepsBar> {
                   Icon(Icons.checklist_rounded, size: 15, color: primary),
                   const SizedBox(width: 6),
                   Text(
-                    '任务进度 $doneCount/${widget.steps.length}',
+                    context.l10n.chatStepsProgress(doneCount, widget.steps.length),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,

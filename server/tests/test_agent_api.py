@@ -979,7 +979,7 @@ async def test_quota_masked_account_and_force_refresh(tmp_path: Path, monkeypatc
     cli_dir = gemini_dir / "antigravity-cli"
     brain_dir = cli_dir / "brain"
     brain_dir.mkdir(parents=True)
-    (gemini_dir / "google_accounts.json").write_text('{"active": "demo@example.com", "old": []}', encoding="utf-8")
+    (gemini_dir / "google_accounts.json").write_text('{"active": "member.one@example.com", "old": []}', encoding="utf-8")
     fake_agy = tmp_path / "agy"
     fake_agy.write_text("#!/bin/sh\n", encoding="utf-8")
 
@@ -1006,7 +1006,7 @@ async def test_quota_masked_account_and_force_refresh(tmp_path: Path, monkeypatc
             log_dir.mkdir(parents=True, exist_ok=True)
             (log_dir / "cli-20261204_105534.log").write_text(
                 "I1204 10:55:34.231462 1 server_oauth.go:221] "
-                "applyAuthResult: email=bob@example.com, authMethod=consumer, quotaProject=\n",
+                "applyAuthResult: email=bob.two@example.com, authMethod=consumer, quotaProject=\n",
                 encoding="utf-8",
             )
         return f"Gemini Models\tFive Hour Limit Remaining\t{pct}%\t2026-12-01T11:29:37Z\n"
@@ -1015,7 +1015,7 @@ async def test_quota_masked_account_and_force_refresh(tmp_path: Path, monkeypatc
 
     q1 = await deck.fetch_quota()
     assert calls == 1
-    assert q1.account_email == "de***@example.com"
+    assert q1.account_email == "me***@example.com"
     assert abs(q1.groups[0].buckets[0].remaining_fraction - 0.90) < 1e-6
 
     q2_cached = await deck.fetch_quota(force=False)
@@ -1050,7 +1050,7 @@ async def test_quota_masked_account_and_force_refresh(tmp_path: Path, monkeypatc
         if method == "GetUserStatus":
             return {
                 "userStatus": {
-                    "email": "alice@example.com",
+                    "email": "charlie.win@example.com",
                     "userTier": {"name": "Google AI Pro"},
                 }
             }
@@ -1058,7 +1058,7 @@ async def test_quota_masked_account_and_force_refresh(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr(win, "_rpc_post", fake_rpc)
     win_q = await win.fetch_quota(force=True)
-    assert win_q.account_email == "al***@example.com"
+    assert win_q.account_email == "ch***@example.com"
     assert win_q.account_tier == "Google AI Pro"
     assert len(win_q.groups) == 1
 
@@ -1537,7 +1537,9 @@ async def test_ide_ask_btw_uses_native_side_question_rpc_and_ignores_inherited_s
     resp = await provider.ask_btw(parent_sid, "父会话在做什么？")
     assert resp.ok is True
     assert resp.answer == "这是原版侧边 /btw 的新回答"
-    assert state["deleted"] is True
+    assert resp.is_native_branch is True
+    assert resp.branch_id == side_cid
+    assert state["deleted"] is False
 
 
 @pytest.mark.asyncio
@@ -1796,7 +1798,7 @@ def test_portal_inbox_text_file_and_read_lifecycle(tmp_agent_env: dict) -> None:
         # 3. Receive cross-node file transfer -> updates latest unread kind to file
         f_resp = client.post(
             "/agent/files/receive-transfer",
-            params={"root_id": "scratch", "filename": "hello.txt", "from_node": "lab_pc"},
+            params={"root_id": "scratch", "filename": "hello.txt", "from_node": "node_c"},
             content=b"file payload",
             headers=_signed_headers("POST", "/agent/files/receive-transfer", can_write=True),
         )

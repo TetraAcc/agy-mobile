@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../models/host_node.dart';
 
@@ -22,27 +23,35 @@ class NodePowerBanner extends StatelessWidget {
     required this.onCancel,
   });
 
-  String _summaryText() {
-    final target = nodeName.isNotEmpty ? nodeName : '当前节点';
-    final act = status.actionLabel;
+  String _summaryText(BuildContext context) {
+    final l10n = context.l10n;
+    final target = nodeName.isNotEmpty ? nodeName : l10n.hubPowerTargetFallback;
+    final act = switch (status.action) {
+      'reboot' => l10n.hubPowerActionReboot,
+      'sleep' => l10n.hubPowerActionSleep,
+      _ => l10n.hubPowerActionShutdown,
+    };
     if (status.isExecuting) {
-      return '$target 正在执行$act...';
+      return l10n.hubPowerRunning(target, act);
     }
     if (status.isCountdown) {
-      return '$target 已空闲，将在 ${status.remainingSeconds}s 后自动$act';
+      return l10n.hubPowerCountdown(target, status.remainingSeconds, act);
     }
     if (status.isSettling) {
-      return '$target 任务已清空，防抖确认中 (${status.remainingSeconds}s 后进入$act倒计时)';
+      return l10n.hubPowerDebounce(target, status.remainingSeconds, act);
     }
     if (status.isWaitingForActivity) {
-      return '已预约：$target 在下轮任务全部完成后自动$act';
+      return l10n.hubPowerAfterTurn(target, act);
     }
     final parts = <String>[];
-    if (status.runningSessions > 0) parts.add('${status.runningSessions} 个运行中');
-    if (status.pendingApprovals > 0) parts.add('${status.pendingApprovals} 个待审批');
-    if (status.queuedMessages > 0) parts.add('${status.queuedMessages} 条排队');
-    final detail = parts.isNotEmpty ? '（${parts.join('、')}）' : '';
-    return '已预约：$target 全部任务完成后自动$act$detail';
+    if (status.runningSessions > 0) parts.add(l10n.hubPowerPartRunning(status.runningSessions));
+    if (status.pendingApprovals > 0) parts.add(l10n.hubPowerPartApprovals(status.pendingApprovals));
+    if (status.queuedMessages > 0) parts.add(l10n.hubPowerPartQueued(status.queuedMessages));
+    final isZh = l10n.localeName.startsWith('zh');
+    final detail = parts.isNotEmpty
+        ? (isZh ? '（${parts.join('、')}）' : ' (${parts.join(', ')})')
+        : '';
+    return l10n.hubPowerScheduled(target, act, detail);
   }
 
   @override
@@ -76,7 +85,7 @@ class NodePowerBanner extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  _summaryText(),
+                  _summaryText(context),
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -102,9 +111,9 @@ class NodePowerBanner extends StatelessWidget {
                         height: 12,
                         child: CircularProgressIndicator(strokeWidth: 1.8, color: accent),
                       )
-                    : const Text(
-                        '取消',
-                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                    : Text(
+                        context.l10n.commonCancel,
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                       ),
               ),
             ],

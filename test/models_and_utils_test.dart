@@ -7,6 +7,7 @@ import 'package:agy_remote/core/theme/theme_provider.dart';
 import 'package:agy_remote/core/utils/duration_utils.dart';
 import 'package:agy_remote/core/utils/file_utils.dart';
 import 'package:agy_remote/core/utils/latex_math_converter.dart';
+import 'package:agy_remote/core/utils/text_utils.dart';
 import 'package:agy_remote/features/workspace/terminal_panel.dart';
 import 'package:agy_remote/models/models.dart';
 import 'package:flutter/material.dart';
@@ -387,10 +388,20 @@ void main() {
       expect(AppFonts.getLatinById('wenkai').id, 'inter');
       expect(AppFonts.getLatinById('mono').fontFamily, AppFonts.codeFontFamily);
 
+      final unifiedTheme = ThemeState(
+        accent: AppColors.accentThemes.first,
+        cjkFont: AppFonts.pixel,
+        latinFont: AppFonts.inter,
+        fontMode: FontPairMode.unified,
+      );
+      expect(unifiedTheme.resolvedFontFamily, 'AgyFusionPixel');
+      expect(unifiedTheme.resolvedFontFamilyFallback, isNot(contains('AgyInter')));
+
       final isolatedTheme = ThemeState(
         accent: AppColors.accentThemes.first,
         cjkFont: AppFonts.wenkai,
         latinFont: AppFonts.inter,
+        fontMode: FontPairMode.mix,
       );
       expect(isolatedTheme.resolvedFontFamily, 'AgyInter');
       expect(isolatedTheme.resolvedFontFamilyFallback, contains('AgyTsangerJinKai'));
@@ -399,6 +410,7 @@ void main() {
         accent: AppColors.accentThemes.first,
         cjkFont: AppFonts.shipporiMincho,
         latinFont: AppFonts.latinSystem,
+        fontMode: FontPairMode.mix,
       );
       expect(cjkOnlyTheme.resolvedFontFamily, 'AgyShipporiMincho');
       expect(cjkOnlyTheme.resolvedFontFamilyFallback, isNot(contains('AgyInter')));
@@ -851,6 +863,48 @@ void main() {
       expect(liveInfo.groupsByLeadIdx[1]!.forceExpanded, false);
       expect(liveInfo.intermediateIndices, {1, 2});
       expect(liveInfo.finalReplyIndices, isEmpty);
+    });
+  });
+
+  group('LatexMathConverter & TextUtils hardening', () {
+    test('preserves isolated/prose escaped parentheses and double-escaped sequences', () {
+      expect(
+        LatexMathConverter.normalizeMarkdownMath(r'请查看 \(说明\) 和 \[注：草稿\]'),
+        r'请查看 \(说明\) 和 \[注：草稿\]',
+      );
+      expect(
+        LatexMathConverter.normalizeMarkdownMath(r'正则 \\(a+b\\) 保持原样'),
+        r'正则 \\(a+b\\) 保持原样',
+      );
+      expect(
+        LatexMathConverter.normalizeMarkdownMath(r'Unclosed \(x + y'),
+        r'Unclosed \(x + y',
+      );
+      expect(
+        LatexMathConverter.normalizeMarkdownMath(r'已知 \(x^2 + y^2 = 1\) 成立'),
+        '已知 x² + y² = 1 成立',
+      );
+    });
+
+    test('TextUtils.truncateSafe never splits emoji surrogate pairs or ZWJ sequences', () {
+      const text = '任务进度🚀完成';
+      final truncated = TextUtils.truncateSafe(text, 5, ellipsis: '…');
+      expect(truncated, '任务进度🚀…');
+      // Cutting right after a base emoji before a variation selector keeps whole sequence or backs off cleanly
+      const vsText = '图标❤️测试';
+      final cutVs = TextUtils.truncateSafe(vsText, 3, ellipsis: '…');
+      expect(cutVs.contains('\uFFFD'), isFalse);
+      const family = 'A👨‍👩‍👧‍👦B';
+      final cutFamily = TextUtils.truncateSafe(family, 4, ellipsis: '…');
+      expect(cutFamily, 'A…');
+      expect(TextUtils.firstCharSafe('🚀启动'), '🚀');
+    });
+
+    test('AppFonts.latinOptions includes latinPixel sharing AgyFusionPixel', () {
+      expect(AppFonts.latinOptions, contains(AppFonts.latinPixel));
+      expect(AppFonts.getLatinById('latin_pixel'), AppFonts.latinPixel);
+      expect(AppFonts.latinPixel.fontFamily, AppFonts.pixel.fontFamily);
+      expect(AppFonts.latinPixel.remoteFile, AppFonts.pixel.remoteFile);
     });
   });
 }

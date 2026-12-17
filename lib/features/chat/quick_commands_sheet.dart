@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/quick_commands_prefs.dart';
 import '../../core/config/responsive_layout.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/widgets/app_top_toast.dart';
 
 class QuickCommandsSheet extends ConsumerWidget {
@@ -83,7 +84,7 @@ class QuickCommandsSheet extends ConsumerWidget {
                   Icon(Icons.bolt_rounded, size: 19, color: primary),
                   const SizedBox(width: 6),
                   Text(
-                    '快捷指令',
+                    context.l10n.chatQuickCmdTitle,
                     style: TextStyle(
                       fontSize: 15.5,
                       fontWeight: FontWeight.bold,
@@ -94,21 +95,21 @@ class QuickCommandsSheet extends ConsumerWidget {
                   TextButton.icon(
                     onPressed: () => notifier.resetDefaults(),
                     icon: Icon(Icons.restart_alt_rounded, size: 15, color: muted),
-                    label: Text('恢复默认', style: TextStyle(fontSize: 12, color: muted)),
+                    label: Text(context.l10n.settingsRestoreDefault, style: TextStyle(fontSize: 12, color: muted)),
                     style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                   ),
                   const SizedBox(width: 4),
                   FilledButton.tonalIcon(
                     onPressed: () => _showEditorDialog(context, ref),
                     icon: const Icon(Icons.add_rounded, size: 16),
-                    label: const Text('新增', style: TextStyle(fontSize: 12)),
+                    label: Text(context.l10n.chatQuickCmdAdd, style: const TextStyle(fontSize: 12)),
                     style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
                   ),
                 ],
               ),
               const SizedBox(height: 4),
               Text(
-                '点按指令条目可填入输入框微调；点击右侧闪电发送按钮可直接送出。',
+                context.l10n.chatQuickCmdGuide,
                 style: TextStyle(fontSize: 11.5, color: muted),
               ),
               const SizedBox(height: 10),
@@ -118,7 +119,7 @@ class QuickCommandsSheet extends ConsumerWidget {
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 28),
                           child: Text(
-                            '暂无快捷指令，点击右上角「新增」创建。',
+                            context.l10n.chatQuickCmdEmpty,
                             style: TextStyle(fontSize: 13, color: muted),
                           ),
                         ),
@@ -171,7 +172,7 @@ class QuickCommandsSheet extends ConsumerWidget {
                                     ),
                                     const SizedBox(width: 4),
                                     IconButton(
-                                      tooltip: '直接发送',
+                                      tooltip: context.l10n.chatQuickCmdSendNow,
                                       visualDensity: VisualDensity.compact,
                                       icon: Icon(Icons.send_rounded, size: 17, color: primary),
                                       onPressed: () async {
@@ -187,13 +188,13 @@ class QuickCommandsSheet extends ConsumerWidget {
                                       },
                                     ),
                                     IconButton(
-                                      tooltip: '编辑',
+                                      tooltip: context.l10n.chatQuickCmdEdit,
                                       visualDensity: VisualDensity.compact,
                                       icon: Icon(Icons.edit_outlined, size: 17, color: muted),
                                       onPressed: () => _showEditorDialog(context, ref, existing: item),
                                     ),
                                     IconButton(
-                                      tooltip: '删除',
+                                      tooltip: context.l10n.commonDelete,
                                       visualDensity: VisualDensity.compact,
                                       icon: Icon(Icons.delete_outline_rounded, size: 17, color: muted),
                                       onPressed: () => notifier.deleteCommand(item.id),
@@ -253,7 +254,7 @@ class _QuickCommandEditorDialogState extends State<_QuickCommandEditorDialog> {
       backgroundColor: isDark ? const Color(0xFF222226) : Colors.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       title: Text(
-        widget.existing == null ? '新增快捷指令' : '编辑快捷指令',
+        widget.existing == null ? context.l10n.chatQuickCmdCreateTitle : context.l10n.chatQuickCmdEditTitle,
         style: TextStyle(
           fontSize: 16,
           fontWeight: FontWeight.bold,
@@ -270,8 +271,8 @@ class _QuickCommandEditorDialogState extends State<_QuickCommandEditorDialog> {
               autofocus: true,
               style: TextStyle(fontSize: 13.5, color: isDark ? Colors.white : Colors.black87),
               decoration: InputDecoration(
-                labelText: '简称',
-                hintText: '例如：跑全量测试',
+                labelText: context.l10n.chatQuickCmdShortLabel,
+                hintText: context.l10n.chatQuickCmdShortHint,
                 filled: true,
                 fillColor: isDark ? const Color(0xFF141418) : const Color(0xFFF5F5F7),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -284,8 +285,8 @@ class _QuickCommandEditorDialogState extends State<_QuickCommandEditorDialog> {
               maxLines: 5,
               style: TextStyle(fontSize: 13, color: isDark ? Colors.white : Colors.black87),
               decoration: InputDecoration(
-                labelText: '完整指令内容',
-                hintText: '输入要填入或发送给 Agent 的常用指令',
+                labelText: context.l10n.chatQuickCmdPromptLabel,
+                hintText: context.l10n.chatQuickCmdPromptHint,
                 filled: true,
                 fillColor: isDark ? const Color(0xFF141418) : const Color(0xFFF5F5F7),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -297,7 +298,7 @@ class _QuickCommandEditorDialogState extends State<_QuickCommandEditorDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(context.l10n.commonCancel),
         ),
         ElevatedButton(
           onPressed: () {
@@ -310,7 +311,7 @@ class _QuickCommandEditorDialogState extends State<_QuickCommandEditorDialog> {
             backgroundColor: primary,
             foregroundColor: isDark ? const Color(0xFF111113) : Colors.white,
           ),
-          child: const Text('保存'),
+          child: Text(context.l10n.commonSave),
         ),
       ],
     );

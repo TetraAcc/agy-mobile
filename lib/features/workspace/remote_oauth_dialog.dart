@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/config/responsive_layout.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/theme/app_colors.dart';
 import '../../models/models.dart';
@@ -145,7 +146,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
         _startData = data;
         _loading = false;
         if (!data.ok) {
-          _errorText = data.message.isNotEmpty ? data.message : '无法生成授权链接';
+          _errorText = data.message.isNotEmpty ? data.message : context.l10n.wsOauthLinkGenFailed;
         }
       });
       if (widget.autoLaunchBrowser && !_autoLaunched && data.ok && data.authUrl.isNotEmpty) {
@@ -156,7 +157,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _errorText = '获取授权链接失败: $e';
+        _errorText = context.l10n.wsOauthLinkFetchFailed('$e');
       });
     }
   }
@@ -179,7 +180,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
       if (!ok) {
         setState(() {
           _submitting = false;
-          _errorText = msg.isNotEmpty ? msg : '完成授权失败';
+          _errorText = msg.isNotEmpty ? msg : context.l10n.wsOauthFinishFailed;
         });
         return;
       }
@@ -188,7 +189,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _errorText = '提交失败: $e';
+        _errorText = context.l10n.wsOauthSubmitFailed('$e');
       });
     }
   }
@@ -243,7 +244,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  '远程授权登录 · ${widget.title}',
+                  context.l10n.wsOauthTitle(widget.title),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: textPrimary),
@@ -270,7 +271,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
                   ),
                   const SizedBox(width: 10),
                   Text(
-                    widget.loadingMessage ?? '正在从节点获取官方授权链接...',
+                    widget.loadingMessage ?? context.l10n.wsOauthLoadingLink,
                     style: TextStyle(fontSize: 12.5, color: textSecondary),
                   ),
                 ],
@@ -278,7 +279,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
             )
           else if (data != null && data.ok && data.authUrl.isNotEmpty) ...[
             Text(
-              '第 1 步：在浏览器中完成账号登录与授权（含二次验证）',
+              context.l10n.wsOauthStep1,
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textPrimary),
             ),
             const SizedBox(height: 8),
@@ -288,7 +289,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
                   child: ElevatedButton.icon(
                     onPressed: () => PlatformBridge.openExternalUrl(data.authUrl),
                     icon: const Icon(Icons.open_in_new_rounded, size: 15),
-                    label: const Text('打开浏览器授权', style: TextStyle(fontWeight: FontWeight.w600)),
+                    label: Text(context.l10n.wsOauthOpenBrowser, style: const TextStyle(fontWeight: FontWeight.w600)),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: primary,
                       foregroundColor: AppColors.accentForeground(isDark, primary),
@@ -314,15 +315,15 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   ),
-                  child: Text(_copiedUrl ? '已复制' : '复制链接', style: const TextStyle(fontSize: 12)),
+                  child: Text(_copiedUrl ? context.l10n.chatCodeCopied : context.l10n.wsOauthCopyLink, style: const TextStyle(fontSize: 12)),
                 ),
               ],
             ),
             const SizedBox(height: 14),
             Text(
               isLocalhostCallback
-                  ? '第 2 步：授权后浏览器跳转到 127.0.0.1（显示无法访问属正常），直接复制地址栏完整链接粘贴到下方：'
-                  : '第 2 步：授权完成后，复制页面上的授权码或回调链接粘贴到下方：',
+                  ? context.l10n.wsOauthStep2Localhost
+                  : context.l10n.wsOauthStep2Code,
               style: TextStyle(fontSize: 12, color: textSecondary, height: 1.4),
             ),
             const SizedBox(height: 8),
@@ -337,7 +338,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
                 fillColor: bg,
                 hintText: isLocalhostCallback
                     ? 'http://127.0.0.1:xxxx/callback?code=...'
-                    : '粘贴回调 URL 或授权码...',
+                    : context.l10n.wsOauthPasteHint,
                 hintStyle: TextStyle(fontSize: 12, color: textTertiary),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
@@ -384,7 +385,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
                           widget.onFallbackManual?.call();
                         },
                   icon: const Icon(Icons.terminal_rounded, size: 15),
-                  label: const Text('改用手动终端切号', style: TextStyle(fontSize: 12.5)),
+                  label: Text(context.l10n.wsOauthFallbackTerminal, style: const TextStyle(fontSize: 12.5)),
                 ),
               ),
             ],
@@ -401,7 +402,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     padding: const EdgeInsets.symmetric(vertical: 10),
                   ),
-                  child: const Text('取消'),
+                  child: Text(context.l10n.commonCancel),
                 ),
               ),
               const SizedBox(width: 10),
@@ -421,7 +422,7 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black54),
                         )
-                      : const Text('完成授权', style: TextStyle(fontWeight: FontWeight.w600)),
+                      : Text(context.l10n.wsOauthFinishBtn, style: const TextStyle(fontWeight: FontWeight.w600)),
                 ),
               ),
             ],

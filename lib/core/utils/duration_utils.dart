@@ -1,4 +1,5 @@
 import '../../models/models.dart';
+import 'text_utils.dart';
 
 /// Formats a completed task duration into a concise human-readable label.
 String formatTaskDuration(Duration duration) {
@@ -193,7 +194,7 @@ String _buildProcessPreview(List<AgentMessage> messages, List<int> stepIndices) 
     if (text.isNotEmpty) {
       final firstLine = text.split('\n').first.replaceFirst(RegExp(r'^[#>*\-\s]+'), '').trim();
       if (firstLine.isNotEmpty) {
-        return firstLine.length > 48 ? '${firstLine.substring(0, 48)}…' : firstLine;
+        return TextUtils.truncateSafe(firstLine, 48, ellipsis: '…');
       }
     }
   }
@@ -202,7 +203,7 @@ String _buildProcessPreview(List<AgentMessage> messages, List<int> stepIndices) 
     if (think.isNotEmpty) {
       final firstLine = think.split('\n').first.trim();
       if (firstLine.isNotEmpty) {
-        return firstLine.length > 48 ? '${firstLine.substring(0, 48)}…' : firstLine;
+        return TextUtils.truncateSafe(firstLine, 48, ellipsis: '…');
       }
     }
   }

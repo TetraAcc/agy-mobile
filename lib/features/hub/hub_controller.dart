@@ -13,6 +13,7 @@ import '../../core/network/token_store.dart';
 import '../../core/platform/android_native_bridge.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/realtime/node_event_socket.dart';
+import '../../core/utils/text_utils.dart';
 import '../../models/models.dart';
 import '../auth/auth_controller.dart';
 
@@ -2173,7 +2174,7 @@ class HubController extends Notifier<HubState> {
     final firstLine = trimmed.split('\n').first.trim();
     final previewTitle = firstLine.isEmpty
         ? '新任务'
-        : (firstLine.length > 28 ? '${firstLine.substring(0, 28)}...' : firstLine);
+        : TextUtils.truncateSafe(firstLine, 28, ellipsis: '...');
     final pendingSid = '$creatingSessionPrefix${DateTime.now().microsecondsSinceEpoch}';
 
     final prevSessionId = state.activeSessionId;

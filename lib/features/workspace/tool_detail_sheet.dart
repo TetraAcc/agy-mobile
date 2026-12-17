@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/config/responsive_layout.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../core/widgets/selection_quote_area.dart';
@@ -146,7 +147,7 @@ class _ToolDetailSheetState extends State<ToolDetailSheet> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.refresh_rounded, size: 18),
-                    tooltip: '重新加载',
+                    tooltip: context.l10n.wsToolReloadTip,
                     onPressed: _load,
                   ),
                   IconButton(
@@ -158,8 +159,8 @@ class _ToolDetailSheetState extends State<ToolDetailSheet> {
               const SizedBox(height: 10),
               if (cmdText.isNotEmpty) ...[
                 _sectionHeader(
-                  '执行命令',
-                  onCopy: () => _copy(cmdText, '已复制命令'),
+                  context.l10n.wsToolExecCmd,
+                  onCopy: () => _copy(cmdText, context.l10n.wsToolCopiedCmd),
                 ),
                 Container(
                   width: double.infinity,
@@ -171,7 +172,7 @@ class _ToolDetailSheetState extends State<ToolDetailSheet> {
                     border: Border.all(color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFCBD5E1)),
                   ),
                   child: SelectionQuoteArea(
-                    sourceLabel: '工具 · ${tool.name}',
+                    sourceLabel: context.l10n.wsToolSourceLabel(tool.name),
                     isDark: isDark,
                     onAddQuote: widget.onAddQuote,
                     child: Text(
@@ -185,7 +186,7 @@ class _ToolDetailSheetState extends State<ToolDetailSheet> {
                   ),
                 ),
               ] else if (tool.args.isNotEmpty) ...[
-                _sectionHeader('调用参数'),
+                _sectionHeader(context.l10n.wsToolArgs),
                 Container(
                   width: double.infinity,
                   constraints: const BoxConstraints(maxHeight: 140),
@@ -198,7 +199,7 @@ class _ToolDetailSheetState extends State<ToolDetailSheet> {
                   ),
                   child: SingleChildScrollView(
                     child: SelectionQuoteArea(
-                      sourceLabel: '工具 · ${tool.name}',
+                      sourceLabel: context.l10n.wsToolSourceLabel(tool.name),
                       isDark: isDark,
                       onAddQuote: widget.onAddQuote,
                       child: Column(
@@ -222,8 +223,8 @@ class _ToolDetailSheetState extends State<ToolDetailSheet> {
                 ),
               ],
               _sectionHeader(
-                _data?.truncated == true ? '工具输出（已截断）' : '工具输出',
-                onCopy: outputText.isEmpty ? null : () => _copy(outputText, '已复制工具输出'),
+                _data?.truncated == true ? context.l10n.wsToolOutputTruncated : context.l10n.wsToolOutput,
+                onCopy: outputText.isEmpty ? null : () => _copy(outputText, context.l10n.wsToolCopiedOutput),
               ),
               Expanded(
                 child: Container(
@@ -239,14 +240,14 @@ class _ToolDetailSheetState extends State<ToolDetailSheet> {
                       : _error != null
                           ? Center(
                               child: Text(
-                                '加载失败: $_error',
+                                context.l10n.wsArtifactsLoadFailed(_error!),
                                 style: TextStyle(color: Colors.redAccent.shade200, fontSize: 12),
                               ),
                             )
                           : outputText.trim().isEmpty
                               ? Center(
                                   child: Text(
-                                    '该步骤暂无可展示的工具输出',
+                                    context.l10n.wsToolNoOutput,
                                     style: TextStyle(
                                       color: isDark ? Colors.white38 : Colors.black38,
                                       fontSize: 12,
@@ -255,7 +256,7 @@ class _ToolDetailSheetState extends State<ToolDetailSheet> {
                                 )
                               : SingleChildScrollView(
                                   child: SelectionQuoteArea(
-                                    sourceLabel: '工具 · ${tool.name}',
+                                    sourceLabel: context.l10n.wsToolSourceLabel(tool.name),
                                     isDark: isDark,
                                     onAddQuote: widget.onAddQuote,
                                     child: Text(
@@ -296,7 +297,7 @@ class _ToolDetailSheetState extends State<ToolDetailSheet> {
             TextButton.icon(
               onPressed: onCopy,
               icon: const Icon(Icons.copy_rounded, size: 13),
-              label: const Text('复制', style: TextStyle(fontSize: 11)),
+              label: Text(context.l10n.commonCopy, style: const TextStyle(fontSize: 11)),
               style: TextButton.styleFrom(
                 visualDensity: VisualDensity.compact,
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),

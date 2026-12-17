@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
@@ -117,7 +118,7 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
       if (!mounted || _selectedNodeId != nodeId) return;
       setState(() {
         _loadingRoots = false;
-        _error = '读取目标工作区失败: $e';
+        _error = context.l10n.wsTransferReadTargetFailed('$e');
       });
     }
   }
@@ -149,7 +150,7 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
       if (!mounted) return;
       setState(() {
         _transferring = false;
-        _error = '互传失败: $e';
+        _error = context.l10n.wsTransferFailed('$e');
       });
     }
   }
@@ -189,7 +190,7 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '内网直传到其他节点',
+                      context.l10n.wsTransferTitle,
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -215,7 +216,7 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '源文件（${widget.sourceNodeName}）',
+                      context.l10n.wsTransferSourceLabel(widget.sourceNodeName),
                       style: TextStyle(fontSize: 11, color: textTertiary),
                     ),
                     const SizedBox(height: 3),
@@ -235,7 +236,7 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
               ),
               const SizedBox(height: 12),
               Text(
-                '目标在线节点',
+                context.l10n.wsTransferTargetLabel,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -245,7 +246,7 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
               const SizedBox(height: 6),
               if (widget.targetNodes.isEmpty)
                 Text(
-                  '当前没有其他在线且有写权限的目标节点',
+                  context.l10n.wsTransferNoTarget,
                   style: TextStyle(fontSize: 12.5, color: textTertiary),
                 )
               else
@@ -284,7 +285,7 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
                 ),
               const SizedBox(height: 12),
               Text(
-                '目标保存目录（工作区根目录）',
+                context.l10n.wsTransferTargetDirLabel,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -343,7 +344,7 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
                 style: TextStyle(fontSize: 12.5, color: textPrimary),
                 decoration: InputDecoration(
                   isDense: true,
-                  hintText: '可选子目录（如 inbox 或 docs，留空直存根目录）',
+                  hintText: context.l10n.wsTransferSubdirHint,
                   hintStyle: TextStyle(fontSize: 12, color: textTertiary),
                   filled: true,
                   fillColor: isDark ? AppColors.darkBg : AppColors.lightBg,
@@ -370,7 +371,7 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
                         visualDensity: VisualDensity.compact,
                       ),
                       Text(
-                        '若目标已存在同名文件则直接覆盖',
+                        context.l10n.wsTransferOverwrite,
                         style: TextStyle(fontSize: 12, color: textSecondary),
                       ),
                     ],
@@ -393,7 +394,7 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
                 children: [
                   TextButton(
                     onPressed: _transferring ? null : () => Navigator.pop(context),
-                    child: const Text('取消'),
+                    child: Text(context.l10n.commonCancel),
                   ),
                   const SizedBox(width: 8),
                   ElevatedButton.icon(
@@ -416,7 +417,7 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
                             ),
                           )
                         : const Icon(Icons.send_rounded, size: 15),
-                    label: Text(_transferring ? '传输中...' : '立即发送'),
+                    label: Text(_transferring ? context.l10n.wsTransferSending : context.l10n.wsTransferSendNow),
                   ),
                 ],
               ),

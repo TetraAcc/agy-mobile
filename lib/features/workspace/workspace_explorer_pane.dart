@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
@@ -144,7 +145,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
       if (!mounted) return;
       setState(() {
         _loadingRoots = false;
-        _rootError = '加载工作区根目录失败: $e';
+        _rootError = context.l10n.wsExplorerLoadRootFailed('$e');
       });
     }
   }
@@ -192,7 +193,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
       if (!mounted) return;
       setState(() {
         _loadingDirs.remove(key);
-        if (subPath.isEmpty) _rootError = '加载目录失败: $e';
+        if (subPath.isEmpty) _rootError = context.l10n.wsExplorerLoadDirFailed('$e');
       });
     }
   }
@@ -304,32 +305,32 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
         buildAppContextMenuItem<String>(
           value: 'open',
           icon: Icons.visibility_outlined,
-          label: '打开预览',
+          label: context.l10n.wsExplorerOpenPreview,
           isDark: widget.isDark,
         ),
         buildAppContextMenuItem<String>(
           value: 'ref',
           icon: Icons.alternate_email_rounded,
-          label: '引用路径到对话',
+          label: context.l10n.wsExplorerQuotePath,
           isDark: widget.isDark,
         ),
         buildAppContextMenuItem<String>(
           value: 'copy',
           icon: Icons.copy_rounded,
-          label: '复制相对路径',
+          label: context.l10n.wsExplorerCopyRelPath,
           isDark: widget.isDark,
         ),
         buildAppContextMenuItem<String>(
           value: 'download',
           icon: Icons.download_rounded,
-          label: '下载到本地',
+          label: context.l10n.wsExplorerDownloadLocal,
           isDark: widget.isDark,
         ),
         if (widget.onTransferFile != null)
           buildAppContextMenuItem<String>(
             value: 'transfer',
             icon: Icons.swap_horiz_rounded,
-            label: '发送到其他节点...',
+            label: context.l10n.wsExplorerSendToNode,
             isDark: widget.isDark,
           ),
       ],
@@ -342,11 +343,11 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
       case 'ref':
         widget.onInsertReference('@file:${item.path} ');
         HapticFeedback.lightImpact();
-        AppTopToast.show(context, '已引用 @file:${item.path}');
+        AppTopToast.show(context, context.l10n.wsExplorerQuotedToast(item.path));
         break;
       case 'copy':
         await Clipboard.setData(ClipboardData(text: item.path));
-        if (mounted) AppTopToast.show(context, '已复制路径：${item.path}');
+        if (mounted) AppTopToast.show(context, context.l10n.wsExplorerCopiedPathToast(item.path));
         break;
       case 'download':
         unawaited(widget.onDownloadFile(_activeRootId, item));
@@ -387,7 +388,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
                   Expanded(
                     child: widget.roots.isEmpty
                         ? Text(
-                            '工作区文件',
+                            context.l10n.wsExplorerTitle,
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w600,
@@ -443,19 +444,19 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
                   if (widget.canWrite && widget.onOpenNewProject != null)
                     _miniIconBtn(
                       icon: Icons.create_new_folder_outlined,
-                      tooltip: '打开或新建项目工作区',
+                      tooltip: context.l10n.sidebarOpenWorkspaceTooltip,
                       color: primary,
                       onTap: widget.onOpenNewProject!,
                     ),
                   _miniIconBtn(
                     icon: Icons.refresh_rounded,
-                    tooltip: '刷新目录树',
+                    tooltip: context.l10n.wsExplorerRefreshTree,
                     color: textSecondary,
                     onTap: () => unawaited(_refreshCurrentRoot()),
                   ),
                   _miniIconBtn(
                     icon: Icons.unfold_less_rounded,
-                    tooltip: '折叠全部文件夹',
+                    tooltip: context.l10n.wsExplorerCollapseAll,
                     color: textSecondary,
                     onTap: _collapseAll,
                   ),
@@ -482,7 +483,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
                           )
                         : null,
                     suffixIconConstraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                    hintText: '过滤文件名...',
+                    hintText: context.l10n.wsExplorerFilterHint,
                     hintStyle: TextStyle(fontSize: 11.5, color: textTertiary),
                     filled: true,
                     fillColor: isDark ? AppColors.darkBg : AppColors.lightBg,
@@ -505,7 +506,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
           child: widget.nodeId.isEmpty
               ? Center(
                   child: Text(
-                    '请先连接节点',
+                    context.l10n.wsExplorerConnectFirst,
                     style: TextStyle(fontSize: 12.5, color: textTertiary),
                   ),
                 )
@@ -529,7 +530,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
                                 const SizedBox(height: 8),
                                 TextButton(
                                   onPressed: () => unawaited(_refreshCurrentRoot()),
-                                  child: const Text('重试'),
+                                  child: Text(context.l10n.commonRetry),
                                 ),
                               ],
                             ),
@@ -539,8 +540,8 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
                           ? Center(
                               child: Text(
                                 _filterController.text.trim().isNotEmpty
-                                    ? '未匹配到已展开目录中的文件'
-                                    : '当前工作区为空',
+                                    ? context.l10n.wsExplorerNoFilterMatch
+                                    : context.l10n.wsExplorerEmpty,
                                 style: TextStyle(fontSize: 12, color: textTertiary),
                               ),
                             )
@@ -655,13 +656,13 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
                                         if (!item.isDir && !compact) ...[
                                           const SizedBox(width: 2),
                                           Tooltip(
-                                            message: '引用路径到输入框',
+                                            message: context.l10n.wsViewerQuotePathTooltip,
                                             child: InkWell(
                                               borderRadius: BorderRadius.circular(4),
                                               onTap: () {
                                                 widget.onInsertReference('@file:${item.path} ');
                                                 HapticFeedback.lightImpact();
-                                                AppTopToast.show(ctx, '已引用 @file:${item.path}');
+                                                AppTopToast.show(ctx, ctx.l10n.wsExplorerQuotedToast(item.path));
                                               },
                                               child: Padding(
                                                 padding: const EdgeInsets.all(3),
@@ -744,7 +745,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
                   children: [
                     Expanded(
                       child: Text(
-                        '正在预览：${widget.activePreviewPath ?? ''}',
+                        context.l10n.wsExplorerPreviewing(widget.activePreviewPath ?? ''),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 11.5, color: textSecondary),
@@ -758,7 +759,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
                       ),
                       onPressed: () => setState(() => _showTreeOnNarrow = false),
                       icon: const Icon(Icons.article_outlined, size: 13),
-                      label: const Text('回到预览', style: TextStyle(fontSize: 11.5)),
+                      label: Text(context.l10n.wsExplorerBackToPreview, style: const TextStyle(fontSize: 11.5)),
                     ),
                   ],
                 ),
@@ -804,7 +805,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            treeExpanded ? '收起目录树' : '目录树',
+                            treeExpanded ? context.l10n.wsExplorerCollapseTree : context.l10n.wsExplorerShowTree,
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,

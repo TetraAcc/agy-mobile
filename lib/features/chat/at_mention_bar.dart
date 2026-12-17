@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 
 class AtMentionCandidate {
@@ -89,11 +90,11 @@ class AtMentionPopup extends StatelessWidget {
             ),
             child: Row(
               children: [
-                buildTab('all', '全部'),
+                buildTab('all', context.l10n.chatMentionAll),
                 const SizedBox(width: 4),
-                buildTab('file', '文件'),
+                buildTab('file', context.l10n.chatMentionFiles),
                 const SizedBox(width: 4),
-                buildTab('session', '会话'),
+                buildTab('session', context.l10n.chatMentionSessions),
                 const Spacer(),
                 if (query.isNotEmpty)
                   Padding(
@@ -122,7 +123,7 @@ class AtMentionPopup extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
               child: Text(
-                query.isEmpty ? '输入文件名或会话标题关键字进行提及' : '未匹配到「$query」',
+                query.isEmpty ? context.l10n.chatMentionHint : context.l10n.chatMentionNoMatch(query),
                 style: TextStyle(fontSize: 12, color: textTertiary),
               ),
             )

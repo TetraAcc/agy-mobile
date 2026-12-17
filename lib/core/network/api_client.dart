@@ -13,19 +13,22 @@ import 'token_store.dart';
 class ApiException implements Exception {
   final int statusCode;
   final String message;
+  final String? errorCode;
 
-  const ApiException(this.statusCode, this.message);
+  const ApiException(this.statusCode, this.message, {this.errorCode});
 
   @override
   String toString() => 'ApiException($statusCode): $message';
 }
 
 class UnauthorizedException extends ApiException {
-  const UnauthorizedException([String message = '未授权或登录已过期']) : super(401, message);
+  const UnauthorizedException([String message = '未授权或登录已过期', String? errorCode])
+      : super(401, message, errorCode: errorCode);
 }
 
 class BinaryFileApiException extends ApiException {
-  const BinaryFileApiException([String message = '二进制文件不支持文本查看']) : super(415, message);
+  const BinaryFileApiException([String message = '二进制文件不支持文本查看', String? errorCode])
+      : super(415, message, errorCode: errorCode);
 }
 
 class DownloadCancelledException implements Exception {
@@ -218,15 +221,22 @@ class ApiClient {
   Never _throwDioError(DioException err) {
     final code = err.response?.statusCode ?? 0;
     String msg = err.message ?? '网络请求失败';
+    String? errorCode;
     final data = err.response?.data;
-    if (data is Map && data['detail'] != null) {
-      msg = data['detail'].toString();
+    if (data is Map) {
+      if (data['detail'] != null) {
+        msg = data['detail'].toString();
+      }
+      final rawCode = data['error_code'];
+      if (rawCode != null && rawCode.toString().trim().isNotEmpty) {
+        errorCode = rawCode.toString().trim();
+      }
     } else if (data is String && data.isNotEmpty) {
       msg = data;
     }
-    if (code == 401) throw UnauthorizedException(msg);
-    if (code == 415) throw BinaryFileApiException(msg);
-    throw ApiException(code, msg);
+    if (code == 401) throw UnauthorizedException(msg, errorCode);
+    if (code == 415) throw BinaryFileApiException(msg, errorCode);
+    throw ApiException(code, msg, errorCode: errorCode);
   }
 
   Future<T> _exec<T>(Future<Response<dynamic>> Function() call, T Function(dynamic data) mapper) async {
@@ -921,12 +931,22 @@ class ApiClient {
     );
   }
 
-  Future<({bool ok, String answer, String model, String message})> askBtw(
+  Future<({
+    bool ok,
+    String answer,
+    String model,
+    String message,
+    String branchId,
+    bool isNativeBranch,
+    bool isRunning,
+  })> askBtw(
     String nodeId,
     String sessionId, {
     required String question,
     String? model,
     List<({String role, String content})> history = const [],
+    String? branchId,
+    bool asyncMode = false,
   }) async {
     final targetSid = sessionId.trim().isNotEmpty ? sessionId.trim() : '_none';
     return _exec(
@@ -939,6 +959,8 @@ class ApiClient {
             'history': [
               for (final h in history) {'role': h.role, 'content': h.content},
             ],
+          if (branchId != null && branchId.isNotEmpty) 'branch_id': branchId,
+          if (asyncMode) 'async_mode': true,
         },
         options: Options(receiveTimeout: const Duration(seconds: 100)),
       ),
@@ -948,6 +970,110 @@ class ApiClient {
           ok: map['ok'] == true,
           answer: map['answer']?.toString() ?? '',
           model: map['model']?.toString() ?? '',
+          message: map['message']?.toString() ?? '',
+          branchId: map['branch_id']?.toString() ?? '',
+          isNativeBranch: map['is_native_branch'] == true,
+          isRunning: map['is_running'] == true,
+        );
+      },
+    );
+  }
+
+  Future<({
+    bool supportsNativeBranches,
+    List<({String branchId, String title, double updatedAt, int stepCount, bool isRunning})> branches,
+  })> getBtwBranches(String nodeId, String sessionId) async {
+    final targetSid = sessionId.trim().isNotEmpty ? sessionId.trim() : '_none';
+    return _exec(
+      () => _dio.get<dynamic>('/api/v2/nodes/$nodeId/sessions/$targetSid/btw/branches'),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        final rawList = (map['branches'] as List?) ?? const [];
+        return (
+          supportsNativeBranches: map['supports_native_branches'] == true,
+          branches: [
+            for (final raw in rawList)
+              if (raw is Map)
+                (
+                  branchId: raw['branch_id']?.toString() ?? '',
+                  title: raw['title']?.toString() ?? '顺便问',
+                  updatedAt: (raw['updated_at'] as num?)?.toDouble() ?? 0.0,
+                  stepCount: (raw['step_count'] as num?)?.toInt() ?? 0,
+                  isRunning: raw['is_running'] == true,
+                ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<({
+    bool ok,
+    String branchId,
+    bool isRunning,
+    List<({String role, String content, String thinking, String status, int stepIndex})> messages,
+    String message,
+  })> getBtwBranchMessages(String nodeId, String sessionId, String branchId) async {
+    return _exec(
+      () => _dio.get<dynamic>(
+        '/api/v2/nodes/$nodeId/sessions/$sessionId/btw/branches/$branchId/messages',
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        final rawMsgs = (map['messages'] as List?) ?? const [];
+        return (
+          ok: map['ok'] != false,
+          branchId: map['branch_id']?.toString() ?? branchId,
+          isRunning: map['is_running'] == true,
+          messages: [
+            for (final raw in rawMsgs)
+              if (raw is Map)
+                (
+                  role: raw['role']?.toString() ?? 'assistant',
+                  content: raw['content']?.toString() ?? '',
+                  thinking: raw['thinking']?.toString() ?? '',
+                  status: raw['status']?.toString() ?? '',
+                  stepIndex: (raw['step_index'] as num?)?.toInt() ?? 0,
+                ),
+          ],
+          message: map['message']?.toString() ?? '',
+        );
+      },
+    );
+  }
+
+  Future<({bool ok, String message})> stopBtwBranch(
+    String nodeId,
+    String sessionId,
+    String branchId,
+  ) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/nodes/$nodeId/sessions/$sessionId/btw/branches/$branchId/stop',
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (
+          ok: map['ok'] == true,
+          message: map['message']?.toString() ?? '',
+        );
+      },
+    );
+  }
+
+  Future<({bool ok, String message})> deleteBtwBranch(
+    String nodeId,
+    String sessionId,
+    String branchId,
+  ) async {
+    return _exec(
+      () => _dio.delete<dynamic>(
+        '/api/v2/nodes/$nodeId/sessions/$sessionId/btw/branches/$branchId',
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (
+          ok: map['ok'] == true,
           message: map['message']?.toString() ?? '',
         );
       },

@@ -9,6 +9,11 @@ import 'app_colors.dart';
 import 'app_fonts.dart';
 import 'font_loader_service.dart';
 
+enum FontPairMode {
+  unified,
+  mix,
+}
+
 class ThemeState {
   static const double minFontScale = 0.80;
   static const double maxFontScale = 1.60;
@@ -24,6 +29,7 @@ class ThemeState {
   final AccentThemeOption accent;
   final AppFontOption cjkFont;
   final AppFontOption latinFont;
+  final FontPairMode fontMode;
   final double fontScale;
   final bool splashAnimationEnabled;
   final String? loadingFontId;
@@ -34,6 +40,7 @@ class ThemeState {
     required this.accent,
     this.cjkFont = AppFonts.system,
     this.latinFont = AppFonts.inter,
+    this.fontMode = FontPairMode.unified,
     this.fontScale = defaultFontScale,
     this.splashAnimationEnabled = true,
     this.loadingFontId,
@@ -43,8 +50,13 @@ class ThemeState {
   /// 向后兼容别名：主语言字体（中/日）。
   AppFontOption get font => cjkFont;
 
-  /// 解析最终主字体：次语言英文（纯 Latin）排第一，不含任何中日汉字，天然隔离给 CJK 回退链。
+  /// 解析最终主字体：
+  /// - [FontPairMode.unified]（全局统一）：直接使用 [cjkFont] 控制全语种字形。
+  /// - [FontPairMode.mix]（组合混排）：[latinFont] 排第一，[cjkFont] 走回退链。
   String? get resolvedFontFamily {
+    if (fontMode == FontPairMode.unified) {
+      return cjkFont.fontFamily;
+    }
     final latinFamily = latinFont.fontFamily;
     if (latinFamily != null && latinFamily.isNotEmpty) {
       return latinFamily;
@@ -52,12 +64,19 @@ class ThemeState {
     return cjkFont.fontFamily;
   }
 
-  /// 解析最终字体回退链：紧跟主语言 CJK 字体及其回退链，保证中/日文字与英文/数字各走其道。
+  /// 解析最终字体回退链：统一模式仅保留主字体回退链；混排模式将主语言 CJK 置于英文之后。
   List<String> get resolvedFontFamilyFallback {
     final out = <String>[];
     void addUnique(String? item) {
       if (item == null || item.trim().isEmpty) return;
       if (!out.contains(item)) out.add(item);
+    }
+
+    if (fontMode == FontPairMode.unified) {
+      for (final f in cjkFont.fallbacks) {
+        addUnique(f);
+      }
+      return out;
     }
 
     final latinFamily = latinFont.fontFamily;
@@ -79,6 +98,84 @@ class ThemeState {
       }
     }
     return out;
+  }
+
+  AppFontOption effectiveCjkFontForLocale(String langCode) {
+    if (langCode == 'ja') {
+      final supported = AppFonts.jaOptions.any((o) => o.id == cjkFont.id);
+      return supported ? cjkFont : AppFonts.system;
+    }
+    return cjkFont;
+  }
+
+  /// 按当前界面语言解析主字体：
+  /// - `en`：仅使用英文/数字字体，不加载或强制应用 CJK 字体。
+  /// - `ja`：若已选中文专属字体（如仓耳今楷/思源宋体），回退到日文系统字体，但不覆盖持久化配置。
+  /// - `zh`/其他：沿用 [resolvedFontFamily]。
+  String? resolvedFontFamilyForLocale(String langCode) {
+    if (langCode == 'en') {
+      return latinFont.fontFamily;
+    }
+    if (langCode == 'ja') {
+      final effectivePrimary = effectiveCjkFontForLocale('ja');
+      if (fontMode == FontPairMode.unified) {
+        return effectivePrimary.fontFamily;
+      }
+      final latinFamily = latinFont.fontFamily;
+      if (latinFamily != null && latinFamily.isNotEmpty) {
+        return latinFamily;
+      }
+      return effectivePrimary.fontFamily;
+    }
+    return resolvedFontFamily;
+  }
+
+  /// 按当前界面语言解析回退链，确保日文模式下系统字体优先命中日文字形。
+  List<String> resolvedFontFamilyFallbackForLocale(String langCode) {
+    final out = <String>[];
+    void addUnique(String? item) {
+      if (item == null || item.trim().isEmpty) return;
+      if (!out.contains(item)) out.add(item);
+    }
+
+    if (langCode == 'en') {
+      for (final f in latinFont.fallbacks) {
+        addUnique(f);
+      }
+      for (final f in AppFonts.enSystemFallbacks) {
+        addUnique(f);
+      }
+      for (final f in AppFonts.system.fallbacks) {
+        addUnique(f);
+      }
+      return out;
+    }
+
+    if (langCode == 'ja') {
+      final effectivePrimary = effectiveCjkFontForLocale('ja');
+      final primaryFallbacks = effectivePrimary.id == AppFonts.system.id
+          ? AppFonts.jaSystemFallbacks
+          : effectivePrimary.fallbacks;
+      if (fontMode == FontPairMode.unified) {
+        for (final f in primaryFallbacks) {
+          addUnique(f);
+        }
+        return out;
+      }
+      final latinFamily = latinFont.fontFamily;
+      if (latinFamily != null && latinFamily.isNotEmpty) {
+        addUnique(effectivePrimary.fontFamily);
+      }
+      for (final f in primaryFallbacks) {
+        addUnique(f);
+      }
+      for (final f in latinFont.fallbacks) {
+        addUnique(f);
+      }
+      return out;
+    }
+
+    return resolvedFontFamilyFallback;
   }
 
   /// 校验并清理 Material 3 默认带有的宽松 letterSpacing（0.25~0.5），
@@ -121,6 +218,7 @@ class ThemeState {
     AccentThemeOption? accent,
     AppFontOption? cjkFont,
     AppFontOption? latinFont,
+    FontPairMode? fontMode,
     double? fontScale,
     bool? splashAnimationEnabled,
     String? loadingFontId,
@@ -132,6 +230,7 @@ class ThemeState {
       accent: accent ?? this.accent,
       cjkFont: cjkFont ?? this.cjkFont,
       latinFont: latinFont ?? this.latinFont,
+      fontMode: fontMode ?? this.fontMode,
       fontScale: fontScale != null ? clampFontScale(fontScale) : this.fontScale,
       splashAnimationEnabled: splashAnimationEnabled ?? this.splashAnimationEnabled,
       loadingFontId: clearLoadingFont ? null : (loadingFontId ?? this.loadingFontId),
@@ -147,6 +246,7 @@ class ThemeController extends Notifier<ThemeState> {
   static const _fontKey = 'app_font_id';
   static const _cjkFontKey = 'app_cjk_font_id';
   static const _latinFontKey = 'app_latin_font_id';
+  static const _fontModeKey = 'app_font_mode';
   static const _fontScaleKey = 'app_font_scale';
   static const _splashAnimationKey = 'splash_animation_enabled';
 
@@ -199,6 +299,19 @@ class ThemeController extends Notifier<ThemeState> {
 
       final cjkOpt = AppFonts.getCjkById(cjkId);
       final latinOpt = AppFonts.getLatinById(latinId);
+      final savedFontMode = prefs.getString(_fontModeKey);
+      final FontPairMode resolvedFontMode;
+      if (savedFontMode == FontPairMode.mix.name) {
+        resolvedFontMode = FontPairMode.mix;
+      } else if (savedFontMode == FontPairMode.unified.name) {
+        resolvedFontMode = FontPairMode.unified;
+      } else if (latinId == AppFonts.latinSystem.id || latinId == 'system') {
+        resolvedFontMode = FontPairMode.unified;
+      } else if (latinId != null && latinId.isNotEmpty) {
+        resolvedFontMode = FontPairMode.mix;
+      } else {
+        resolvedFontMode = FontPairMode.unified;
+      }
       final savedScale = prefs.getDouble(_fontScaleKey);
       final splashAnim = prefs.getBool(_splashAnimationKey) ?? true;
       state = state.copyWith(
@@ -206,6 +319,7 @@ class ThemeController extends Notifier<ThemeState> {
         accent: AppColors.getThemeById(accentId),
         cjkFont: cjkOpt,
         latinFont: latinOpt,
+        fontMode: resolvedFontMode,
         fontScale: savedScale != null ? ThemeState.clampFontScale(savedScale) : null,
         splashAnimationEnabled: splashAnim,
       );
@@ -222,7 +336,7 @@ class ThemeController extends Notifier<ThemeState> {
 
     final targets = <AppFontOption>{
       state.cjkFont,
-      state.latinFont,
+      if (state.fontMode == FontPairMode.mix) state.latinFont,
       AppFonts.mono,
     };
     var anyLoaded = false;
@@ -315,6 +429,21 @@ class ThemeController extends Notifier<ThemeState> {
       await prefs.setString(_latinFontKey, option.id);
     } catch (_) {}
     return loaded;
+  }
+
+  Future<void> setFontMode(FontPairMode mode, {required String baseUrl}) async {
+    if (state.fontMode == mode) return;
+    state = state.copyWith(
+      fontMode: mode,
+      fontRevision: state.fontRevision + 1,
+    );
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_fontModeKey, mode.name);
+    } catch (_) {}
+    if (mode == FontPairMode.mix) {
+      await preloadFonts(baseUrl: baseUrl);
+    }
   }
 
   /// 向后兼容旧接口，按槽位路由到主语言或英文设置。

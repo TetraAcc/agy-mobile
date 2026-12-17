@@ -1,24 +1,46 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_top_toast.dart';
+import '../../core/widgets/selection_quote_area.dart';
 import '../chat/markdown_message_body.dart';
 
 class BtwMessageItem {
   final String role; // 'user' | 'assistant'
   final String content;
+  final String thinking;
   final String model;
   final bool isError;
+  final bool isStreaming;
 
   const BtwMessageItem({
     required this.role,
     required this.content,
+    this.thinking = '',
     this.model = '',
     this.isError = false,
+    this.isStreaming = false,
   });
 
   bool get isUser => role == 'user';
+}
+
+class BtwBranchItem {
+  final String branchId;
+  final String title;
+  final double updatedAt;
+  final int stepCount;
+  final bool isRunning;
+
+  const BtwBranchItem({
+    required this.branchId,
+    required this.title,
+    this.updatedAt = 0.0,
+    this.stepCount = 0,
+    this.isRunning = false,
+  });
 }
 
 /// Side-question (/btw) panel embedded in the desktop workspace or mobile sheet.
@@ -30,6 +52,14 @@ class BtwPanel extends StatefulWidget {
   final Future<void> Function(String question) onSendQuestion;
   final VoidCallback onClear;
   final ValueChanged<String>? onCopyToMainInput;
+  final bool supportsNativeBranches;
+  final List<BtwBranchItem> branches;
+  final String? activeBranchId;
+  final VoidCallback? onNewBranch;
+  final ValueChanged<String>? onSelectBranch;
+  final ValueChanged<String>? onDeleteBranch;
+  final VoidCallback? onStop;
+  final QuoteDraftCallback? onAddQuote;
 
   const BtwPanel({
     super.key,
@@ -40,6 +70,14 @@ class BtwPanel extends StatefulWidget {
     required this.onSendQuestion,
     required this.onClear,
     this.onCopyToMainInput,
+    this.supportsNativeBranches = false,
+    this.branches = const [],
+    this.activeBranchId,
+    this.onNewBranch,
+    this.onSelectBranch,
+    this.onDeleteBranch,
+    this.onStop,
+    this.onAddQuote,
   });
 
   @override
@@ -49,6 +87,7 @@ class BtwPanel extends StatefulWidget {
 class _BtwPanelState extends State<BtwPanel> {
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  final Set<int> _expandedThinkingIndices = <int>{};
 
   @override
   void didUpdateWidget(covariant BtwPanel oldWidget) {
@@ -81,6 +120,7 @@ class _BtwPanelState extends State<BtwPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final isDark = widget.isDark;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
@@ -93,7 +133,7 @@ class _BtwPanelState extends State<BtwPanel> {
     return Column(
       children: [
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
             color: surface,
             border: Border(bottom: BorderSide(color: borderColor)),
@@ -102,23 +142,120 @@ class _BtwPanelState extends State<BtwPanel> {
             children: [
               Icon(Icons.bolt_rounded, size: 15, color: primary),
               const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '旁路提问独立执行，不打断主对话且不写入主历史',
-                  style: TextStyle(fontSize: 11.5, color: textSecondary),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (widget.items.isNotEmpty)
-                TextButton(
-                  onPressed: widget.isBusy ? null : widget.onClear,
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
+              if (widget.supportsNativeBranches) ...[
+                Expanded(
+                  child: PopupMenuButton<String>(
+                    tooltip: l10n.btwBranchMenuTooltip,
+                    padding: EdgeInsets.zero,
+                    onSelected: (bid) => widget.onSelectBranch?.call(bid),
+                    itemBuilder: (_) {
+                      if (widget.branches.isEmpty) {
+                        return [
+                          PopupMenuItem<String>(
+                            enabled: false,
+                            value: '',
+                            child: Text(l10n.btwNoBranches, style: const TextStyle(fontSize: 12)),
+                          ),
+                        ];
+                      }
+                      return widget.branches.map((b) {
+                        final isSel = b.branchId == widget.activeBranchId;
+                        return PopupMenuItem<String>(
+                          value: b.branchId,
+                          child: Row(
+                            children: [
+                              Icon(
+                                isSel ? Icons.check_rounded : Icons.call_split_rounded,
+                                size: 14,
+                                color: isSel ? primary : textSecondary,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  b.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: isSel ? FontWeight.w600 : FontWeight.w400,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList();
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: cardBg,
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(color: borderColor),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              () {
+                                final active = widget.branches.where((b) => b.branchId == widget.activeBranchId).firstOrNull;
+                                if (active != null) return active.title;
+                                return widget.branches.isEmpty
+                                    ? l10n.btwBranchNativeHint
+                                    : l10n.btwBranchNewCount(widget.branches.length);
+                              }(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11.5, color: textPrimary),
+                            ),
+                          ),
+                          Icon(Icons.expand_more_rounded, size: 15, color: textSecondary),
+                        ],
+                      ),
+                    ),
                   ),
-                  child: const Text('清空', style: TextStyle(fontSize: 11.5)),
                 ),
+                const SizedBox(width: 4),
+                IconButton(
+                  key: const ValueKey('btw_new_branch_btn'),
+                  tooltip: l10n.btwNewBranchTooltip,
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  padding: EdgeInsets.zero,
+                  onPressed: widget.isBusy ? null : widget.onNewBranch,
+                  icon: Icon(Icons.add_rounded, size: 16, color: textSecondary),
+                ),
+                if (widget.activeBranchId != null && widget.activeBranchId!.isNotEmpty)
+                  IconButton(
+                    key: const ValueKey('btw_delete_branch_btn'),
+                    tooltip: l10n.btwDeleteBranchTooltip,
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                    padding: EdgeInsets.zero,
+                    onPressed: widget.isBusy
+                        ? null
+                        : () => widget.onDeleteBranch?.call(widget.activeBranchId!),
+                    icon: Icon(Icons.delete_outline_rounded, size: 15, color: textSecondary),
+                  ),
+              ] else ...[
+                Expanded(
+                  child: Text(
+                    l10n.btwNonNativeBanner,
+                    style: TextStyle(fontSize: 11.5, color: textSecondary),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (widget.items.isNotEmpty)
+                  TextButton(
+                    onPressed: widget.isBusy ? null : widget.onClear,
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    child: Text(l10n.btwClear, style: const TextStyle(fontSize: 11.5)),
+                  ),
+              ],
             ],
           ),
         ),
@@ -137,7 +274,7 @@ class _BtwPanelState extends State<BtwPanel> {
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          '顺便问一句 (/btw)',
+                          l10n.btwEmptyTitle,
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
@@ -146,7 +283,7 @@ class _BtwPanelState extends State<BtwPanel> {
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          '主对话正在跑任务或不想打断当前上下文时，可在此或主输入框输入 /btw 问题，快速获得基于当前背景的简明回答。',
+                          l10n.btwEmptyDesc,
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12, color: textSecondary, height: 1.5),
                         ),
@@ -171,7 +308,7 @@ class _BtwPanelState extends State<BtwPanel> {
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              '正在思考旁路回答...',
+                              l10n.btwThinkingStreaming,
                               style: TextStyle(fontSize: 12, color: textSecondary),
                             ),
                           ],
@@ -212,13 +349,71 @@ class _BtwPanelState extends State<BtwPanel> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          MarkdownMessageBody(
-                            text: item.content,
-                            isDark: isDark,
-                            resolveMediaUrl: (p) => p,
-                            onOpenUrl: (_) {},
-                            onDownloadPath: (_) {},
-                          ),
+                          if (item.thinking.isNotEmpty) ...[
+                            InkWell(
+                              onTap: () {
+                                setState(() {
+                                  if (_expandedThinkingIndices.contains(idx)) {
+                                    _expandedThinkingIndices.remove(idx);
+                                  } else {
+                                    _expandedThinkingIndices.add(idx);
+                                  }
+                                });
+                              },
+                              borderRadius: BorderRadius.circular(6),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 2),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _expandedThinkingIndices.contains(idx)
+                                          ? Icons.expand_less_rounded
+                                          : Icons.chevron_right_rounded,
+                                      size: 14,
+                                      color: textTertiary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      l10n.btwThinkingLabel,
+                                      style: TextStyle(fontSize: 11, color: textTertiary),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (_expandedThinkingIndices.contains(idx))
+                              Container(
+                                width: double.infinity,
+                                margin: const EdgeInsets.only(top: 4, bottom: 8),
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: surface,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: borderColor),
+                                ),
+                                child: Text(
+                                  item.thinking,
+                                  style: TextStyle(fontSize: 11.5, color: textSecondary, height: 1.4),
+                                ),
+                              ),
+                          ],
+                          () {
+                            final body = MarkdownMessageBody(
+                              text: item.content.isEmpty && item.isStreaming ? l10n.btwGenerating : item.content,
+                              isDark: isDark,
+                              resolveMediaUrl: (p) => p,
+                              onOpenUrl: (_) {},
+                              onDownloadPath: (_) {},
+                            );
+                            if (widget.onAddQuote == null || item.content.isEmpty) return body;
+                            return SelectionQuoteArea(
+                              sourceLabel: context.l10n.btwTitle,
+                              isDark: isDark,
+                              onAddQuote: widget.onAddQuote,
+                              child: body,
+                            );
+                          }(),
                           const SizedBox(height: 6),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.end,
@@ -230,7 +425,7 @@ class _BtwPanelState extends State<BtwPanel> {
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                     child: Text(
-                                      '填入主输入框',
+                                      l10n.btwCopyToMain,
                                       style: TextStyle(fontSize: 11, color: primary),
                                     ),
                                   ),
@@ -240,7 +435,7 @@ class _BtwPanelState extends State<BtwPanel> {
                                   Clipboard.setData(ClipboardData(text: item.content));
                                   AppTopToast.show(
                                     context,
-                                    '已复制旁路回答',
+                                    l10n.btwCopiedToast,
                                     duration: const Duration(milliseconds: 1500),
                                   );
                                 },
@@ -248,7 +443,7 @@ class _BtwPanelState extends State<BtwPanel> {
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                   child: Text(
-                                    '复制',
+                                    l10n.btwCopy,
                                     style: TextStyle(fontSize: 11, color: textTertiary),
                                   ),
                                 ),
@@ -281,7 +476,7 @@ class _BtwPanelState extends State<BtwPanel> {
                   onSubmitted: (_) => _submit(),
                   style: TextStyle(fontSize: 13, color: textPrimary),
                   decoration: InputDecoration(
-                    hintText: widget.canWrite ? '顺便问一句...' : '只读权限，无法提问',
+                    hintText: widget.canWrite ? l10n.btwHint : l10n.btwReadOnlyHint,
                     hintStyle: TextStyle(fontSize: 12.5, color: textTertiary),
                     isDense: true,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
@@ -299,15 +494,29 @@ class _BtwPanelState extends State<BtwPanel> {
                 ),
               ),
               const SizedBox(width: 8),
-              IconButton.filled(
-                key: const ValueKey('btw_panel_send_btn'),
-                onPressed: (widget.canWrite && !widget.isBusy) ? _submit : null,
-                icon: const Icon(Icons.arrow_upward_rounded, size: 18),
-                style: IconButton.styleFrom(
-                  minimumSize: const Size(36, 36),
-                  padding: EdgeInsets.zero,
+              if (widget.isBusy)
+                IconButton.filled(
+                  key: const ValueKey('btw_panel_stop_btn'),
+                  tooltip: l10n.btwStopTooltip,
+                  onPressed: widget.onStop,
+                  icon: const Icon(Icons.stop_rounded, size: 18),
+                  style: IconButton.styleFrom(
+                    backgroundColor: AppColors.statusRed(isDark),
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(36, 36),
+                    padding: EdgeInsets.zero,
+                  ),
+                )
+              else
+                IconButton.filled(
+                  key: const ValueKey('btw_panel_send_btn'),
+                  onPressed: widget.canWrite ? _submit : null,
+                  icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(36, 36),
+                    padding: EdgeInsets.zero,
+                  ),
                 ),
-              ),
             ],
           ),
         ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/config/responsive_layout.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
@@ -145,7 +146,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '加载节点能力失败: $e';
+        _error = context.l10n.wsExtLoadFailed('$e');
       });
     }
   }
@@ -251,7 +252,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '节点能力 · ${widget.nodeName.isNotEmpty ? widget.nodeName : '当前节点'}',
+                        context.l10n.wsExtTitle(widget.nodeName.isNotEmpty ? widget.nodeName : context.l10n.wsExtCurrentNodeFallback),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: textPrimary),
@@ -259,8 +260,8 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
                       const SizedBox(height: 2),
                       Text(
                         data == null
-                            ? '正在同步本机扩展...'
-                            : (data.engine == 'ide' ? 'IDE 引擎 · 实时状态' : 'CLI 引擎 · 本地目录扫描'),
+                            ? context.l10n.wsExtSyncing
+                            : (data.engine == 'ide' ? context.l10n.wsExtEngineIde : context.l10n.wsExtEngineCli),
                         style: TextStyle(fontSize: 11.5, color: textSecondary),
                       ),
                     ],
@@ -276,7 +277,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
                             child: CircularProgressIndicator(strokeWidth: 1.8, color: primary),
                           )
                         : Icon(Icons.refresh_rounded, size: 15, color: textSecondary),
-                    label: Text('重连 MCP', style: TextStyle(fontSize: 12, color: textSecondary)),
+                    label: Text(context.l10n.wsExtReconnectMcp, style: TextStyle(fontSize: 12, color: textSecondary)),
                     style: TextButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       minimumSize: Size.zero,
@@ -287,7 +288,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
                     onPressed: _loading ? null : _load,
                     icon: Icon(Icons.refresh_rounded, size: 18, color: textSecondary),
                     visualDensity: VisualDensity.compact,
-                    tooltip: '刷新',
+                    tooltip: context.l10n.commonRefresh,
                   ),
                 IconButton(
                   onPressed: () => Navigator.of(context).pop(),
@@ -304,7 +305,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
               children: [
                 buildTab(0, 'MCP (${mcps.length})'),
                 const SizedBox(width: 6),
-                buildTab(1, '插件 (${plugins.length})'),
+                buildTab(1, context.l10n.wsExtPluginsTab(plugins.length)),
                 const SizedBox(width: 6),
                 buildTab(2, 'Skills (${skills.length})'),
               ],
@@ -319,7 +320,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
                 style: TextStyle(fontSize: 13, color: textPrimary),
                 decoration: InputDecoration(
                   isDense: true,
-                  hintText: '搜索 Skill 名称或用途...',
+                  hintText: context.l10n.wsExtSearchSkillsHint,
                   hintStyle: TextStyle(fontSize: 12.5, color: textTertiary),
                   prefixIcon: Icon(Icons.search_rounded, size: 17, color: textTertiary),
                   filled: true,
@@ -371,7 +372,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
     if (mcps.isEmpty) {
       return Center(
         child: Text(
-          supportsControl ? '当前节点暂无已配置的 MCP 服务' : 'CLI 节点暂不支持读取 MCP 运行状态',
+          supportsControl ? context.l10n.wsExtNoMcp : context.l10n.wsExtCliNoMcp,
           style: TextStyle(fontSize: 12.5, color: textTertiary),
         ),
       );
@@ -422,7 +423,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
-                        '${item.toolCount} 工具',
+                        context.l10n.wsExtToolCount(item.toolCount),
                         style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: primary),
                       ),
                     ),
@@ -435,7 +436,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
                         color: errColor.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(6),
                       ),
-                      child: Text('掉授权', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: errColor)),
+                      child: Text(context.l10n.wsExtAuthExpired, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: errColor)),
                     ),
                   if (supportsControl && widget.canWrite && widget.onToggleMcp != null) ...[
                     const SizedBox(width: 4),
@@ -490,13 +491,13 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
                         ),
                       );
                       if (ok && mounted) {
-                        AppTopToast.show(context, '已完成 ${item.name} 授权，正在刷新状态...');
+                        AppTopToast.show(context, context.l10n.wsExtAuthRefreshedToast(item.name));
                         await _load();
                       }
                     },
                     icon: Icon(Icons.key_rounded, size: 14, color: primary),
                     label: Text(
-                      '重新授权登录',
+                      context.l10n.wsExtRelogin,
                       style: TextStyle(fontSize: 11.5, color: textPrimary),
                     ),
                     style: OutlinedButton.styleFrom(
@@ -527,7 +528,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
   ) {
     if (plugins.isEmpty) {
       return Center(
-        child: Text('当前节点暂无已安装的插件', style: TextStyle(fontSize: 12.5, color: textTertiary)),
+        child: Text(context.l10n.wsExtNoPlugins, style: TextStyle(fontSize: 12.5, color: textTertiary)),
       );
     }
     return ListView.separated(
@@ -610,7 +611,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
                                 ),
                               );
                               if (ok && mounted) {
-                                AppTopToast.show(context, '已完成 ${pl.displayName} 远程授权');
+                                AppTopToast.show(context, context.l10n.wsExtPluginAuthDoneToast(pl.displayName));
                               }
                             },
                             child: Container(
@@ -620,7 +621,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
                                 borderRadius: BorderRadius.circular(6),
                                 border: Border.all(color: primary.withValues(alpha: 0.35)),
                               ),
-                              child: Text('重登', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: primary)),
+                              child: Text(context.l10n.wsExtReloginShort, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: primary)),
                             ),
                           ),
                         ],
@@ -665,7 +666,7 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
     if (filtered.isEmpty) {
       return Center(
         child: Text(
-          _skillQuery.isEmpty ? '当前节点暂无可用 Skills' : '未找到匹配的 Skill',
+          _skillQuery.isEmpty ? context.l10n.wsExtNoSkills : context.l10n.wsExtNoSkillMatch,
           style: TextStyle(fontSize: 12.5, color: textTertiary),
         ),
       );
@@ -677,9 +678,9 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
       itemBuilder: (_, idx) {
         final sk = filtered[idx];
         final (srcLabel, srcColor) = switch (sk.source) {
-          'custom' => ('自定义', primary),
-          'plugin' => ('插件', const Color(0xFF60A5FA)),
-          _ => ('内置', textTertiary),
+          'custom' => (context.l10n.wsExtTagCustom, primary),
+          'plugin' => (context.l10n.wsExtTagPlugin, const Color(0xFF60A5FA)),
+          _ => (context.l10n.wsExtTagBuiltin, textTertiary),
         };
         return Container(
           padding: const EdgeInsets.all(11),
