@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -409,7 +410,8 @@ def create_gateway_app(
     @app.post("/api/v2/auth/login", response_model=LoginResponse)
     async def login(payload: LoginRequest, request: Request, response: Response) -> LoginResponse:
         client_ip = _resolve_client_ip(request)
-        profile, tokens = auth_service.login(
+        profile, tokens = await asyncio.to_thread(
+            auth_service.login,
             username=payload.username,
             password=payload.password,
             client_ip=client_ip,
@@ -421,7 +423,8 @@ def create_gateway_app(
     @app.post("/api/v2/auth/refresh", response_model=LoginResponse)
     async def refresh(request: Request, response: Response, payload: RefreshRequest | None = None) -> LoginResponse:
         raw_refresh = (payload.refresh_token if payload else None) or request.cookies.get(REFRESH_COOKIE_NAME)
-        profile, tokens = auth_service.refresh(
+        profile, tokens = await asyncio.to_thread(
+            auth_service.refresh,
             raw_refresh_token=raw_refresh,
             device_info="",
         )
@@ -431,7 +434,7 @@ def create_gateway_app(
     @app.post("/api/v2/auth/logout")
     async def logout(request: Request, response: Response, payload: RefreshRequest | None = None) -> dict[str, bool]:
         raw_refresh = (payload.refresh_token if payload else None) or request.cookies.get(REFRESH_COOKIE_NAME)
-        auth_service.logout(raw_refresh)
+        await asyncio.to_thread(auth_service.logout, raw_refresh)
         auth_service.clear_auth_cookies(response)
         return {"ok": True}
 

@@ -45,6 +45,7 @@ class SessionMessageQueueManager:
         self._store_path = provider.brain_dir / ".agy_hub_message_queues.json"
         self._queues: dict[str, _SessionQueueEntry] = {}
         self._session_locks: dict[str, asyncio.Lock] = {}
+        self._persist_lock = asyncio.Lock()
         self._wakeup = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._stopped = False
@@ -86,18 +87,21 @@ class SessionMessageQueueManager:
                     items=parsed_items,
                 )
 
-    def _persist_sync(self) -> None:
-        self._store_path.parent.mkdir(parents=True, exist_ok=True)
+    def _snapshot_serializable(self) -> dict[str, Any]:
         serializable: dict[str, Any] = {}
-        for sid, entry in self._queues.items():
-            if not entry.items and not entry.paused and not entry.last_error:
+        for sid, entry in list(self._queues.items()):
+            items_copy = list(entry.items)
+            if not items_copy and not entry.paused and not entry.last_error:
                 continue
             serializable[sid] = {
                 "paused": entry.paused,
                 "last_error": entry.last_error,
-                "items": [item.model_dump() for item in entry.items],
+                "items": [item.model_dump() for item in items_copy],
             }
+        return serializable
 
+    def _write_snapshot_sync(self, serializable: dict[str, Any]) -> None:
+        self._store_path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(prefix=".agy_q_", dir=str(self._store_path.parent))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -112,6 +116,14 @@ class SessionMessageQueueManager:
                     os.unlink(tmp_name)
                 except OSError:
                     pass
+
+    def _persist_sync(self) -> None:
+        self._write_snapshot_sync(self._snapshot_serializable())
+
+    async def _persist(self) -> None:
+        async with self._persist_lock:
+            snapshot = self._snapshot_serializable()
+            await asyncio.to_thread(self._write_snapshot_sync, snapshot)
 
     def _has_active_work(self) -> bool:
         return any((not entry.paused and len(entry.items) > 0) for entry in self._queues.values())
@@ -147,17 +159,26 @@ class SessionMessageQueueManager:
     def get_queue(self, sid: str) -> SessionQueueResponse:
         return self._to_response(sid, self._queues.get(sid))
 
-    async def enqueue(self, sid: str, content: str, model: str | None = None) -> tuple[QueuedMessageItem, int]:
+    async def enqueue(
+        self,
+        sid: str,
+        content: str,
+        model: str | None = None,
+        mode: str | None = None,
+        effort: str | None = None,
+    ) -> tuple[QueuedMessageItem, int]:
         async with self._lock_for(sid):
             entry = self._queues.setdefault(sid, _SessionQueueEntry())
             item = QueuedMessageItem(
                 id=secrets.token_hex(6),
                 content=content,
                 model=model,
+                mode=mode,  # type: ignore[arg-type]
+                effort=effort,  # type: ignore[arg-type]
                 created_at=time.time(),
             )
             entry.items.append(item)
-            self._persist_sync()
+            await self._persist()
             pos = len(entry.items)
         self._wakeup.set()
         return item, pos
@@ -173,9 +194,11 @@ class SessionMessageQueueManager:
                         id=item.id,
                         content=content,
                         model=item.model,
+                        mode=item.mode,
+                        effort=item.effort,
                         created_at=item.created_at,
                     )
-                    self._persist_sync()
+                    await self._persist()
                     return self._to_response(sid, entry)
             return None
 
@@ -191,7 +214,7 @@ class SessionMessageQueueManager:
             if not entry.items:
                 entry.paused = False
                 entry.last_error = ""
-            self._persist_sync()
+            await self._persist()
             return self._to_response(sid, entry)
 
     async def clear_queue(self, sid: str) -> SessionQueueResponse:
@@ -201,7 +224,7 @@ class SessionMessageQueueManager:
                 entry.items.clear()
                 entry.paused = False
                 entry.last_error = ""
-                self._persist_sync()
+                await self._persist()
             return SessionQueueResponse(session_id=sid)
 
     async def set_paused(self, sid: str, paused: bool) -> SessionQueueResponse:
@@ -210,7 +233,7 @@ class SessionMessageQueueManager:
             entry.paused = paused
             if not paused:
                 entry.last_error = ""
-            self._persist_sync()
+            await self._persist()
             resp = self._to_response(sid, entry)
         if not paused:
             self._wakeup.set()
@@ -222,7 +245,7 @@ class SessionMessageQueueManager:
             if not entry or not entry.items:
                 return False
             entry.paused = True
-            self._persist_sync()
+            await self._persist()
             return True
 
     async def _send_single_item(self, sid: str, item: QueuedMessageItem) -> ActionAckResponse:
@@ -230,7 +253,13 @@ class SessionMessageQueueManager:
             self.provider.engine_type == "cli" or self.provider.platform_name == "deck"
         ) and self.provider.is_managed_process_running(sid):
             await self.provider.stop_session(sid)
-        return await self.provider.send_message(sid, content=item.content, model=item.model)
+        return await self.provider.send_message(
+            sid,
+            content=item.content,
+            model=item.model,
+            mode=item.mode,
+            effort=item.effort,
+        )
 
     async def send_item_now(self, sid: str, item_id: str) -> ActionAckResponse:
         async with self._lock_for(sid):
@@ -245,21 +274,24 @@ class SessionMessageQueueManager:
             if target_idx is None:
                 return ActionAckResponse(ok=False, session_id=sid, message="未找到该条队列消息")
 
-            target = entry.items.pop(target_idx)
+            target = entry.items[target_idx]
             try:
                 ack = await self._send_single_item(sid, target)
             except Exception as exc:
                 ack = ActionAckResponse(ok=False, session_id=sid, message=str(exc))
 
             if ack.ok:
+                if target_idx < len(entry.items) and entry.items[target_idx].id == target.id:
+                    entry.items.pop(target_idx)
+                else:
+                    entry.items = [it for it in entry.items if it.id != target.id]
                 entry.last_dispatched_at = time.monotonic()
                 entry.last_error = ""
                 if not entry.items:
                     entry.paused = False
             else:
-                entry.items.insert(target_idx, target)
                 entry.last_error = ack.message or "发送失败"
-            self._persist_sync()
+            await self._persist()
             return ack
 
     async def _try_dispatch_session(self, sid: str) -> None:
@@ -278,21 +310,30 @@ class SessionMessageQueueManager:
             if is_running:
                 return
 
-            head = entry.items.pop(0)
+            head = entry.items[0]
             try:
-                ack = await self.provider.send_message(sid, content=head.content, model=head.model)
+                ack = await self.provider.send_message(
+                    sid,
+                    content=head.content,
+                    model=head.model,
+                    mode=head.mode,
+                    effort=head.effort,
+                )
             except Exception as exc:
                 ack = ActionAckResponse(ok=False, session_id=sid, message=str(exc))
 
             if ack.ok:
+                if entry.items and entry.items[0].id == head.id:
+                    entry.items.pop(0)
+                else:
+                    entry.items = [it for it in entry.items if it.id != head.id]
                 entry.last_dispatched_at = time.monotonic()
                 entry.last_error = ""
             else:
-                entry.items.insert(0, head)
                 entry.paused = True
                 entry.last_error = ack.message or "自动派发失败"
                 logger.warning("Queue auto-paused for %s: %s", sid, entry.last_error)
-            self._persist_sync()
+            await self._persist()
 
     async def _dispatch_loop(self) -> None:
         try:

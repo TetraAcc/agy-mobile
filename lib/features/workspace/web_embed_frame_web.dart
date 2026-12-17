@@ -1,5 +1,3 @@
-import 'dart:ui_web' as ui_web;
-
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 
@@ -30,27 +28,6 @@ class PlatformWebEmbedFrame extends StatefulWidget {
 }
 
 class _PlatformWebEmbedFrameState extends State<PlatformWebEmbedFrame> {
-  static int _viewCounter = 0;
-  late String _viewType;
-
-  @override
-  void initState() {
-    super.initState();
-    _registerFrame();
-  }
-
-  @override
-  void didUpdateWidget(covariant PlatformWebEmbedFrame oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.htmlContent != widget.htmlContent ||
-        oldWidget.url != widget.url ||
-        oldWidget.isDark != widget.isDark ||
-        oldWidget.primaryColor != widget.primaryColor ||
-        oldWidget.reloadNonce != widget.reloadNonce) {
-      _registerFrame();
-    }
-  }
-
   static String _hexColor(Color c) {
     final rgb = c.toARGB32() & 0xFFFFFF;
     return '#${rgb.toRadixString(16).padLeft(6, '0')}';
@@ -103,36 +80,39 @@ html, body {
     return '$themeStyle\n$rawHtml';
   }
 
-  void _registerFrame() {
-    _viewCounter += 1;
-    final nextType = 'agy-embed-$_viewCounter';
-    _viewType = nextType;
+  void _applyElementAttrs(web.HTMLIFrameElement iframe) {
+    iframe
+      ..style.border = '0'
+      ..style.width = '100%'
+      ..style.height = '100%'
+      ..style.display = 'block';
+    iframe.setAttribute('referrerpolicy', 'no-referrer');
+
     final html = widget.htmlContent;
     final srcUrl = widget.url;
-    final injected = html != null ? _injectThemeVariables(html) : null;
-
-    ui_web.platformViewRegistry.registerViewFactory(nextType, (int _) {
-      final iframe = web.HTMLIFrameElement()
-        ..style.border = '0'
-        ..style.width = '100%'
-        ..style.height = '100%'
-        ..style.display = 'block';
-
-      if (injected != null) {
-        iframe.setAttribute('sandbox', 'allow-scripts');
-        iframe.setAttribute('srcdoc', injected);
-      } else if (srcUrl != null && srcUrl.isNotEmpty) {
-        iframe.src = srcUrl;
-      }
-      return iframe;
-    });
+    if (html != null) {
+      iframe.setAttribute('sandbox', '');
+      iframe.setAttribute('srcdoc', _injectThemeVariables(html));
+    } else if (srcUrl != null && srcUrl.isNotEmpty) {
+      iframe.src = srcUrl;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return HtmlElementView(
-      key: ValueKey(_viewType),
-      viewType: _viewType,
+    final keySig = Object.hash(
+      widget.htmlContent,
+      widget.url,
+      widget.isDark,
+      widget.primaryColor.toARGB32(),
+      widget.reloadNonce,
+    );
+    return HtmlElementView.fromTagName(
+      key: ValueKey(keySig),
+      tagName: 'iframe',
+      onElementCreated: (Object element) {
+        _applyElementAttrs(element as web.HTMLIFrameElement);
+      },
     );
   }
 }

@@ -94,16 +94,16 @@ async def proxy_http_to_node(
     last_exc: Exception | None = None
     for attempt in range(max_attempts):
         try:
-            upstream_req = http_client.build_request(
-                method=request.method,
-                url=target_url,
-                headers=fwd_headers,
-                content=req_content,
-            )
-            send_kwargs: dict[str, Any] = {"stream": True}
+            build_kwargs: dict[str, Any] = {
+                "method": request.method,
+                "url": target_url,
+                "headers": fwd_headers,
+                "content": req_content,
+            }
             if req_timeout is not None:
-                send_kwargs["timeout"] = req_timeout
-            upstream_resp = await http_client.send(upstream_req, **send_kwargs)
+                build_kwargs["timeout"] = req_timeout
+            upstream_req = http_client.build_request(**build_kwargs)
+            upstream_resp = await http_client.send(upstream_req, stream=True)
             break
         except (httpx.RemoteProtocolError, httpx.ConnectTimeout) as exc:
             last_exc = exc

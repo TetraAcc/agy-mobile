@@ -107,17 +107,17 @@ jobs:
             throw "TetraSyncAgent.exe not copied into $agentDest"
           }
           New-Item -ItemType Directory -Force -Path "dist\windows" | Out-Null
-          $zipName = "agy-remote-windows-x64-v${version}-b${buildNumber}.zip"
+          $zipName = "tetrasync-windows-x64-v${version}-b${buildNumber}.zip"
           $zipPath = "dist\windows\$zipName"
           Compress-Archive -Path "$releaseDir\*" -DestinationPath $zipPath -Force
           $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
-          "$hash  $zipName" | Out-File -FilePath "dist\windows\SHA256SUMS.txt" -Encoding ascii
+          "$hash  $zipName" | Out-File -FilePath "dist\windows\SHA256SUMS-windows.txt" -Encoding ascii
           Get-ChildItem "dist\windows"
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
-          name: agy-remote-windows-v${{ steps.version.outputs.app_version }}-b${{ steps.version.outputs.build_number }}
+          name: tetrasync-windows-v${{ steps.version.outputs.app_version }}-b${{ steps.version.outputs.build_number }}
           path: dist/windows/**
           retention-days: 30
 

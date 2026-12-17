@@ -45,6 +45,28 @@ class ServerConfig {
     return defaultNativeUrl;
   }
 
+  static bool _isPrivateOrLocalHost(String host) {
+    final h = host.trim().toLowerCase();
+    if (h.isEmpty) return false;
+    if (h == 'localhost' || h == '127.0.0.1' || h == '::1' || h.endsWith('.local')) {
+      return true;
+    }
+    final ipv4 = RegExp(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$').firstMatch(h);
+    if (ipv4 == null) return false;
+    final a = int.tryParse(ipv4.group(1)!) ?? -1;
+    final b = int.tryParse(ipv4.group(2)!) ?? -1;
+    final c = int.tryParse(ipv4.group(3)!) ?? -1;
+    final d = int.tryParse(ipv4.group(4)!) ?? -1;
+    if (a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255) {
+      return false;
+    }
+    if (a == 10 || a == 127) return true;
+    if (a == 192 && b == 168) return true;
+    if (a == 172 && b >= 16 && b <= 31) return true;
+    if (a == 100 && b >= 64 && b <= 127) return true; // CGNAT / Tailscale
+    return false;
+  }
+
   static String normalizeBaseUrl(String raw) {
     var cleaned = raw.trim();
     if (cleaned.isEmpty) {
@@ -53,17 +75,19 @@ class ServerConfig {
     while (cleaned.endsWith('/')) {
       cleaned = cleaned.substring(0, cleaned.length - 1);
     }
-    if (!cleaned.startsWith('http://') && !cleaned.startsWith('https://')) {
-      final isLocalOrIp = cleaned.startsWith('localhost') ||
-          cleaned.startsWith('127.') ||
-          cleaned.startsWith('192.168.') ||
-          cleaned.startsWith('10.') ||
-          cleaned.startsWith('100.') ||
-          cleaned.contains(':8768') ||
-          cleaned.contains(':8765');
-      cleaned = '${isLocalOrIp ? 'http' : 'https'}://$cleaned';
+    final hasExplicitScheme =
+        cleaned.startsWith('http://') || cleaned.startsWith('https://');
+    if (!hasExplicitScheme) {
+      final candidateUri = Uri.tryParse('https://$cleaned');
+      final host = candidateUri?.host ?? '';
+      final scheme = _isPrivateOrLocalHost(host) ? 'http' : 'https';
+      cleaned = '$scheme://$cleaned';
     }
-    return cleaned;
+    final parsed = Uri.tryParse(cleaned);
+    if (parsed == null || (parsed.scheme != 'http' && parsed.scheme != 'https') || parsed.host.isEmpty) {
+      return defaultBaseUrl();
+    }
+    return parsed.toString().replaceFirst(RegExp(r'/+$'), '');
   }
 
   static Future<ServerConfig> load() async {

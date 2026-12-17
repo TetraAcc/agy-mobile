@@ -6,6 +6,7 @@ import hashlib
 import io
 import os
 import re
+import stat as stat_mod
 import tempfile
 import urllib.parse
 from pathlib import Path
@@ -151,21 +152,42 @@ def read_text_file_from_path(
         raise BinaryFileError("Binary file cannot be displayed as text; please download it instead")
 
     size = target.stat().st_size
-    lines: list[str] = []
-    truncated = False
-    read_bytes = 0
-    with open(target, "r", encoding="utf-8", errors="replace") as f:
-        for idx, line in enumerate(f):
-            if idx >= max_lines or read_bytes >= max_bytes:
-                truncated = True
-                break
-            lines.append(line)
-            read_bytes += len(line.encode("utf-8", errors="replace"))
+    with open(target, "rb") as f:
+        raw_head = f.read(max_bytes + 1)
 
+    truncated_by_bytes = len(raw_head) > max_bytes
+    raw_sample = raw_head[:max_bytes] if truncated_by_bytes else raw_head
+    has_bom = raw_sample.startswith(b"\xef\xbb\xbf")
+    lossy = False
+    decode_bytes = raw_sample[3:] if has_bom else raw_sample
+
+    try:
+        decoded_text = decode_bytes.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        decoded_text = ""
+        trimmed = False
+        if truncated_by_bytes:
+            for trim in range(1, 4):
+                if len(decode_bytes) >= trim:
+                    try:
+                        decoded_text = decode_bytes[:-trim].decode("utf-8", errors="strict")
+                        trimmed = True
+                        break
+                    except UnicodeDecodeError:
+                        continue
+        if not trimmed:
+            lossy = True
+            decoded_text = decode_bytes.decode("utf-8", errors="replace")
+
+    newline_style = "crlf" if "\r\n" in decoded_text else "lf"
+    all_lines = decoded_text.splitlines(keepends=True)
+    truncated_by_lines = len(all_lines) > max_lines
+    lines = all_lines[:max_lines] if truncated_by_lines else all_lines
+    truncated = truncated_by_bytes or truncated_by_lines
     total_lines = len(lines)
-    if truncated:
-        with open(target, "r", encoding="utf-8", errors="replace") as f:
-            total_lines = sum(1 for _ in f)
+    sha256_hex = "" if truncated else hashlib.sha256(raw_head).hexdigest()
+    editable = not truncated and not lossy
+    readonly_reason = "truncated" if truncated else ("lossy_encoding" if lossy else "")
 
     return FileContentResponse(
         root_id=root_id,
@@ -176,6 +198,12 @@ def read_text_file_from_path(
         truncated=truncated,
         size=size,
         mtime=target.stat().st_mtime,
+        editable=editable,
+        readonly_reason=readonly_reason,
+        encoding="utf-8",
+        newline=newline_style,
+        bom=has_bom,
+        sha256=sha256_hex,
     )
 
 
@@ -361,8 +389,11 @@ class RootRegistry:
         content: str,
         expected_mtime: float | None = None,
         max_bytes: int = 1048576,
+        expected_sha256: str | None = None,
+        newline: str | None = None,
+        bom: bool | None = None,
     ) -> WriteFileContentResponse:
-        """Atomically overwrite an existing UTF-8 text file inside root_id after sandbox and mtime checks."""
+        """Atomically overwrite an existing UTF-8 text file inside root_id after sandbox and version checks."""
         target = self.resolve_in_root(root_id, rel_path)
         _, root_path, _ = self.get_root(root_id)
         norm_rel = os.path.relpath(target, root_path).replace("\\", "/")
@@ -376,16 +407,44 @@ class RootRegistry:
         if "\x00" in content or target.suffix.lower() in BINARY_EXTENSIONS or name_lower.endswith(".tar.gz"):
             raise BinaryFileError("Binary file cannot be edited as text")
 
-        encoded = content.encode("utf-8")
-        if len(encoded) > max_bytes:
-            raise SandboxError(f"File content exceeds max allowed size ({max_bytes} bytes)", status_code=413)
-
         if not target.exists() or not target.is_file():
             raise SandboxError("File does not exist", status_code=404)
 
         stat_before = target.stat()
-        if expected_mtime is not None and abs(stat_before.st_mtime - expected_mtime) > 0.05:
-            raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
+        existing_bytes: bytes | None = None
+        if stat_before.st_size <= max_bytes * 2:
+            existing_bytes = target.read_bytes()
+            current_sha256 = hashlib.sha256(existing_bytes).hexdigest()
+            if expected_sha256:
+                if current_sha256 != expected_sha256:
+                    raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
+            elif expected_mtime is not None and abs(stat_before.st_mtime - expected_mtime) > 0.05:
+                raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
+            try:
+                existing_bytes.decode("utf-8", errors="strict")
+            except UnicodeDecodeError as exc:
+                raise SandboxError("Non-UTF-8 file cannot be safely overwritten as UTF-8", status_code=409) from exc
+        else:
+            if expected_sha256 is not None:
+                raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
+            if expected_mtime is not None and abs(stat_before.st_mtime - expected_mtime) > 0.05:
+                raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
+
+        use_bom = bom if bom is not None else (existing_bytes.startswith(b"\xef\xbb\xbf") if existing_bytes is not None else False)
+        use_crlf = (
+            (newline == "crlf")
+            if newline in ("lf", "crlf")
+            else (b"\r\n" in existing_bytes if existing_bytes is not None else False)
+        )
+        normalized_content = content.replace("\r\n", "\n")
+        if use_crlf:
+            normalized_content = normalized_content.replace("\n", "\r\n")
+        encoded = normalized_content.encode("utf-8")
+        if use_bom:
+            encoded = b"\xef\xbb\xbf" + encoded
+
+        if len(encoded) > max_bytes:
+            raise SandboxError(f"File content exceeds max allowed size ({max_bytes} bytes)", status_code=413)
 
         tmp_path: str | None = None
         try:
@@ -393,6 +452,10 @@ class RootRegistry:
             with os.fdopen(fd, "wb") as handle:
                 handle.write(encoded)
                 handle.flush()
+            try:
+                os.chmod(tmp_path, stat_mod.S_IMODE(stat_before.st_mode))
+            except OSError:
+                pass
             os.replace(tmp_path, target)
             tmp_path = None
         finally:
@@ -403,7 +466,8 @@ class RootRegistry:
                     pass
 
         stat_after = target.stat()
-        total_lines = sum(1 for _ in io.StringIO(content))
+        total_lines = sum(1 for _ in io.StringIO(normalized_content))
+        new_sha256 = hashlib.sha256(encoded).hexdigest()
         return WriteFileContentResponse(
             ok=True,
             root_id=root_id,
@@ -412,4 +476,5 @@ class RootRegistry:
             size=len(encoded),
             total_lines=total_lines,
             mtime=stat_after.st_mtime,
+            sha256=new_sha256,
         )

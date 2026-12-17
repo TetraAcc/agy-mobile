@@ -256,7 +256,9 @@ class NodeEventSocket implements EventSocketClient {
       switch (type) {
         case 'step_upsert':
           final sid = data['session_id']?.toString() ?? '';
-          final stepMap = Map<String, dynamic>.from(data['step'] as Map);
+          final rawStep = data['step'];
+          if (rawStep is! Map) return;
+          final stepMap = Map<String, dynamic>.from(rawStep);
           final step = AgentMessage.fromJson(stepMap);
           final prev = _lastStepBySession[sid];
           if (prev == null || step.stepIndex > prev) {

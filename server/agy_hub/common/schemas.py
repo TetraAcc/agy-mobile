@@ -389,6 +389,8 @@ class QueuedMessageItem(BaseModel):
     id: str
     content: str
     model: str | None = None
+    mode: Literal["auto", "accept-edits", "plan", "turbo"] | None = None
+    effort: Literal["default", "low", "medium", "high", "xhigh", "max"] | None = None
     created_at: float
 
 
@@ -466,6 +468,12 @@ class FileContentResponse(BaseModel):
     truncated: bool
     size: int
     mtime: float = 0.0
+    editable: bool = True
+    readonly_reason: str = ""
+    encoding: str = "utf-8"
+    newline: str = "lf"
+    bom: bool = False
+    sha256: str = ""
 
 
 class WriteFileContentRequest(BaseModel):
@@ -473,6 +481,9 @@ class WriteFileContentRequest(BaseModel):
     path: str = Field(..., min_length=1)
     content: str
     expected_mtime: float | None = None
+    expected_sha256: str | None = None
+    newline: Literal["lf", "crlf"] | None = None
+    bom: bool | None = None
 
 
 class WriteFileContentResponse(BaseModel):
@@ -483,6 +494,7 @@ class WriteFileContentResponse(BaseModel):
     size: int
     total_lines: int
     mtime: float
+    sha256: str = ""
 
 
 class ToolCallOutputResponse(BaseModel):

@@ -39,7 +39,7 @@
 1. **目标电脑已就绪 Antigravity**：被控电脑需已安装并登录 Antigravity（`--engine ide` 需保持桌面 IDE 打开；`--engine cli` 需先完成 `agy` 登录）。
 2. **Python 3.11+**（运行 Gateway / Linux 节点的主机）。
 3. **内网或自有域名**：
-   - **Tailscale（推荐）**：手机与电脑登录同一 Tailscale 账号，无需公网端口映射即可获得 `100.x.y.z` 内网 IP。
+   - **虚拟内网（推荐）**：使用 **Tailscale**、**ZeroTier**（支持自建 Moon 私有中继）或 **EasyTier** 组网，无需公网端口映射即可获得虚拟内网 IP（多网卡环境可在 `pair_cli` 中指定 `--ip <虚拟内网IP>`）。
    - **自有域名**：配置 HTTPS 反向代理指向 Gateway `:8768`，在登录页展开 **「配置网关地址」** 填入 `https://<你的域名>`。
    - **防火墙**：若手机端连接超时，请检查放行 TCP `8768`（Gateway）与 `8765`（Node Agent）端口。
 
@@ -53,14 +53,17 @@
 cd server
 pip install -e .
 
-# 1. 创建首个管理员账号
+# 1. 生成初始配置文件（gateway_config.json 与 agent_config.json）
+python server.py init
+
+# 2. 创建首个管理员账号
 python server.py user add --username admin --password "<YOUR_PASSWORD>" --role admin
 
-# 2. 启动 Edge Gateway（默认端口 8768）
+# 3. 启动 Edge Gateway（默认端口 8768）
 python server.py gateway --port 8768
 ```
 
-- **Windows**：启动 **Windows 托盘节点 App**，访问 `http://<本机 Tailscale IP>:8768`（或使用桌面客户端）登录后，在 **「设置 → 节点与电源」** 一键注册本机节点。
+- **Windows**：启动 **Windows 托盘节点 App**，访问 `http://<虚拟内网 IP>:8768`（或使用桌面客户端）登录后，在 **「设置 → 节点与电源」** 一键注册本机节点。
 - **Linux**：在同一台机器另开终端（建议配置 `systemd --user`）启动节点端：
   ```bash
   python server.py agent --platform linux --engine cli

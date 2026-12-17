@@ -61,11 +61,28 @@ class OfflineOutboxItem {
 
 class OfflineOutboxStore {
   static const _prefKey = 'v2_offline_outbox_v1';
+  static String _activeScopeKey = '';
 
-  static Future<List<OfflineOutboxItem>> load() async {
+  static String scopeKeyFor({required String baseUrl, required String userId}) {
+    final normUrl = baseUrl.trim().toLowerCase().replaceFirst(RegExp(r'/+$'), '');
+    final normUser = userId.trim().toLowerCase();
+    if (normUrl.isEmpty && normUser.isEmpty) return '';
+    return Uri.encodeComponent('$normUrl|$normUser');
+  }
+
+  static void setActiveScope({required String baseUrl, required String userId}) {
+    _activeScopeKey = scopeKeyFor(baseUrl: baseUrl, userId: userId);
+  }
+
+  static String _keyFor(String? scopeKey) {
+    final s = (scopeKey ?? _activeScopeKey).trim();
+    return s.isEmpty ? _prefKey : '${_prefKey}_$s';
+  }
+
+  static Future<List<OfflineOutboxItem>> load({String? scopeKey}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_prefKey);
+      final raw = prefs.getString(_keyFor(scopeKey));
       if (raw == null || raw.trim().isEmpty) return const [];
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const [];
@@ -79,24 +96,28 @@ class OfflineOutboxStore {
     }
   }
 
-  static Future<void> save(List<OfflineOutboxItem> items) async {
+  static Future<void> save(List<OfflineOutboxItem> items, {String? scopeKey}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final key = _keyFor(scopeKey);
       if (items.isEmpty) {
-        await prefs.remove(_prefKey);
+        await prefs.remove(key);
       } else {
         await prefs.setString(
-          _prefKey,
+          key,
           jsonEncode(items.map((e) => e.toJson()).toList()),
         );
       }
     } catch (_) {}
   }
 
-  static Future<void> clear() async {
+  static Future<void> clear({String? scopeKey, bool includeLegacy = true}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_prefKey);
+      await prefs.remove(_keyFor(scopeKey));
+      if (includeLegacy) {
+        await prefs.remove(_prefKey);
+      }
     } catch (_) {}
   }
 }

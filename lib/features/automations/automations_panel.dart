@@ -777,7 +777,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                         timezone: item.timezone.isNotEmpty ? item.timezone : 'Asia/Tokyo',
                       )
                     : '';
-                final label = countdown.isNotEmpty ? countdown : item.nextRunText;
+                final label = item.nextRunText.isNotEmpty ? item.nextRunText : countdown;
                 if (label.isEmpty) return const SizedBox.shrink();
                 return _buildChip(
                   text: label,

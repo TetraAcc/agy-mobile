@@ -99,14 +99,19 @@ class AgentMessage {
         .replaceAll(RegExp(r'<SYSTEM_MESSAGE>.*?</SYSTEM_MESSAGE>', dotAll: true), '')
         .trim();
 
-    final rawTools = json['tool_calls'] as List<dynamic>? ?? const [];
+    final rawTools = json['tool_calls'] is List ? json['tool_calls'] as List<dynamic> : const <dynamic>[];
     final parsedTools = rawTools
         .whereType<Map>()
         .map((e) => ToolCallItem.fromJson(Map<String, dynamic>.from(e)))
         .toList();
 
+    final rawStep = json['step_index'];
+    final parsedStep = rawStep is num
+        ? rawStep.toInt()
+        : int.tryParse(rawStep?.toString() ?? '') ?? 0;
+
     return AgentMessage(
-      stepIndex: (json['step_index'] as num?)?.toInt() ?? 0,
+      stepIndex: parsedStep,
       source: json['source']?.toString() ?? 'AGENT',
       msgType: json['msg_type']?.toString() ?? 'UNKNOWN',
       status: json['status']?.toString() ?? '',
