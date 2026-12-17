@@ -18,6 +18,7 @@ import 'hub_controller.dart';
 class SplitWorkspaceState {
   final bool isOpen;
   final bool isSwapped;
+  final Axis splitAxis;
   final double splitRatio;
   final bool canSplitByViewport;
   final String primaryNodeId;
@@ -33,6 +34,7 @@ class SplitWorkspaceState {
   const SplitWorkspaceState({
     this.isOpen = false,
     this.isSwapped = false,
+    this.splitAxis = Axis.horizontal,
     this.splitRatio = 0.5,
     this.canSplitByViewport = false,
     this.primaryNodeId = '',
@@ -49,6 +51,7 @@ class SplitWorkspaceState {
   SplitWorkspaceState copyWith({
     bool? isOpen,
     bool? isSwapped,
+    Axis? splitAxis,
     double? splitRatio,
     bool? canSplitByViewport,
     String? primaryNodeId,
@@ -65,6 +68,7 @@ class SplitWorkspaceState {
     return SplitWorkspaceState(
       isOpen: isOpen ?? this.isOpen,
       isSwapped: isSwapped ?? this.isSwapped,
+      splitAxis: splitAxis ?? this.splitAxis,
       splitRatio: splitRatio ?? this.splitRatio,
       canSplitByViewport: canSplitByViewport ?? this.canSplitByViewport,
       primaryNodeId: primaryNodeId ?? this.primaryNodeId,
@@ -123,12 +127,14 @@ class SplitWorkspaceController extends Notifier<SplitWorkspaceState> {
     String? targetSessionId,
     String? targetSessionTitle,
     String? targetRootId,
+    Axis? axis,
   }) {
     final hasExplicitTarget =
         (targetNodeId != null && targetNodeId.isNotEmpty) ||
             (targetSessionId != null && targetSessionId.isNotEmpty);
     state = state.copyWith(
       isOpen: true,
+      splitAxis: axis ?? state.splitAxis,
       pendingTargetNodeId: hasExplicitTarget ? targetNodeId : null,
       pendingTargetSessionId: hasExplicitTarget ? targetSessionId : null,
       pendingTargetSessionTitle: hasExplicitTarget ? targetSessionTitle : null,
@@ -177,6 +183,18 @@ class SplitWorkspaceController extends Notifier<SplitWorkspaceState> {
     );
   }
 
+  void toggleSplitAxis() {
+    final nextAxis = state.splitAxis == Axis.horizontal
+        ? Axis.vertical
+        : Axis.horizontal;
+    state = state.copyWith(splitAxis: nextAxis);
+  }
+
+  void setSplitAxis(Axis axis) {
+    if (state.splitAxis == axis) return;
+    state = state.copyWith(splitAxis: axis);
+  }
+
   void setSplitRatio(double ratio) {
     final clamped = ratio.clamp(0.30, 0.70).toDouble();
     if ((clamped - state.splitRatio).abs() < 0.002) return;
@@ -200,22 +218,34 @@ class SplitWorkspaceHost extends ConsumerWidget {
   Widget _wrapPaneViewport({
     required BuildContext context,
     required double paneWidth,
-    required bool isOnLeft,
+    required double paneHeight,
+    required bool isVertical,
+    required bool isFirstPane,
     required bool isSplit,
     required Widget child,
   }) {
     final mq = MediaQuery.of(context);
     final effectiveMq = isSplit
         ? mq.copyWith(
-            size: Size(paneWidth, mq.size.height),
-            padding: mq.padding.copyWith(
-              left: isOnLeft ? mq.padding.left : 0,
-              right: isOnLeft ? 0 : mq.padding.right,
-            ),
-            viewPadding: mq.viewPadding.copyWith(
-              left: isOnLeft ? mq.viewPadding.left : 0,
-              right: isOnLeft ? 0 : mq.viewPadding.right,
-            ),
+            size: Size(paneWidth, paneHeight),
+            padding: isVertical
+                ? mq.padding.copyWith(
+                    top: isFirstPane ? mq.padding.top : 0,
+                    bottom: isFirstPane ? 0 : mq.padding.bottom,
+                  )
+                : mq.padding.copyWith(
+                    left: isFirstPane ? mq.padding.left : 0,
+                    right: isFirstPane ? 0 : mq.padding.right,
+                  ),
+            viewPadding: isVertical
+                ? mq.viewPadding.copyWith(
+                    top: isFirstPane ? mq.viewPadding.top : 0,
+                    bottom: isFirstPane ? 0 : mq.viewPadding.bottom,
+                  )
+                : mq.viewPadding.copyWith(
+                    left: isFirstPane ? mq.viewPadding.left : 0,
+                    right: isFirstPane ? 0 : mq.viewPadding.right,
+                  ),
           )
         : mq;
     return ClipRect(
@@ -231,39 +261,68 @@ class SplitWorkspaceHost extends ConsumerWidget {
     final split = ref.watch(splitWorkspaceProvider);
     final splitNotifier = ref.read(splitWorkspaceProvider.notifier);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    const dividerWidth = 8.0;
+    const dividerThickness = 8.0;
 
     return LayoutBuilder(
       builder: (ctx, constraints) {
         final totalWidth = constraints.maxWidth.isFinite
             ? constraints.maxWidth
             : MediaQuery.sizeOf(ctx).width;
-        final canSplit = totalWidth >= ResponsiveLayout.splitPaneBreakpoint;
+        final totalHeight = constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : MediaQuery.sizeOf(ctx).height;
+        final canSplitHorizontal =
+            totalWidth >= ResponsiveLayout.splitPaneBreakpoint;
+        final canSplitVertical = totalHeight >= 520.0;
+        final canSplit = canSplitHorizontal || canSplitVertical;
         if (split.canSplitByViewport != canSplit) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             splitNotifier.updateViewportCapability(canSplit);
           });
         }
 
-        final showSplit = canSplit && split.isOpen;
-        final usableWidth = math.max(200.0, totalWidth - (showSplit ? dividerWidth : 0.0));
-        final leftRatio = split.splitRatio.clamp(0.30, 0.70);
-        final leftWidth = showSplit ? usableWidth * leftRatio : totalWidth;
-        final rightWidth = showSplit ? usableWidth - leftWidth : 0.0;
+        final effectiveAxis = (split.splitAxis == Axis.horizontal &&
+                !canSplitHorizontal &&
+                canSplitVertical)
+            ? Axis.vertical
+            : split.splitAxis;
+        final isVertical = effectiveAxis == Axis.vertical;
+        final showSplit = canSplit &&
+            split.isOpen &&
+            (isVertical ? canSplitVertical : canSplitHorizontal);
 
-        final primaryOnLeft = !split.isSwapped;
-        final primaryWidth = showSplit
-            ? (primaryOnLeft ? leftWidth : rightWidth)
-            : totalWidth;
-        final secondaryWidth = primaryOnLeft ? rightWidth : leftWidth;
+        final usableExtent = math.max(
+          200.0,
+          (isVertical ? totalHeight : totalWidth) -
+              (showSplit ? dividerThickness : 0.0),
+        );
+        final firstRatio = split.splitRatio.clamp(0.30, 0.70);
+        final firstExtent = showSplit
+            ? usableExtent * firstRatio
+            : (isVertical ? totalHeight : totalWidth);
+        final secondExtent = showSplit ? usableExtent - firstExtent : 0.0;
+
+        final primaryIsFirst = !split.isSwapped;
+        final primaryWidth = isVertical
+            ? totalWidth
+            : (showSplit ? (primaryIsFirst ? firstExtent : secondExtent) : totalWidth);
+        final primaryHeight = isVertical
+            ? (showSplit ? (primaryIsFirst ? firstExtent : secondExtent) : totalHeight)
+            : totalHeight;
+        final secondaryWidth = isVertical
+            ? totalWidth
+            : (primaryIsFirst ? secondExtent : firstExtent);
+        final secondaryHeight = isVertical
+            ? (primaryIsFirst ? secondExtent : firstExtent)
+            : totalHeight;
 
         final primaryFlex = showSplit
-            ? ((primaryOnLeft ? leftRatio : (1.0 - leftRatio)) * 1000)
+            ? ((primaryIsFirst ? firstRatio : (1.0 - firstRatio)) * 1000)
                 .round()
                 .clamp(300, 700)
             : 1;
         final secondaryFlex =
-            ((primaryOnLeft ? (1.0 - leftRatio) : leftRatio) * 1000)
+            ((primaryIsFirst ? (1.0 - firstRatio) : firstRatio) * 1000)
                 .round()
                 .clamp(300, 700);
 
@@ -273,7 +332,9 @@ class SplitWorkspaceHost extends ConsumerWidget {
           child: _wrapPaneViewport(
             context: ctx,
             paneWidth: primaryWidth,
-            isOnLeft: primaryOnLeft,
+            paneHeight: primaryHeight,
+            isVertical: isVertical,
+            isFirstPane: primaryIsFirst,
             isSplit: showSplit,
             child: HomeScreen(
               key: ValueKey('primary_home_${user.username}'),
@@ -289,9 +350,9 @@ class SplitWorkspaceHost extends ConsumerWidget {
 
         final divider = ResizablePillHandle(
           key: const ValueKey('split_host_drag_divider'),
-          axis: Axis.vertical,
+          axis: isVertical ? Axis.horizontal : Axis.vertical,
           isDark: isDark,
-          hitThickness: dividerWidth,
+          hitThickness: dividerThickness,
           tooltip: context.l10n.splitResizeTip,
           onDoubleTap: () {
             splitNotifier.setSplitRatio(0.5);
@@ -303,7 +364,8 @@ class SplitWorkspaceHost extends ConsumerWidget {
           },
           onDragUpdate: (details) {
             final prev = split.splitRatio;
-            var next = (prev + (details.delta.dx / usableWidth))
+            final delta = isVertical ? details.delta.dy : details.delta.dx;
+            var next = (prev + (delta / usableExtent))
                 .clamp(0.30, 0.70)
                 .toDouble();
             // Gentle center magnetic snap at 50:50
@@ -323,7 +385,9 @@ class SplitWorkspaceHost extends ConsumerWidget {
           child: _wrapPaneViewport(
             context: ctx,
             paneWidth: secondaryWidth,
-            isOnLeft: !primaryOnLeft,
+            paneHeight: secondaryHeight,
+            isVertical: isVertical,
+            isFirstPane: !primaryIsFirst,
             isSplit: true,
             child: ProviderScope(
               key: ValueKey('secondary_scope_${user.username}'),
@@ -341,11 +405,12 @@ class SplitWorkspaceHost extends ConsumerWidget {
           ),
         );
 
-        return Row(
-          children: split.isSwapped
-              ? [secondaryPane, divider, primaryPane]
-              : [primaryPane, divider, secondaryPane],
-        );
+        final paneChildren = split.isSwapped
+            ? [secondaryPane, divider, primaryPane]
+            : [primaryPane, divider, secondaryPane];
+        return isVertical
+            ? Column(children: paneChildren)
+            : Row(children: paneChildren);
       },
     );
   }

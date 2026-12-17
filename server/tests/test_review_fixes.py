@@ -136,7 +136,7 @@ def test_p0_03_and_p1_02_queue_durability_and_intent_preservation(tmp_path: Path
     send_started = asyncio.Event()
     allow_send_finish = asyncio.Event()
 
-    async def _slow_send(sid: str, *, content: str, model=None, mode=None, effort=None) -> ActionAckResponse:
+    async def _slow_send(sid: str, *, content: str, model=None, mode=None, effort=None, execution_model=None) -> ActionAckResponse:
         send_started.set()
         await allow_send_finish.wait()
         return ActionAckResponse(ok=True, session_id=sid)
@@ -164,7 +164,7 @@ def test_p0_03_and_p1_02_queue_durability_and_intent_preservation(tmp_path: Path
         ack = await task
         assert ack.ok is True
         provider.send_message.assert_awaited_once_with(
-            "s1", content="hello", model="gpt-5", mode="plan", effort="high"
+            "s1", content="hello", model="gpt-5", mode="plan", effort="high", execution_model=None
         )
 
     asyncio.run(_run())
@@ -216,3 +216,33 @@ def test_p1_21_server_init_bootstraps_matching_configs(tmp_path: Path) -> None:
     assert gw_data["internal_secret"] == ag_data["internal_secret"]
     assert len(gw_data["signing_secret"]) >= 32
     assert len(gw_data["internal_secret"]) >= 32
+
+
+def test_plan_waiting_elicitation_and_notify_user_detected_as_approval() -> None:
+    from agy_hub.agent.approvals import build_user_interaction_payload, extract_pending_approvals
+    from agy_hub.common.schemas import ApprovalDecisionRequest
+
+    steps = [
+        {
+            "type": "CORTEX_STEP_TYPE_NOTIFY_USER",
+            "status": "CORTEX_STEP_STATUS_WAITING",
+            "requestedInteraction": {
+                "notifyUser": {"message": "Confirm plan"},
+            },
+        }
+    ]
+    items = extract_pending_approvals(steps, session_id="s1", trajectory_id="t1")
+    assert len(items) == 1
+    assert items[0].approval_id == "t1:0:notifyUser"
+    payload = build_user_interaction_payload(
+        steps[0],
+        trajectory_id="t1",
+        step_index=0,
+        decision=ApprovalDecisionRequest(
+            step_index=0,
+            trajectory_id="t1",
+            interaction_field="notifyUser",
+            decision="allow",
+        ),
+    )
+    assert payload["notifyUser"] == {"confirm": True}

@@ -44,6 +44,7 @@ from agy_hub.common.schemas import (
     ContextWindowUsage,
     CreateSessionResponse,
     DeleteSessionResponse,
+    ForkSessionResponse,
     McpServerItem,
     ModelOption,
     ModelsResponse,
@@ -656,6 +657,7 @@ class WindowsEngineProvider(BaseEngineProvider):
         workspace_path: str | None = None,
         mode: str | None = None,
         effort: str | None = None,
+        execution_model: str | None = None,
     ) -> ActionAckResponse:
         sid = self.validate_session_id(session_id)
         if not await self.is_engine_alive():
@@ -666,14 +668,27 @@ class WindowsEngineProvider(BaseEngineProvider):
             "items": [{"text": content}],
         }
         requested_model = await self._resolve_model_or_alias(model) if (model and model.strip()) else None
+        exec_alias = await self._resolve_model_or_alias(execution_model) if (execution_model and execution_model.strip()) else None
+        exec_model_str = str((exec_alias or {}).get("model") or (exec_alias or {}).get("alias") or "").strip() if exec_alias else ""
         thinking_level = self._map_effort_to_thinking_level(effort)
         planner_cfg: dict[str, Any] = {}
         if requested_model:
             planner_cfg["requestedModel"] = requested_model
+        if exec_model_str:
+            planner_cfg["planExecuteConfig"] = {"executionModel": exec_model_str}
         if thinking_level:
             planner_cfg["thinkingLevel"] = thinking_level
-        if (mode or "").strip().lower() == "plan":
+        norm_mode = (mode or "").strip().lower()
+        if norm_mode == "plan":
             planner_cfg["conversationalPlannerMode"] = "CONVERSATIONAL_PLANNER_MODE_READ_ONLY"
+        elif norm_mode == "turbo":
+            planner_cfg["toolConfig"] = {
+                "runCommand": {
+                    "autoCommandConfig": {
+                        "autoExecutionPolicy": "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER",
+                    }
+                }
+            }
 
         payload = dict(base_payload)
         if planner_cfg:
@@ -782,6 +797,7 @@ class WindowsEngineProvider(BaseEngineProvider):
         mode: str = "auto",
         workspace_path: str | None = None,
         effort: str | None = None,
+        execution_model: str | None = None,
     ) -> CreateSessionResponse:
         if not await self.is_engine_alive():
             await self.ensure_engine_started(wait_ready=True, reason="on_demand")
@@ -808,6 +824,35 @@ class WindowsEngineProvider(BaseEngineProvider):
         project_id = ""
         if target_cwd is not None:
             project_id = await asyncio.to_thread(self._lookup_project_id_by_workspace_sync, target_cwd)
+
+        # When mode is "plan" or "turbo" or execution_model is set, StartCascade + send_message applies config on turn 1.
+        if (mode or "").strip().lower() in ("plan", "turbo") or (execution_model and execution_model.strip()):
+            try:
+                start_payload: dict[str, Any] = {
+                    "source": "CORTEX_TRAJECTORY_SOURCE_INTERACTIVE_CASCADE",
+                }
+                if target_cwd is not None:
+                    start_payload["workspaceUris"] = [target_cwd.resolve().as_uri()]
+                start_resp = await self._rpc_post("StartCascade", start_payload, timeout=8.0)
+                new_cid = str((start_resp or {}).get("cascadeId") or "").strip()
+                if new_cid:
+                    ack = await self.send_message(
+                        new_cid,
+                        content=content,
+                        model=model,
+                        workspace_path=workspace_path,
+                        mode=mode,
+                        effort=effort,
+                        execution_model=execution_model,
+                    )
+                    if ack.ok:
+                        return CreateSessionResponse(
+                            ok=True,
+                            session_id=new_cid,
+                            message=f"Session created via StartCascade (mode={mode})",
+                        )
+            except Exception as exc:
+                logger.warning("StartCascade for plan session failed (%s), falling back to CreateConversation", exc)
 
         # Prefer official Connect-RPC CreateConversation (sub-second + deterministic conversation.id)
         if target_cwd is None or project_id:
@@ -838,13 +883,16 @@ class WindowsEngineProvider(BaseEngineProvider):
 
         run_cwd = target_cwd or self.default_workspace
         cmd = [str(self._ls_exe), "agentapi", "new-conversation", f"--model={model_flag}", content]
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=str(run_cwd) if run_cwd.exists() else None,
-            env=sub_env,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                cwd=str(run_cwd) if run_cwd.exists() else None,
+                env=sub_env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except OSError as exc:
+            return CreateSessionResponse(ok=False, session_id="", message=f"Failed to launch language_server: {exc}")
         try:
             stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=12.0)
         except TimeoutError:
@@ -2149,6 +2197,39 @@ class WindowsEngineProvider(BaseEngineProvider):
                 action = "create"
             files.append(RevertPreviewFile(file_path=path_str, action=action))
         return files
+
+    async def fork_session(self, session_id: str) -> ForkSessionResponse:
+        sid = self.validate_session_id(session_id)
+        if not await self.is_engine_alive():
+            await self.ensure_engine_started(wait_ready=True, reason="on_demand")
+        try:
+            resp = await self._rpc_post(
+                "StartCascade",
+                {
+                    "baseTrajectoryIdentifier": {"cascadeId": sid},
+                    "source": "CORTEX_TRAJECTORY_SOURCE_INTERACTIVE_CASCADE",
+                },
+                timeout=8.0,
+            )
+        except Exception as exc:
+            return ForkSessionResponse(
+                ok=False,
+                session_id=sid,
+                message=f"分叉会话失败: {exc}",
+            )
+        new_sid = str((resp or {}).get("cascadeId") or "").strip()
+        if not new_sid:
+            return ForkSessionResponse(
+                ok=False,
+                session_id=sid,
+                message="语言服务器未返回新分叉会话 ID",
+            )
+        return ForkSessionResponse(
+            ok=True,
+            session_id=sid,
+            new_session_id=new_sid,
+            message="已分叉出新会话",
+        )
 
     async def get_revert_preview(self, session_id: str, step_index: int) -> RevertPreviewResponse:
         valid_sid = self.validate_session_id(session_id)

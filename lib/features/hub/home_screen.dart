@@ -852,7 +852,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       final ignored = await AppUpdateService.getIgnoredVersion();
       final latest = await ref.read(apiClientProvider).getAppLatestRelease();
       if (!mounted) return;
-      final hasNew = isAppUpdateAvailable(current, latest.latestVersion) &&
+      final hasNew = isPlatformAppUpdateAvailable(current, latest) &&
           normalizeSemver(latest.latestVersion) != ignored;
       setState(() {
         _currentAppVersion = current;
@@ -1912,10 +1912,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         ? hubState.draftProjectName
         : context.l10n.hubDefaultScratchDir;
 
-    final modeLabel = switch (hubState.selectedMode) {
+    final isCliNode = hubState.currentNode?.engine == 'cli' ||
+        hubState.selectedNodeId == 'deck';
+    final effectiveDraftMode =
+        (!isCliNode && hubState.selectedMode == 'accept-edits')
+            ? 'auto'
+            : hubState.selectedMode;
+    final modeLabel = switch (effectiveDraftMode) {
+      'turbo' => 'Turbo',
       'plan' => context.l10n.chatModelModePlan,
-      'fast' => context.l10n.hubModeFast,
-      _ => context.l10n.hubModeAuto,
+      'accept-edits' => context.l10n.chatModelModeAcceptEdits,
+      _ => context.l10n.chatModelModeAuto,
     };
 
     return Wrap(
@@ -2003,11 +2010,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           key: const ValueKey('draft_mode_picker'),
           tooltip: context.l10n.hubSelectExecModeTip,
           onSelected: hubNotifier.setSelectedMode,
-          itemBuilder: (_) => [
-            PopupMenuItem<String>(value: 'auto', child: Text(context.l10n.hubModeAutoMenu)),
-            PopupMenuItem<String>(value: 'plan', child: Text(context.l10n.hubModePlanMenu)),
-            PopupMenuItem<String>(value: 'fast', child: Text(context.l10n.hubModeFastMenu)),
-          ],
+          itemBuilder: (_) {
+            final lang = Localizations.localeOf(context).languageCode;
+            final turboLabel = switch (lang) {
+              'zh' => '极速 (Turbo)',
+              'ja' => 'ターボ (Turbo)',
+              _ => 'Turbo',
+            };
+            return [
+              PopupMenuItem<String>(value: 'auto', child: Text(context.l10n.chatModelModeAuto)),
+              PopupMenuItem<String>(value: 'turbo', child: Text(turboLabel)),
+              if (isCliNode)
+                PopupMenuItem<String>(value: 'accept-edits', child: Text(context.l10n.chatModelModeAcceptEdits)),
+              PopupMenuItem<String>(value: 'plan', child: Text(context.l10n.chatModelModePlan)),
+            ];
+          },
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
@@ -2242,11 +2259,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   void _showModelPicker(HubState hubState, HubController hubNotifier, bool isDark) {
     unawaited(hubNotifier.fetchModels());
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Consumer(
+    Widget buildContent(BuildContext ctx) => Consumer(
         builder: (_, sheetRef, __) {
           final liveState = sheetRef.watch(hubControllerProvider);
           final models =
@@ -2256,8 +2269,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             models: models,
             activeModel: liveState.effectiveSessionModel,
             pendingModel: liveState.pendingSwitchModel,
-            selectedMode: liveState.selectedMode,
-            onSelectMode: (mode) => hubNotifier.setSelectedMode(mode),
+            selectedExecutionModel: liveState.selectedExecutionModel,
+            onSelectExecutionModel: (execId) => hubNotifier.setSelectedExecutionModel(execId),
             selectedEffort: liveState.selectedEffort,
             onSelectEffort: (effort) => hubNotifier.setSelectedEffort(effort),
             onSelectModel: (selectedId) {
@@ -2277,8 +2290,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             },
           );
         },
-      ),
-    );
+      );
+    final isWide = MediaQuery.sizeOf(context).width >= 580;
+    if (isWide) {
+      showDialog<void>(
+        context: context,
+        barrierColor: Colors.black.withValues(alpha: isDark ? 0.48 : 0.24),
+        builder: (ctx) => Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+          child: buildContent(ctx),
+        ),
+      );
+    } else {
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: buildContent,
+      );
+    }
   }
 
   Future<String?> _readAndOpenTextFile(
@@ -4237,7 +4269,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 onPressed: () =>
                     ref.read(splitWorkspaceProvider.notifier).closeSplit(),
               )
-            else if (isSplitPaneOpen)
+            else if (isSplitPaneOpen) ...[
+              Tooltip(
+                message: ref.watch(splitWorkspaceProvider).splitAxis == Axis.vertical
+                    ? 'Switch to left/right split'
+                    : 'Switch to top/bottom split',
+                child: InkWell(
+                  key: const ValueKey('split_pane_axis_btn'),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () =>
+                      ref.read(splitWorkspaceProvider.notifier).toggleSplitAxis(),
+                  child: Container(
+                    height: 32,
+                    width: 32,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: primary.withValues(alpha: isDark ? 0.16 : 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: primary.withValues(alpha: isDark ? 0.42 : 0.36),
+                        width: 1.0,
+                      ),
+                    ),
+                    child: Icon(
+                      ref.watch(splitWorkspaceProvider).splitAxis == Axis.vertical
+                          ? Icons.vertical_split_rounded
+                          : Icons.horizontal_split_rounded,
+                      size: 16,
+                      color: primary,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
               Tooltip(
                 message: context.l10n.hubSwapSplitTip,
                 child: InkWell(
@@ -4277,7 +4341,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     ),
                   ),
                 ),
-              )
+              ),
+            ]
             else
               Tooltip(
                 message: context.l10n.hubOpenSplitTip,
@@ -4977,14 +5042,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     onPressed: () =>
                         ref.read(splitWorkspaceProvider.notifier).closeSplit(),
                   )
-                else if (splitState.isOpen && !widget.isSecondaryPane)
+                else if (splitState.isOpen && !widget.isSecondaryPane) ...[
+                  IconButton(
+                    key: const ValueKey('split_pane_axis_btn'),
+                    icon: Icon(
+                      splitState.splitAxis == Axis.vertical
+                          ? Icons.vertical_split_rounded
+                          : Icons.horizontal_split_rounded,
+                      size: 20,
+                    ),
+                    tooltip: splitState.splitAxis == Axis.vertical
+                        ? 'Switch to left/right split'
+                        : 'Switch to top/bottom split',
+                    onPressed: () =>
+                        ref.read(splitWorkspaceProvider.notifier).toggleSplitAxis(),
+                  ),
                   IconButton(
                     key: const ValueKey('split_pane_swap_btn'),
-                    icon: const Icon(Icons.swap_horiz_rounded, size: 20),
-                    tooltip: '互换左右窗格位置',
+                    icon: Icon(
+                      splitState.splitAxis == Axis.vertical
+                          ? Icons.swap_vert_rounded
+                          : Icons.swap_horiz_rounded,
+                      size: 20,
+                    ),
+                    tooltip: context.l10n.hubSwapSplitTip,
                     onPressed: () =>
                         ref.read(splitWorkspaceProvider.notifier).toggleSwapSides(),
                   ),
+                ],
                 if (DesktopWindowService.isWindowsDesktop && !widget.isSecondaryPane) ...[
                   ..._buildDesktopWindowControlWidgets(
                     hubState: hubState,
@@ -5375,6 +5460,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                           final targetMsg = messages[targetIdx];
                                           final targetMsgId = chatMessageIdentity(targetMsg);
                                           final targetTurnChanges = turnChangesByMsgIdx[targetIdx];
+                                          final turnFeedbackArtifacts = (!isProcessStep && !targetMsg.isUser)
+                                              ? () {
+                                                  final turnTools = <ToolCallItem>[];
+                                                  var startK = targetIdx;
+                                                  while (startK > 0 && !messages[startK - 1].isUser) {
+                                                    startK -= 1;
+                                                  }
+                                                  for (var k = startK; k <= targetIdx; k++) {
+                                                    turnTools.addAll(messages[k].toolCalls);
+                                                  }
+                                                  return extractFeedbackArtifacts(turnTools);
+                                                }()
+                                              : const <FeedbackArtifactRequest>[];
+                                          final hasLaterUserMsg = messages.skip(targetIdx + 1).any((m) => m.isUser);
+                                          final canProceedFeedback = !isProcessStep &&
+                                              !targetMsg.isUser &&
+                                              !hasLaterUserMsg &&
+                                              hubState.canWrite &&
+                                              !hubState.isActiveSessionRunning;
                                           final card = MessageCard(
                                             key: ValueKey(targetMsgId),
                                               msg: targetMsg,
@@ -5437,6 +5541,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                                     }
                                                   : null,
                                               turnChanges: targetTurnChanges,
+                                              turnFeedbackArtifacts: turnFeedbackArtifacts,
+                                              canProceedFeedback: canProceedFeedback,
                                               turnDuration: turnDurationsByMsgIdx[targetIdx],
                                               modelLabel: targetMsg.model.isNotEmpty
                                                   ? formatModelDisplayName(
@@ -5498,6 +5604,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                                           return err;
                                                         },
                                                       )
+                                                  : null,
+                                              onForkHere: (!targetMsg.isUser &&
+                                                      targetIdx == messages.length - 1 &&
+                                                      hubState.supportsRewind &&
+                                                      hubState.canWrite &&
+                                                      !isProcessStep &&
+                                                      !hubState.isActiveSessionRunning)
+                                                  ? () async {
+                                                      final err = await hubNotifier.forkActiveSession();
+                                                      if (!mounted) return;
+                                                      if (err != null) {
+                                                        _showSnack(err, isError: true);
+                                                      } else {
+                                                        _showSnack('Forked');
+                                                      }
+                                                    }
                                                   : null,
                                               onRetryHere: (!targetMsg.isUser &&
                                                       hubState.supportsRewind &&
@@ -5893,8 +6015,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   hubState.effectiveSessionModel,
                   hubState.availableModels,
                 ),
-            activeModeBadge:
-                hubState.selectedMode != 'auto' ? formatModeShortLabel(hubState.selectedMode) : '',
+            activeModeBadge: '',
+            selectedMode: hubState.selectedMode,
+            onSelectMode: hubState.canWrite ? hubNotifier.setSelectedMode : null,
+            showAcceptEditsMode: hubState.currentNode?.engine == 'cli' ||
+                hubState.selectedNodeId == 'deck',
             activeEffortBadge:
                 hubState.selectedEffort != 'default' ? formatEffortShortLabel(hubState.selectedEffort) : '',
             isModelSwitchPending: hubState.hasPendingModelSwitch,

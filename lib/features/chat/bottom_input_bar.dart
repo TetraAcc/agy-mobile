@@ -42,6 +42,9 @@ class BottomInputBar extends StatefulWidget {
   final bool isOrchestratorModel;
   final String activeModeBadge;
   final String activeEffortBadge;
+  final String selectedMode;
+  final ValueChanged<String>? onSelectMode;
+  final bool showAcceptEditsMode;
   final bool isModelSwitchPending;
   final VoidCallback? onPickModel;
   final ContextWindowUsage? contextWindow;
@@ -76,6 +79,9 @@ class BottomInputBar extends StatefulWidget {
     this.isOrchestratorModel = false,
     this.activeModeBadge = '',
     this.activeEffortBadge = '',
+    this.selectedMode = 'auto',
+    this.onSelectMode,
+    this.showAcceptEditsMode = false,
     this.isModelSwitchPending = false,
     this.onPickModel,
     this.contextWindow,
@@ -480,6 +486,108 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                   const SizedBox(width: 8),
                                 ] else
                                   const Spacer(),
+                                if (widget.onSelectMode != null && widget.isConnected) ...[
+                                  Builder(
+                                    builder: (_) {
+                                      final effectiveMode = (!widget.showAcceptEditsMode &&
+                                              widget.selectedMode == 'accept-edits')
+                                          ? 'auto'
+                                          : widget.selectedMode;
+                                      final lang = Localizations.localeOf(context).languageCode;
+                                      final turboMenuLabel = switch (lang) {
+                                        'zh' => '极速 (Turbo)',
+                                        'ja' => 'ターボ (Turbo)',
+                                        _ => 'Turbo',
+                                      };
+                                      final accentColor = effectiveMode == 'turbo'
+                                          ? AppColors.statusAmber(isDark)
+                                          : primary;
+                                      return PopupMenuButton<String>(
+                                        key: const ValueKey('composer_mode_picker'),
+                                        tooltip: l10n.hubSelectExecModeTip,
+                                        onSelected: widget.onSelectMode,
+                                        itemBuilder: (_) => [
+                                          PopupMenuItem<String>(
+                                            value: 'auto',
+                                            child: Text(l10n.chatModelModeAuto),
+                                          ),
+                                          PopupMenuItem<String>(
+                                            value: 'turbo',
+                                            child: Text(turboMenuLabel),
+                                          ),
+                                          if (widget.showAcceptEditsMode)
+                                            PopupMenuItem<String>(
+                                              value: 'accept-edits',
+                                              child: Text(l10n.chatModelModeAcceptEdits),
+                                            ),
+                                          PopupMenuItem<String>(
+                                            value: 'plan',
+                                            child: Text(l10n.chatModelModePlan),
+                                          ),
+                                        ],
+                                        child: Container(
+                                          height: 28,
+                                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                                          decoration: BoxDecoration(
+                                            color: effectiveMode != 'auto'
+                                                ? accentColor.withValues(alpha: isDark ? 0.16 : 0.10)
+                                                : (isDark ? AppColors.darkSurface : AppColors.lightSurface),
+                                            borderRadius: BorderRadius.circular(14),
+                                            border: Border.all(
+                                              color: effectiveMode != 'auto'
+                                                  ? accentColor.withValues(alpha: 0.45)
+                                                  : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                                              width: 1.0,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                effectiveMode == 'turbo'
+                                                    ? Icons.bolt_rounded
+                                                    : (effectiveMode == 'plan'
+                                                        ? Icons.assignment_outlined
+                                                        : (effectiveMode == 'accept-edits'
+                                                            ? Icons.edit_note_rounded
+                                                            : Icons.auto_awesome_rounded)),
+                                                size: 13.5,
+                                                color: effectiveMode != 'auto'
+                                                    ? accentColor
+                                                    : textSecondary,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                switch (effectiveMode) {
+                                                  'turbo' => 'Turbo',
+                                                  'plan' => l10n.chatModelModePlan,
+                                                  'accept-edits' => l10n.chatModelModeAcceptEdits,
+                                                  _ => l10n.chatModelModeAuto,
+                                                },
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w500,
+                                                  color: effectiveMode != 'auto'
+                                                      ? accentColor
+                                                      : textSecondary,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 2),
+                                              Icon(
+                                                Icons.keyboard_arrow_down_rounded,
+                                                size: 14,
+                                                color: effectiveMode != 'auto'
+                                                    ? accentColor
+                                                    : textTertiary,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
                                 if (widget.contextWindow != null && widget.contextWindow!.isValid) ...[
                                   ContextWindowRingButton(
                                     usage: widget.contextWindow!,

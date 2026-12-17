@@ -166,6 +166,7 @@ class SessionMessageQueueManager:
         model: str | None = None,
         mode: str | None = None,
         effort: str | None = None,
+        execution_model: str | None = None,
     ) -> tuple[QueuedMessageItem, int]:
         async with self._lock_for(sid):
             entry = self._queues.setdefault(sid, _SessionQueueEntry())
@@ -173,6 +174,7 @@ class SessionMessageQueueManager:
                 id=secrets.token_hex(6),
                 content=content,
                 model=model,
+                execution_model=execution_model,
                 mode=mode,  # type: ignore[arg-type]
                 effort=effort,  # type: ignore[arg-type]
                 created_at=time.time(),
@@ -194,6 +196,7 @@ class SessionMessageQueueManager:
                         id=item.id,
                         content=content,
                         model=item.model,
+                        execution_model=item.execution_model,
                         mode=item.mode,
                         effort=item.effort,
                         created_at=item.created_at,
@@ -259,6 +262,7 @@ class SessionMessageQueueManager:
             model=item.model,
             mode=item.mode,
             effort=item.effort,
+            execution_model=item.execution_model,
         )
 
     async def send_item_now(self, sid: str, item_id: str) -> ActionAckResponse:
@@ -318,6 +322,7 @@ class SessionMessageQueueManager:
                     model=head.model,
                     mode=head.mode,
                     effort=head.effort,
+                    execution_model=head.execution_model,
                 )
             except Exception as exc:
                 ack = ActionAckResponse(ok=False, session_id=sid, message=str(exc))

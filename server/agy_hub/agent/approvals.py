@@ -37,6 +37,10 @@ _APPROVAL_FIELD_META: dict[str, tuple[str, str, str, str]] = {
     "runExtensionCode": ("approval", "other", "扩展代码审批", "运行扩展代码"),
     "approvalInteraction": ("approval", "approval", "操作确认审批", "确认继续执行"),
     "deploy": ("approval", "other", "部署操作审批", "确认执行部署"),
+    "elicitation": ("approval", "approval", "规划与交互确认", "确认继续执行"),
+    "notifyUser": ("approval", "approval", "计划确认", "确认并继续执行"),
+    "confirmPlan": ("approval", "approval", "计划确认", "确认并继续执行"),
+    "planApproval": ("approval", "approval", "计划确认", "确认并继续执行"),
 }
 
 _SIMPLE_CONFIRM_FIELDS = {
@@ -52,6 +56,10 @@ _SIMPLE_CONFIRM_FIELDS = {
     "openBrowserSetup",
     "runExtensionCode",
     "approvalInteraction",
+    "elicitation",
+    "notifyUser",
+    "confirmPlan",
+    "planApproval",
 }
 
 _BLOCK_REASON_TEXT: dict[str, str] = {

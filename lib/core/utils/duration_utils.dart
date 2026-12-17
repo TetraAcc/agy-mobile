@@ -185,7 +185,12 @@ bool _requiresVisibleInteraction(AgentMessage m) {
       m.status == 'WAITING_INPUT') {
     return true;
   }
-  return m.toolCalls.any((t) => t.name == 'ask_question');
+  return m.toolCalls.any(
+    (t) =>
+        t.name == 'ask_question' ||
+        (t.name == 'notify_user' &&
+            (t.args['BlockedOnUser'] == true || t.args['blocked_on_user'] == true)),
+  );
 }
 
 String _buildProcessPreview(List<AgentMessage> messages, List<int> stepIndices) {

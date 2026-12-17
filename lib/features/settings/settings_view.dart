@@ -397,7 +397,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     try {
       final info = await ref.read(apiClientProvider).getAppLatestRelease(force: force);
       if (!mounted) return;
-      final hasNew = isAppUpdateAvailable(_appVersion, info.latestVersion);
+      final hasNew = isPlatformAppUpdateAvailable(_appVersion, info);
       if (hasNew && force) {
         await AppUpdateService.clearIgnoredVersion();
       }
@@ -435,7 +435,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     try {
       final fresh = await ref.read(apiClientProvider).getAppLatestRelease(force: force);
       if (!mounted) return fresh;
-      final hasNew = isAppUpdateAvailable(_appVersion, fresh.latestVersion);
+      final hasNew = isPlatformAppUpdateAvailable(_appVersion, fresh);
       setState(() {
         _latestRelease = fresh;
         _appUpdateChecked = true;
@@ -1082,7 +1082,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         return '$_savedUrl · $notifyLabel';
       case SettingsCategory.account:
         final release = _latestRelease;
-        final hasNew = release != null && isAppUpdateAvailable(_appVersion, release.latestVersion);
+        final hasNew = isPlatformAppUpdateAvailable(_appVersion, release);
         final name = widget.user.displayName.trim().isNotEmpty
             ? widget.user.displayName.trim()
             : widget.user.username;
@@ -1228,8 +1228,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final navBg = isDark ? AppColors.darkRail : AppColors.lightRail;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final activeMeta = _metaFor(_selectedCategory);
-    final hasUpdate = _latestRelease != null &&
-        isAppUpdateAvailable(_appVersion, _latestRelease!.latestVersion);
+    final hasUpdate = isPlatformAppUpdateAvailable(_appVersion, _latestRelease);
 
     return ColoredBox(
       color: bg,
@@ -1378,8 +1377,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   }) {
     final bg = isDark ? AppColors.darkBg : AppColors.lightBg;
     final activeMeta = _metaFor(_selectedCategory);
-    final hasUpdate = _latestRelease != null &&
-        isAppUpdateAvailable(_appVersion, _latestRelease!.latestVersion);
+    final hasUpdate = isPlatformAppUpdateAvailable(_appVersion, _latestRelease);
 
     return PopScope(
       canPop: !_showMobileDetail,
@@ -3285,7 +3283,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
   Widget _buildAppUpdateSection(bool isDark, Color primary) {
     final release = _latestRelease;
-    final hasUpdate = release != null && isAppUpdateAvailable(_appVersion, release.latestVersion);
+    final hasUpdate = release != null && isPlatformAppUpdateAvailable(_appVersion, release);
     final isWin = WindowsUpdater.isWindowsNative;
     final canSelfUpdate = AppUpdateService.isSelfUpdateSupported;
     final pkgSize = release != null ? (isWin ? release.windowsSize : release.apkSize) : 0;

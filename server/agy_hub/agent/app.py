@@ -75,6 +75,7 @@ from agy_hub.common.schemas import (
     FileRootItem,
     FileTransferReceiveResponse,
     FileTreeResponse,
+    ForkSessionResponse,
     GitDiffResponse,
     GitRepoItem,
     GitReposResponse,
@@ -349,6 +350,7 @@ def create_agent_app(
             mode=payload.mode,
             workspace_path=ws_path,
             effort=payload.effort,
+            execution_model=payload.execution_model,
         )
 
     @app.get("/agent/sessions/{sid}/messages", response_model=SessionMessagesResponse)
@@ -451,6 +453,7 @@ def create_agent_app(
                     model=payload.model,
                     mode=payload.mode,
                     effort=payload.effort,
+                    execution_model=payload.execution_model,
                 )
                 return ActionAckResponse(
                     ok=True,
@@ -476,7 +479,19 @@ def create_agent_app(
             model=payload.model,
             mode=payload.mode,
             effort=payload.effort,
+            execution_model=payload.execution_model,
         )
+
+    @app.post("/agent/sessions/{sid}/fork", response_model=ForkSessionResponse)
+    async def fork_session(
+        sid: str,
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> ForkSessionResponse:
+        try:
+            clean_sid = engine_provider.validate_session_id(sid)
+        except InvalidSessionIdError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return await engine_provider.fork_session(clean_sid)
 
     @app.get("/agent/sessions/{sid}/revert-preview", response_model=RevertPreviewResponse)
     async def get_session_revert_preview(
