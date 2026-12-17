@@ -210,6 +210,12 @@ class MessageCard extends StatelessWidget {
   Widget build(BuildContext context) {
     if (msg.isUser) {
       final imgPaths = FileUtils.extractImagePaths(msg.content);
+      final inlineImgNorm = imgPaths
+          .map((p) => p.replaceAll('\\', '/').toLowerCase())
+          .toSet();
+      final externalMedia = msg.media
+          .where((m) => !inlineImgNorm.contains(m.uri.replaceAll('\\', '/').toLowerCase()))
+          .toList();
       var displayContent = msg.content.replaceAll(RegExp(r'\[用户上传图片:\s*.*?\]\n?'), '').trim();
       displayContent = displayContent.replaceAll(RegExp(r'\[用户上传文件:\s*.*?\]\n?'), '').trim();
 
@@ -294,6 +300,21 @@ class MessageCard extends StatelessWidget {
                               style: userTextStyle,
                             ),
                     for (final imgPath in imgPaths) _buildUserImagePreview(context, imgPath),
+                    if (externalMedia.isNotEmpty)
+                      Padding(
+                        padding: EdgeInsets.only(
+                          top: (displayContent.isNotEmpty || imgPaths.isNotEmpty) ? 8 : 0,
+                        ),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          alignment: WrapAlignment.end,
+                          children: [
+                            for (final item in externalMedia)
+                              _buildUserMediaChip(context, item),
+                          ],
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -666,6 +687,71 @@ class MessageCard extends StatelessWidget {
             const SizedBox(width: 3),
             Text(label, style: TextStyle(fontSize: 10.5, color: color)),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildUserMediaChip(BuildContext context, MediaAttachment item) {
+    final filename = item.displayName;
+    final icon = item.isImage
+        ? Icons.image_outlined
+        : (item.isAudio
+            ? Icons.audiotrack_outlined
+            : (item.isVideo ? Icons.videocam_outlined : Icons.attach_file_rounded));
+    final fg = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final bg = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.06);
+    final border = isDark
+        ? Colors.white.withValues(alpha: 0.14)
+        : Colors.black.withValues(alpha: 0.12);
+    final heroTag = 'user_media_${msg.messageKey}_${item.uri}';
+    return Tooltip(
+      message: filename,
+      child: InkWell(
+        key: ValueKey('user_media_chip_$filename'),
+        borderRadius: BorderRadius.circular(8),
+        onTap: item.uri.isEmpty
+            ? null
+            : () {
+                if (item.isImage) {
+                  _openUserImageDialog(
+                    context,
+                    resolveMediaUrl(item.uri),
+                    item.uri,
+                    filename,
+                    heroTag,
+                  );
+                } else if (onOpenFile != null) {
+                  onOpenFile!(item.uri, filename: filename);
+                } else {
+                  onDownloadFile(item.uri, filename: filename);
+                }
+              },
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 220),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: fg),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  filename,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: fg, height: 1.2),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

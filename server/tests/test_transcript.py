@@ -58,6 +58,38 @@ def test_parse_transcript_line_normalizes_tool_calls_to_args() -> None:
     assert parsed.tool_calls[1].args == {"toolSummary": "Run tests"}
 
 
+def test_parse_transcript_line_extracts_external_user_media_and_metadata_fallback() -> None:
+    line_with_media = json.dumps(
+        {
+            "step_index": 12,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "content": (
+                "<USER_REQUEST>\n看这张图\n</USER_REQUEST>\n"
+                "<ADDITIONAL_METADATA>\n"
+                "The user has uploaded 2 image(s):\n"
+                "- C:/Users/dev/.gemini/antigravity/brain/s1/.user_uploaded/a.jpg\n"
+                "- C:/Users/dev/.gemini/antigravity/brain/s1/.user_uploaded/b.png\n"
+                "</ADDITIONAL_METADATA>"
+            ),
+            "media": [
+                {
+                    "mime_type": "image/png",
+                    "uri": "file:///C:/Users/dev/.gemini/antigravity/brain/s1/.user_uploaded/a.jpg",
+                }
+            ],
+        }
+    )
+    parsed = parse_transcript_line(line_with_media)
+    assert parsed is not None
+    assert parsed.content == "看这张图"
+    # a.jpg deduplicated across media[] and ADDITIONAL_METADATA; b.png recovered from fallback
+    assert [m.filename for m in parsed.media] == ["a.jpg", "b.png"]
+    assert parsed.media[0].uri == "C:/Users/dev/.gemini/antigravity/brain/s1/.user_uploaded/a.jpg"
+    assert parsed.media[1].mime_type == "image/png"
+
+
 def test_parse_project_name_and_path_handles_drive_roots_and_posix() -> None:
     name_z, path_z = parse_project_name_and_path(json.dumps(["file:///Z:/"]))
     assert name_z == "Z:"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import os
 import re
 import sqlite3
@@ -11,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from agy_hub.common.schemas import ToolCallItem, TranscriptStep
+from agy_hub.common.schemas import ToolCallItem, TranscriptMediaItem, TranscriptStep
 
 IGNORED_MSG_TYPES: set[str] = {
     "GENERIC",
@@ -177,6 +178,69 @@ def _extract_error_text(raw_error: Any) -> str:
     return ""
 
 
+_UPLOADED_METADATA_PATH_RE = re.compile(
+    r"^\s*-\s+((?:file:///)?(?:[A-Za-z]:[\\/]|/)[^\r\n]+?)\s*$",
+    re.MULTILINE,
+)
+
+
+def _normalize_media_uri(raw_uri: str) -> str:
+    uri = raw_uri.strip()
+    if uri.lower().startswith("file:///"):
+        rest = urllib.parse.unquote(uri[8:])
+        if len(rest) >= 2 and rest[1] == ":":
+            return rest
+        return "/" + rest.lstrip("/")
+    if uri.lower().startswith("file://"):
+        return urllib.parse.unquote(uri[7:])
+    return uri
+
+
+def _extract_user_media(data: dict[str, Any], raw_content: str) -> list[TranscriptMediaItem]:
+    """Extract attached media references (images/audio/files) from a USER_INPUT transcript entry."""
+    items: list[TranscriptMediaItem] = []
+    seen: set[str] = set()
+
+    def _add(raw_uri: str, mime_type: str = "") -> None:
+        uri = _normalize_media_uri(raw_uri)
+        if not uri:
+            return
+        norm_key = uri.replace("\\", "/").lower()
+        if norm_key in seen:
+            return
+        seen.add(norm_key)
+        filename = os.path.basename(uri.rstrip("/\\")) or uri
+        mt = mime_type.strip() or (mimetypes.guess_type(filename)[0] or "")
+        items.append(TranscriptMediaItem(mime_type=mt, uri=uri, filename=filename))
+
+    raw_media = data.get("media")
+    if isinstance(raw_media, list):
+        for entry in raw_media:
+            if not isinstance(entry, dict):
+                continue
+            uri = str(entry.get("uri") or entry.get("path") or "").strip()
+            if uri:
+                _add(uri, str(entry.get("mime_type") or entry.get("mimeType") or ""))
+
+    if raw_content and "<ADDITIONAL_METADATA>" in raw_content:
+        meta_match = re.search(
+            r"<ADDITIONAL_METADATA>(.*?)</ADDITIONAL_METADATA>",
+            raw_content,
+            re.DOTALL,
+        )
+        if meta_match:
+            meta_body = meta_match.group(1)
+            for block in re.finditer(
+                r"The user has uploaded\s+\d+\s+[^\r\n:]+:\s*\r?\n((?:\s*-\s+[^\r\n]+\r?\n?)+)",
+                meta_body,
+                re.IGNORECASE,
+            ):
+                for pm in _UPLOADED_METADATA_PATH_RE.finditer(block.group(1)):
+                    _add(pm.group(1))
+
+    return items
+
+
 def parse_transcript_line(line_str: str) -> TranscriptStep | None:
     """Parse and sanitize a single JSONL transcript line into TranscriptStep."""
     if not line_str or not line_str.strip():
@@ -222,7 +286,11 @@ def parse_transcript_line(line_str: str) -> TranscriptStep | None:
                 args = _compact_chat_tool_args(_normalize_tool_args(tc.get("args", tc.get("arguments"))))
             tool_calls.append(ToolCallItem(name=name, args=args))
 
-    if not clean_content and not thinking and not tool_calls and step_type != "USER_INPUT":
+    media: list[TranscriptMediaItem] = []
+    if step_type == "USER_INPUT" or source == "USER_EXPLICIT":
+        media = _extract_user_media(data, raw_content)
+
+    if not clean_content and not thinking and not tool_calls and not media and step_type != "USER_INPUT":
         return None
 
     return TranscriptStep(
@@ -233,6 +301,7 @@ def parse_transcript_line(line_str: str) -> TranscriptStep | None:
         content=clean_content,
         thinking=thinking,
         tool_calls=tool_calls,
+        media=media,
         timestamp=timestamp,
         model=model,
     )

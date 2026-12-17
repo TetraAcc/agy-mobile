@@ -55,6 +55,57 @@ class ToolCallItem {
   }
 }
 
+class MediaAttachment {
+  final String mimeType;
+  final String uri;
+  final String filename;
+
+  const MediaAttachment({
+    this.mimeType = '',
+    required this.uri,
+    this.filename = '',
+  });
+
+  String get displayName {
+    if (filename.trim().isNotEmpty) return filename.trim();
+    final parts = uri.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).toList();
+    return parts.isEmpty ? uri : parts.last;
+  }
+
+  String get _ext {
+    final name = displayName.toLowerCase();
+    final dot = name.lastIndexOf('.');
+    return dot >= 0 ? name.substring(dot + 1) : '';
+  }
+
+  bool get isImage =>
+      mimeType.toLowerCase().startsWith('image/') ||
+      const {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'}.contains(_ext);
+
+  bool get isAudio =>
+      mimeType.toLowerCase().startsWith('audio/') ||
+      const {'mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'opus', 'weba'}.contains(_ext);
+
+  bool get isVideo =>
+      mimeType.toLowerCase().startsWith('video/') ||
+      const {'mp4', 'mkv', 'avi', 'mov', 'webm', 'm4v'}.contains(_ext);
+
+  factory MediaAttachment.fromJson(Map<String, dynamic> json) {
+    final rawUri = (json['uri'] ?? json['path'] ?? '').toString().trim();
+    return MediaAttachment(
+      mimeType: (json['mime_type'] ?? json['mimeType'] ?? '').toString().trim(),
+      uri: rawUri,
+      filename: (json['filename'] ?? '').toString().trim(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        if (mimeType.isNotEmpty) 'mime_type': mimeType,
+        'uri': uri,
+        if (filename.isNotEmpty) 'filename': filename,
+      };
+}
+
 class AgentMessage {
   final int stepIndex;
   final String source;
@@ -63,6 +114,7 @@ class AgentMessage {
   final String content;
   final String thinking;
   final List<ToolCallItem> toolCalls;
+  final List<MediaAttachment> media;
   final String timestamp;
   final String model;
 
@@ -74,6 +126,7 @@ class AgentMessage {
     required this.content,
     required this.thinking,
     required this.toolCalls,
+    this.media = const [],
     required this.timestamp,
     this.model = '',
   });
@@ -81,7 +134,9 @@ class AgentMessage {
   bool get isUser => source == 'USER_EXPLICIT' || msgType == 'USER_INPUT';
   bool get isPureToolStep => content.isEmpty && thinking.isEmpty && toolCalls.isNotEmpty;
 
-  String get messageKey => '${stepIndex}_${timestamp}_${content.length}';
+  String get messageKey => media.isEmpty
+      ? '${stepIndex}_${timestamp}_${content.length}'
+      : '${stepIndex}_${timestamp}_${content.length}_m${media.length}';
 
   factory AgentMessage.fromJson(Map<String, dynamic> json) {
     String rawContent = json['content']?.toString() ?? '';
@@ -105,6 +160,13 @@ class AgentMessage {
         .map((e) => ToolCallItem.fromJson(Map<String, dynamic>.from(e)))
         .toList();
 
+    final rawMedia = json['media'] is List ? json['media'] as List<dynamic> : const <dynamic>[];
+    final parsedMedia = rawMedia
+        .whereType<Map>()
+        .map((e) => MediaAttachment.fromJson(Map<String, dynamic>.from(e)))
+        .where((m) => m.uri.isNotEmpty)
+        .toList();
+
     final rawStep = json['step_index'];
     final parsedStep = rawStep is num
         ? rawStep.toInt()
@@ -118,6 +180,7 @@ class AgentMessage {
       content: rawContent,
       thinking: json['thinking']?.toString() ?? '',
       toolCalls: parsedTools,
+      media: parsedMedia,
       timestamp: json['timestamp']?.toString() ?? '',
       model: json['model']?.toString() ?? '',
     );
@@ -141,6 +204,7 @@ class AgentMessage {
       'content': trimmedContent,
       if (trimmedThinking.isNotEmpty) 'thinking': trimmedThinking,
       if (toolCalls.isNotEmpty) 'tool_calls': toolCalls.map((t) => t.toJson()).toList(),
+      if (media.isNotEmpty) 'media': media.map((m) => m.toJson()).toList(),
       if (timestamp.isNotEmpty) 'timestamp': timestamp,
       if (model.isNotEmpty) 'model': model,
     };
