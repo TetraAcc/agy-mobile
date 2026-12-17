@@ -571,13 +571,18 @@ class HubController extends Notifier<HubState> {
     String? avoidSessionId,
   }) async {
     _disposed = false;
+    final authState = ref.read(authControllerProvider);
+    final userId = '${user.id}';
+    final baseUrl = authState.serverConfig.baseUrl;
+    OfflineOutboxStore.setActiveScope(baseUrl: baseUrl, userId: userId);
+    SessionCacheStore.setActiveScope(baseUrl: baseUrl, userId: userId);
     state = state.copyWith(isInitializing: true);
     try {
       final results = await Future.wait<dynamic>([
         OfflineOutboxStore.load(),
         SessionCacheStore.loadSnapshot(),
       ]);
-      if (_disposed) return;
+      if (_disposed || ref.read(authControllerProvider).status == AuthStatus.unauthenticated) return;
 
       final loadedOutbox = results[0] as List<OfflineOutboxItem>;
       _cacheSnapshot = results[1] as CachedHubSnapshot;
@@ -3039,6 +3044,9 @@ class HubController extends Notifier<HubState> {
     String relPath,
     String content, {
     double? expectedMtime,
+    String? expectedSha256,
+    String? newline,
+    bool? bom,
   }) async {
     return _api.saveFileContent(
       nodeId: state.selectedNodeId,
@@ -3046,6 +3054,9 @@ class HubController extends Notifier<HubState> {
       path: relPath,
       content: content,
       expectedMtime: expectedMtime,
+      expectedSha256: expectedSha256,
+      newline: newline,
+      bom: bom,
     );
   }
 

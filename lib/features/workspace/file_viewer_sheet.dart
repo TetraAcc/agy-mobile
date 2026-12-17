@@ -22,6 +22,8 @@ class FileViewerSheet extends StatefulWidget {
   final bool truncated;
   final int size;
   final double mtime;
+  final bool editable;
+  final String sha256;
   final bool canWrite;
   final bool isEmbedded;
   final bool isOfficePreview;
@@ -33,6 +35,7 @@ class FileViewerSheet extends StatefulWidget {
   final VoidCallback? onRevealInExplorer;
   final VoidCallback? onOpenExternal;
   final Future<FileSaveResult> Function(String content, double? expectedMtime)? onSave;
+  final Future<FileSaveResult> Function(String content, double? expectedMtime, String? expectedSha256)? onSaveVersioned;
   final ValueChanged<String>? onInsertReference;
   final QuoteDraftCallback? onAddQuote;
 
@@ -49,6 +52,8 @@ class FileViewerSheet extends StatefulWidget {
     required this.truncated,
     required this.size,
     this.mtime = 0.0,
+    this.editable = true,
+    this.sha256 = '',
     this.canWrite = false,
     this.isEmbedded = false,
     this.isOfficePreview = false,
@@ -60,6 +65,7 @@ class FileViewerSheet extends StatefulWidget {
     this.onRevealInExplorer,
     this.onOpenExternal,
     this.onSave,
+    this.onSaveVersioned,
     this.onInsertReference,
     this.onAddQuote,
   });
@@ -74,12 +80,15 @@ class FileViewerSheet extends StatefulWidget {
     required bool truncated,
     required int size,
     double mtime = 0.0,
+    bool editable = true,
+    String sha256 = '',
     bool canWrite = false,
     bool isOfficePreview = false,
     String? pdfEmbedUrl,
     int? highlightStartLine,
     int? highlightEndLine,
     Future<FileSaveResult> Function(String content, double? expectedMtime)? onSave,
+    Future<FileSaveResult> Function(String content, double? expectedMtime, String? expectedSha256)? onSaveVersioned,
     ValueChanged<String>? onInsertReference,
     QuoteDraftCallback? onAddQuote,
     VoidCallback? onOpenExternal,
@@ -116,6 +125,8 @@ class FileViewerSheet extends StatefulWidget {
         truncated: truncated,
         size: size,
         mtime: mtime,
+        editable: editable,
+        sha256: sha256,
         canWrite: canWrite,
         isOfficePreview: isOfficePreview,
         pdfEmbedUrl: pdfEmbedUrl,
@@ -124,6 +135,7 @@ class FileViewerSheet extends StatefulWidget {
         onDownload: () => onDownloadFallback(path),
         onOpenExternal: onOpenExternal,
         onSave: onSave,
+        onSaveVersioned: onSaveVersioned,
         onInsertReference: onInsertReference,
         onAddQuote: onAddQuote,
       ),
@@ -139,6 +151,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
   late int _totalLines;
   late int _size;
   late double _mtime;
+  late String _sha256;
   bool _isEditing = false;
   bool _isSaving = false;
   bool _markdownPreview = false;
@@ -166,6 +179,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
     _totalLines = widget.totalLines;
     _size = widget.size;
     _mtime = widget.mtime;
+    _sha256 = widget.sha256;
     _markdownPreview = (_isMarkdownFile && widget.highlightStartLine == null) || widget.isOfficePreview;
     _htmlPreview = _isHtmlFile && widget.highlightStartLine == null;
     _embedReloadNonce = 0;
@@ -208,9 +222,10 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
   bool get _canEditNow =>
       !widget.isOfficePreview &&
       !_isPdfMode &&
+      widget.editable &&
       widget.canWrite &&
       !widget.truncated &&
-      widget.onSave != null &&
+      (widget.onSaveVersioned != null || widget.onSave != null) &&
       widget.rootId != null;
 
   void _enterEditMode() {
@@ -230,20 +245,29 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
   }
 
   Future<void> _saveChanges() async {
+    final onSaveVersioned = widget.onSaveVersioned;
     final onSave = widget.onSave;
-    if (onSave == null || _isSaving) return;
+    if ((onSaveVersioned == null && onSave == null) || _isSaving) return;
+    final submitted = _editController.text;
     setState(() {
       _isSaving = true;
       _saveError = null;
     });
     try {
-      final res = await onSave(_editController.text, _mtime > 0 ? _mtime : null);
+      final res = onSaveVersioned != null
+          ? await onSaveVersioned(
+              submitted,
+              _mtime > 0 ? _mtime : null,
+              _sha256.isNotEmpty ? _sha256 : null,
+            )
+          : await onSave!(submitted, _mtime > 0 ? _mtime : null);
       if (!mounted) return;
       setState(() {
-        _content = _editController.text;
+        _content = submitted;
         _totalLines = res.totalLines;
         _size = res.size;
         _mtime = res.mtime;
+        _sha256 = res.sha256;
         _isEditing = false;
         _isSaving = false;
       });
@@ -481,6 +505,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
             : (_isEditing
                 ? TextField(
                     controller: _editController,
+                    readOnly: _isSaving,
                     maxLines: null,
                     expands: true,
                     keyboardType: TextInputType.multiline,

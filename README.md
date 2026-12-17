@@ -39,7 +39,7 @@
 1. **Antigravity ready on the target host**: Antigravity must be installed and signed in on the PC you want to control (keep the Desktop IDE open for `--engine ide`, or sign in to `agy` CLI for `--engine cli`).
 2. **Python 3.11+** on the Gateway / Linux host.
 3. **Private network or domain**:
-   - **Tailscale (Recommended)**: Sign in to the same Tailscale account on your phone/client and host PCs to get private `100.x.y.z` IPs without opening public ports.
+   - **Virtual Mesh (Recommended)**: Use **Tailscale**, **ZeroTier** (supports self-hosted Moon relays), or **EasyTier** on your phone/client and host PCs to get private mesh IPs without opening public ports. (Pass `--ip <MESH_IP>` to `pair_cli` if your host has multiple LAN interfaces.)
    - **Custom Domain**: Configure your HTTPS reverse proxy pointing to Gateway `:8768`, then enter `https://<your-domain>` under **Configure Gateway URL** on the login screen.
    - **Firewall**: If your phone cannot reach the host, allow TCP ports `8768` (Gateway) and `8765` (Node Agent).
 
@@ -53,14 +53,17 @@ You do **not** need a second server. Run both the Gateway and the local Node Age
 cd server
 pip install -e .
 
-# 1. Create your first admin user
+# 1. Initialize gateway_config.json and agent_config.json
+python server.py init
+
+# 2. Create your first admin user
 python server.py user add --username admin --password "<YOUR_PASSWORD>" --role admin
 
-# 2. Start the Edge Gateway (port 8768)
+# 3. Start the Edge Gateway (port 8768)
 python server.py gateway --port 8768
 ```
 
-- **On Windows**: Launch the **Windows Tray Node App**, open `http://<Tailscale-IP>:8768` (or the Desktop client), sign in, and click one-click local pairing in **Settings → Nodes & Power**.
+- **On Windows**: Launch the **Windows Tray Node App**, open `http://<Mesh-IP>:8768` (or the Desktop client), sign in, and click one-click local pairing in **Settings → Nodes & Power**.
 - **On Linux**: Also start the Node Agent (recommended via `systemd --user`):
   ```bash
   python server.py agent --platform linux --engine cli

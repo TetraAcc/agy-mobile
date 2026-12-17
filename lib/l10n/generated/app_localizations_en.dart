@@ -4482,7 +4482,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onboardingSettingsSubtitle =>
-      'Review Tailscale mesh, node pairing, and core workflow tips';
+      'Review virtual mesh (Tailscale / ZeroTier), node pairing, and workflow tips';
 
   @override
   String get onboardingSettingsAction => 'Open Guide';
@@ -4535,7 +4535,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onboardingS1SingleDesc =>
-      'Run both Gateway and Node on one PC; connect via Tailscale.';
+      'Run both Gateway and Node on one PC; connect via virtual mesh or LAN.';
 
   @override
   String get onboardingS1MultiTitle => 'Multi-PC';
@@ -4612,7 +4612,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onboardingPlanNetDesc =>
-      'Connect via Tailscale (http://<IP>:8768). If you have your own domain, configure a reverse proxy and enter it under \"Configure Gateway URL\" on the login screen. (Allow ports 8768/8765 in firewall if unreachable.)';
+      'Connect via Tailscale / ZeroTier / EasyTier (http://<Mesh-IP>:8768), or self-host a relay (Moon / DERP). If you have your own domain, configure a reverse proxy and enter it under \"Configure Gateway URL\" on the login screen. (Allow ports 8768/8765 in firewall if unreachable.)';
 
   @override
   String get onboardingPlanGwTitle => '2. Create Admin User & Start Gateway';

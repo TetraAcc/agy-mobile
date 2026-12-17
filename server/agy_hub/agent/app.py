@@ -6,6 +6,8 @@ import asyncio
 import json
 import mimetypes
 import os
+import shutil
+import tempfile
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -443,7 +445,13 @@ def create_agent_app(
             is_running = await engine_provider.is_session_running(clean_sid)
             existing_queue = queue_manager.get_queue(clean_sid)
             if is_running or existing_queue.items:
-                _, pos = await queue_manager.enqueue(clean_sid, content=payload.content, model=payload.model)
+                _, pos = await queue_manager.enqueue(
+                    clean_sid,
+                    content=payload.content,
+                    model=payload.model,
+                    mode=payload.mode,
+                    effort=payload.effort,
+                )
                 return ActionAckResponse(
                     ok=True,
                     session_id=clean_sid,
@@ -1187,6 +1195,10 @@ def create_agent_app(
                 payload.path,
                 payload.content,
                 payload.expected_mtime,
+                1048576,
+                payload.expected_sha256,
+                payload.newline,
+                payload.bom,
             )
         except BinaryFileError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -1242,19 +1254,12 @@ def create_agent_app(
         if not dest.is_relative_to(root_path) or is_sensitive_path(dest):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Target file path is forbidden")
 
-        if dest.exists() and not overwrite:
-            stem = dest.stem
-            suffix = dest.suffix
-            idx = 1
-            while dest.exists() and idx < 1000:
-                dest = (target_dir / f"{stem} ({idx}){suffix}").resolve()
-                idx += 1
-
         max_transfer_bytes = max(int(config.max_upload_bytes), 512 * 1024 * 1024)
-        tmp_path = target_dir / f".tmp_transfer_{int(time.time() * 1000)}_{os.getpid()}"
+        fd, tmp_name = tempfile.mkstemp(prefix=".tmp_transfer_", dir=str(target_dir))
+        tmp_path = Path(tmp_name)
         total_bytes = 0
         try:
-            with open(tmp_path, "wb") as f:
+            with os.fdopen(fd, "wb") as f:
                 async for chunk in request.stream():
                     if not chunk:
                         continue
@@ -1265,13 +1270,46 @@ def create_agent_app(
                             detail="Transferred file exceeds limit",
                         )
                     await asyncio.to_thread(f.write, chunk)
-            await asyncio.to_thread(os.replace, tmp_path, dest)
+
+            if overwrite:
+                await asyncio.to_thread(os.replace, tmp_path, dest)
+            else:
+                def _commit_unique() -> Path:
+                    stem = dest.stem
+                    suffix = dest.suffix
+                    for idx in range(0, 1000):
+                        candidate = dest if idx == 0 else (target_dir / f"{stem} ({idx}){suffix}").resolve()
+                        if not candidate.is_relative_to(root_path) or is_sensitive_path(candidate):
+                            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Target file path is forbidden")
+                        try:
+                            os.link(tmp_path, candidate)
+                            return candidate
+                        except FileExistsError:
+                            continue
+                        except OSError:
+                            try:
+                                out_fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                            except FileExistsError:
+                                continue
+                            try:
+                                with os.fdopen(out_fd, "wb") as out_f, open(tmp_path, "rb") as in_f:
+                                    shutil.copyfileobj(in_f, out_f)
+                            except BaseException:
+                                candidate.unlink(missing_ok=True)
+                                raise
+                            return candidate
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Target file already exists and rename limit exceeded",
+                    )
+
+                dest = await asyncio.to_thread(_commit_unique)
         except HTTPException:
-            tmp_path.unlink(missing_ok=True)
             raise
         except OSError as exc:
-            tmp_path.unlink(missing_ok=True)
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Write failed: {exc}") from exc
+        finally:
+            tmp_path.unlink(missing_ok=True)
 
         rel_path = os.path.relpath(dest, root_path).replace("\\", "/")
         import uuid

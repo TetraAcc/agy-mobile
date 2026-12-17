@@ -156,11 +156,33 @@ class CachedHubSnapshot {
 class SessionCacheStore {
   static const _metaPrefKey = 'v23_session_cache_meta_v1';
   static const _sessionsPrefKey = 'v23_session_cache_msgs_v1';
+  static String _activeScopeKey = '';
   static const int maxCachedSessions = 8;
   static const int maxMessagesPerSession = 40;
   static const int maxSessionsPerNodeTree = 40;
 
-  static Future<CachedHubSnapshot> loadSnapshot() async {
+  static String scopeKeyFor({required String baseUrl, required String userId}) {
+    final normUrl = baseUrl.trim().toLowerCase().replaceFirst(RegExp(r'/+$'), '');
+    final normUser = userId.trim().toLowerCase();
+    if (normUrl.isEmpty && normUser.isEmpty) return '';
+    return Uri.encodeComponent('$normUrl|$normUser');
+  }
+
+  static void setActiveScope({required String baseUrl, required String userId}) {
+    _activeScopeKey = scopeKeyFor(baseUrl: baseUrl, userId: userId);
+  }
+
+  static String _metaKey([String? scopeKey]) {
+    final s = (scopeKey ?? _activeScopeKey).trim();
+    return s.isEmpty ? _metaPrefKey : '${_metaPrefKey}_$s';
+  }
+
+  static String _sessionsKey([String? scopeKey]) {
+    final s = (scopeKey ?? _activeScopeKey).trim();
+    return s.isEmpty ? _sessionsPrefKey : '${_sessionsPrefKey}_$s';
+  }
+
+  static Future<CachedHubSnapshot> loadSnapshot({String? scopeKey}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       var nodes = const <HostNode>[];
@@ -168,7 +190,7 @@ class SessionCacheStore {
       var lastSessionIdByNode = const <String, String>{};
       var treesByNode = const <String, CachedNodeTree>{};
 
-      final rawMeta = prefs.getString(_metaPrefKey);
+      final rawMeta = prefs.getString(_metaKey(scopeKey));
       if (rawMeta != null && rawMeta.trim().isNotEmpty) {
         final decoded = jsonDecode(rawMeta);
         if (decoded is Map) {
@@ -203,7 +225,7 @@ class SessionCacheStore {
       }
 
       final sessionsByKey = <String, CachedSessionMessages>{};
-      final rawSessions = prefs.getString(_sessionsPrefKey);
+      final rawSessions = prefs.getString(_sessionsKey(scopeKey));
       if (rawSessions != null && rawSessions.trim().isNotEmpty) {
         final decoded = jsonDecode(rawSessions);
         if (decoded is List) {
@@ -236,7 +258,7 @@ class SessionCacheStore {
     required Map<String, CachedNodeTree> treesByNode,
   }) async {
     await prefs.setString(
-      _metaPrefKey,
+      _metaKey(),
       jsonEncode({
         'last_node_id': lastNodeId,
         'nodes': nodes.map((n) => n.toJson()).toList(),
@@ -370,7 +392,7 @@ class SessionCacheStore {
       final bounded = ordered.take(maxCachedSessions).toList();
 
       await prefs.setString(
-        _sessionsPrefKey,
+        _sessionsKey(),
         jsonEncode(bounded.map((e) => e.toJson()).toList()),
       );
 
@@ -394,7 +416,7 @@ class SessionCacheStore {
       final nextSessions = Map<String, CachedSessionMessages>.from(snapshot.sessionsByKey);
       nextSessions.remove(CachedHubSnapshot.sessionKey(nodeId, sessionId));
       await prefs.setString(
-        _sessionsPrefKey,
+        _sessionsKey(),
         jsonEncode(nextSessions.values.map((e) => e.toJson()).toList()),
       );
 
@@ -412,11 +434,15 @@ class SessionCacheStore {
     } catch (_) {}
   }
 
-  static Future<void> clear() async {
+  static Future<void> clear({String? scopeKey, bool includeLegacy = true}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_metaPrefKey);
-      await prefs.remove(_sessionsPrefKey);
+      await prefs.remove(_metaKey(scopeKey));
+      await prefs.remove(_sessionsKey(scopeKey));
+      if (includeLegacy) {
+        await prefs.remove(_metaPrefKey);
+        await prefs.remove(_sessionsPrefKey);
+      }
     } catch (_) {}
   }
 }

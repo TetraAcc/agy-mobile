@@ -39,7 +39,7 @@
 1. **対象 PC 側で Antigravity を準備**：操作したい PC に Antigravity を導入しログインしておきます（IDE モードは起動したまま、CLI モードは `agy` の事前ログインが必要）。
 2. **Python 3.11+**（Gateway / Linux ホスト側）。
 3. **ネットワーク設定（Tailscale または独自ドメイン）**：
-   - **Tailscale（推奨）**：スマホと PC で同じ Tailscale アカウントにログインし、ポート公開なしでプライベート IP（`100.x.y.z`）を取得します。
+   - **仮想LAN（推奨）**：**Tailscale**・**ZeroTier**（独自 Moon リレー対応）・**EasyTier** などで端末間を接続し、ポート公開なしでプライベート IP を取得します（複数 NIC がある場合は `pair_cli` に `--ip <仮想IP>` を指定可能）。
    - **独自ドメイン**：`:8768` への HTTPS リバースプロキシを設定し、ログイン画面の **「ゲートウェイアドレスを設定」** に `https://<ドメイン>` を入力します。
    - **ファイアウォール**：スマホから接続できない場合は、TCP ポート `8768`（Gateway）と `8765`（Node Agent）の許可を確認してください。
 
@@ -53,14 +53,17 @@
 cd server
 pip install -e .
 
-# 1. 最初の管理者ユーザーを作成
+# 1. 初期設定ファイル（gateway_config.json / agent_config.json）を生成
+python server.py init
+
+# 2. 最初の管理者ユーザーを作成
 python server.py user add --username admin --password "<YOUR_PASSWORD>" --role admin
 
-# 2. Edge Gateway を起動（ポート 8768）
+# 3. Edge Gateway を起動（ポート 8768）
 python server.py gateway --port 8768
 ```
 
-- **Windows の場合**：**Windows トレイノードアプリ** を起動し、`http://<Tailscale IP>:8768` でログイン後、**「設定 → ノードと電源」** からワンクリックでローカル連携します。
+- **Windows の場合**：**Windows トレイノードアプリ** を起動し、`http://<仮想LAN IP>:8768` でログイン後、**「設定 → ノードと電源」** からワンクリックでローカル連携します。
 - **Linux の場合**：同じ端末（または `systemd --user`）でノードも起動します：
   ```bash
   python server.py agent --platform linux --engine cli

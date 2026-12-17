@@ -80,6 +80,12 @@ class FileContentData {
   final bool truncated;
   final int size;
   final double mtime;
+  final bool editable;
+  final String readonlyReason;
+  final String encoding;
+  final String newline;
+  final bool bom;
+  final String sha256;
 
   const FileContentData({
     required this.rootId,
@@ -90,6 +96,12 @@ class FileContentData {
     required this.truncated,
     required this.size,
     this.mtime = 0.0,
+    this.editable = true,
+    this.readonlyReason = '',
+    this.encoding = 'utf-8',
+    this.newline = 'lf',
+    this.bom = false,
+    this.sha256 = '',
   });
 
   factory FileContentData.fromJson(Map<String, dynamic> json) {
@@ -102,6 +114,12 @@ class FileContentData {
       truncated: json['truncated'] == true,
       size: (json['size'] as num?)?.toInt() ?? 0,
       mtime: (json['mtime'] as num?)?.toDouble() ?? 0.0,
+      editable: json['editable'] != false,
+      readonlyReason: json['readonly_reason']?.toString() ?? '',
+      encoding: json['encoding']?.toString() ?? 'utf-8',
+      newline: json['newline']?.toString() ?? 'lf',
+      bom: json['bom'] == true,
+      sha256: json['sha256']?.toString() ?? '',
     );
   }
 }

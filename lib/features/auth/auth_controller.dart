@@ -5,7 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/config/offline_outbox_store.dart';
 import '../../core/config/server_config.dart';
+import '../../core/config/session_cache_store.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/token_store.dart';
 import '../../models/models.dart';
@@ -272,8 +274,13 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> logout() async {
+    final baseUrl = state.serverConfig.baseUrl;
+    final userId = state.user != null ? '${state.user!.id}' : '';
+    final scope = SessionCacheStore.scopeKeyFor(baseUrl: baseUrl, userId: userId);
     await _api.logout();
     await _clearWebCachedUser();
+    await OfflineOutboxStore.clear(scopeKey: scope);
+    await SessionCacheStore.clear(scopeKey: scope);
     state = state.copyWith(
       status: AuthStatus.unauthenticated,
       clearUser: true,
@@ -284,7 +291,12 @@ class AuthController extends Notifier<AuthState> {
 
   void handleSessionExpired() {
     if (state.status == AuthStatus.authenticated) {
+      final baseUrl = state.serverConfig.baseUrl;
+      final userId = state.user != null ? '${state.user!.id}' : '';
+      final scope = SessionCacheStore.scopeKeyFor(baseUrl: baseUrl, userId: userId);
       unawaited(_clearWebCachedUser());
+      unawaited(OfflineOutboxStore.clear(scopeKey: scope));
+      unawaited(SessionCacheStore.clear(scopeKey: scope));
       state = state.copyWith(
         status: AuthStatus.unauthenticated,
         clearUser: true,

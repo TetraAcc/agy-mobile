@@ -1503,6 +1503,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final expectQueue = prefs.isQueueEnabled &&
         (hubState.isActiveSessionRunning || hubState.sessionQueue.items.isNotEmpty);
 
+    final rawInputText = _inputController.text;
     _inputController.clear();
     if (activeQuotes.isNotEmpty) {
       setState(() => _draftQuotes = const []);
@@ -1515,6 +1516,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           deliveryMode: prefs.queueMode,
         );
     if (err != null) {
+      if (mounted && _inputController.text.isEmpty && rawInputText.isNotEmpty) {
+        _inputController.text = rawInputText;
+        _inputController.selection = TextSelection.collapsed(offset: rawInputText.length);
+      }
       if (activeQuotes.isNotEmpty && mounted) {
         setState(() {
           _quoteSessionId = hubState.activeSessionId;
@@ -2379,15 +2384,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         truncated: data.truncated,
         size: data.size,
         mtime: data.mtime,
+        editable: data.editable,
+        sha256: data.sha256,
         canWrite: hubState.canWrite && !isProtectedBrain && !isReadOnlyVirtualRoot,
         highlightStartLine: startLine,
         highlightEndLine: endLine,
         onOpenExternal: externalCbFor(data.rootId, data.path),
-        onSave: (newContent, expectedMtime) => hub.saveFileContent(
+        onSaveVersioned: (newContent, expectedMtime, expectedSha256) => hub.saveFileContent(
           data.rootId,
           data.path,
           newContent,
           expectedMtime: expectedMtime,
+          expectedSha256: expectedSha256,
+          newline: data.newline,
+          bom: data.bom,
         ),
         onInsertReference: _insertText,
         onAddQuote: _addDraftQuote,
@@ -6192,53 +6202,88 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   }) {
     _stopBtwPoll(key);
     final pollStartedAt = DateTime.now();
-    _btwPollTimersByKey[key] = Timer.periodic(const Duration(milliseconds: 1200), (_) async {
-      if (!mounted) {
+    var consecutiveFailures = 0;
+
+    void scheduleNext(Duration delay) {
+      if (!mounted || _btwActiveBranchByKey[key] != branchId) {
         _stopBtwPoll(key);
         return;
       }
-      if (_btwPollInFlightKeys.contains(key)) return;
-      _btwPollInFlightKeys.add(key);
-      try {
-        final res = await ref.read(apiClientProvider).getBtwBranchMessages(nodeId, sid, branchId);
+      _btwPollTimersByKey[key] = Timer(delay, () async {
         if (!mounted || _btwActiveBranchByKey[key] != branchId) {
           _stopBtwPoll(key);
           return;
         }
-        final mapped = res.messages
-            .map(
-              (m) => BtwMessageItem(
-                role: m.role,
-                content: m.content,
-                thinking: m.thinking,
-                isStreaming: res.isRunning && m.role != 'user',
-              ),
-            )
-            .toList();
-        final hasExpectedReply = mapped.length >= minExpectedMessages &&
-            mapped.isNotEmpty &&
-            mapped.last.role == 'assistant' &&
-            mapped.last.content.trim().isNotEmpty;
-        final withinGrace = DateTime.now().difference(pollStartedAt) < const Duration(seconds: 6);
-        final shouldStop = !res.isRunning && (hasExpectedReply || !withinGrace);
-
-        setState(() {
-          if (mapped.isNotEmpty) {
-            _btwHistoryByKey[key] = mapped;
-          }
-          if (shouldStop) {
-            _btwBusyKeys.remove(key);
-          }
-        });
-        if (shouldStop) {
-          _stopBtwPoll(key);
-          unawaited(_loadBtwBranchesForSession(ref.read(hubControllerProvider), autoSelectLatest: false));
+        if (_btwPollInFlightKeys.contains(key)) {
+          scheduleNext(const Duration(milliseconds: 1200));
+          return;
         }
-      } catch (_) {
-      } finally {
-        _btwPollInFlightKeys.remove(key);
-      }
-    });
+        _btwPollInFlightKeys.add(key);
+        var shouldContinue = true;
+        var nextDelay = const Duration(milliseconds: 1200);
+        try {
+          final res = await ref.read(apiClientProvider).getBtwBranchMessages(nodeId, sid, branchId);
+          if (!mounted || _btwActiveBranchByKey[key] != branchId) {
+            _stopBtwPoll(key);
+            return;
+          }
+          consecutiveFailures = 0;
+          final mapped = res.messages
+              .map(
+                (m) => BtwMessageItem(
+                  role: m.role,
+                  content: m.content,
+                  thinking: m.thinking,
+                  isStreaming: res.isRunning && m.role != 'user',
+                ),
+              )
+              .toList();
+          final hasExpectedReply = mapped.length >= minExpectedMessages &&
+              mapped.isNotEmpty &&
+              mapped.last.role == 'assistant' &&
+              mapped.last.content.trim().isNotEmpty;
+          final withinGrace = DateTime.now().difference(pollStartedAt) < const Duration(seconds: 6);
+          final shouldStop = !res.isRunning && (hasExpectedReply || !withinGrace);
+
+          setState(() {
+            if (mapped.isNotEmpty) {
+              _btwHistoryByKey[key] = mapped;
+            }
+            if (shouldStop) {
+              _btwBusyKeys.remove(key);
+            }
+          });
+          if (shouldStop) {
+            shouldContinue = false;
+            _stopBtwPoll(key);
+            unawaited(_loadBtwBranchesForSession(ref.read(hubControllerProvider), autoSelectLatest: false));
+          }
+        } on ApiException catch (e) {
+          if (e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 404) {
+            shouldContinue = false;
+            _stopBtwPoll(key);
+            if (mounted) {
+              setState(() => _btwBusyKeys.remove(key));
+            }
+          } else {
+            consecutiveFailures += 1;
+            final backoffMs = (1200 * (1 << consecutiveFailures.clamp(0, 3))).clamp(1200, 9600);
+            nextDelay = Duration(milliseconds: backoffMs);
+          }
+        } catch (_) {
+          consecutiveFailures += 1;
+          final backoffMs = (1200 * (1 << consecutiveFailures.clamp(0, 3))).clamp(1200, 9600);
+          nextDelay = Duration(milliseconds: backoffMs);
+        } finally {
+          _btwPollInFlightKeys.remove(key);
+        }
+        if (shouldContinue && mounted && _btwActiveBranchByKey[key] == branchId) {
+          scheduleNext(nextDelay);
+        }
+      });
+    }
+
+    scheduleNext(const Duration(milliseconds: 1200));
   }
 
   Future<void> _stopBtwQuestion() async {
@@ -6815,6 +6860,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         truncated: data.truncated,
         size: data.size,
         mtime: data.mtime,
+        editable: data.editable,
+        sha256: data.sha256,
         canWrite: preview.canWrite,
         isEmbedded: true,
         isOfficePreview: preview.isOfficePreview,
@@ -6829,15 +6876,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 FileViewerSheet.isWindowsAbsolutePath(data.path))
             ? () => DesktopWindowService.instance.revealInExplorer(data.path)
             : null,
-        onSave: (preview.isOfficePreview ||
+        onSaveVersioned: (preview.isOfficePreview ||
                 (preview.pdfEmbedUrl != null && preview.pdfEmbedUrl!.isNotEmpty))
             ? null
-            : (newContent, expectedMtime) async {
+            : (newContent, expectedMtime, expectedSha256) async {
                 final result = await hubNotifier.saveFileContent(
                   data.rootId,
                   data.path,
                   newContent,
                   expectedMtime: expectedMtime,
+                  expectedSha256: expectedSha256,
+                  newline: data.newline,
+                  bom: data.bom,
                 );
                 if (mounted) {
                   setState(() {
@@ -6851,6 +6901,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         truncated: false,
                         size: result.size,
                         mtime: result.mtime,
+                        editable: data.editable,
+                        readonlyReason: data.readonlyReason,
+                        encoding: data.encoding,
+                        newline: data.newline,
+                        bom: data.bom,
+                        sha256: result.sha256,
                       ),
                       canWrite: preview.canWrite,
                       isOfficePreview: preview.isOfficePreview,

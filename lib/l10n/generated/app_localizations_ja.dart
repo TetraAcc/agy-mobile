@@ -4398,7 +4398,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get onboardingSettingsTitle => 'セットアップガイド';
 
   @override
-  String get onboardingSettingsSubtitle => 'Tailscale 接続・ノード連携・基本操作を再確認します';
+  String get onboardingSettingsSubtitle =>
+      '仮想LAN（Tailscale / ZeroTier）・ノード連携・基本操作を再確認します';
 
   @override
   String get onboardingSettingsAction => 'ガイドを開く';
@@ -4450,7 +4451,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get onboardingS1SingleDesc =>
-      '同じPCで Gateway とノードを起動し、Tailscale 経由で接続します。';
+      '同じPCで Gateway とノードを起動し、仮想LAN または同一LAN経由で接続します。';
 
   @override
   String get onboardingS1MultiTitle => '複数台を管理';
@@ -4520,7 +4521,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get onboardingPlanNetDesc =>
-      'Tailscale で接続します（http://<IP>:8768）。独自ドメインがある場合は、リバースプロキシ設定後にログイン画面の「ゲートウェイアドレスを設定」へ入力してください。（接続できない場合は 8768/8765 ポートのファイアウォール許可を確認）';
+      'Tailscale / ZeroTier / EasyTier 等の仮想LANで接続します（http://<IP>:8768、自前リレー Moon / DERP も可）。独自ドメインがある場合は、リバースプロキシ設定後にログイン画面の「ゲートウェイアドレスを設定」へ入力してください。（接続できない場合は 8768/8765 ポートのファイアウォール許可を確認）';
 
   @override
   String get onboardingPlanGwTitle => '2. 管理者作成と Gateway 起動';

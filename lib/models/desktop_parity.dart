@@ -186,6 +186,7 @@ class FileSaveResult {
   final int size;
   final int totalLines;
   final double mtime;
+  final String sha256;
 
   const FileSaveResult({
     this.ok = true,
@@ -195,6 +196,7 @@ class FileSaveResult {
     required this.size,
     required this.totalLines,
     required this.mtime,
+    this.sha256 = '',
   });
 
   factory FileSaveResult.fromJson(Map<String, dynamic> json) {
@@ -206,6 +208,7 @@ class FileSaveResult {
       size: (json['size'] as num?)?.toInt() ?? 0,
       totalLines: (json['total_lines'] as num?)?.toInt() ?? 0,
       mtime: (json['mtime'] as num?)?.toDouble() ?? 0.0,
+      sha256: json['sha256']?.toString() ?? '',
     );
   }
 }

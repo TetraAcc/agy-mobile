@@ -1481,6 +1481,9 @@ class ApiClient {
     required String path,
     required String content,
     double? expectedMtime,
+    String? expectedSha256,
+    String? newline,
+    bool? bom,
   }) async {
     return _exec(
       () => _dio.put<dynamic>(
@@ -1490,6 +1493,9 @@ class ApiClient {
           'path': path,
           'content': content,
           if (expectedMtime != null) 'expected_mtime': expectedMtime,
+          if (expectedSha256 != null && expectedSha256.isNotEmpty) 'expected_sha256': expectedSha256,
+          if (newline == 'lf' || newline == 'crlf') 'newline': newline,
+          if (bom != null) 'bom': bom,
         },
       ),
       (data) => FileSaveResult.fromJson(Map<String, dynamic>.from(data as Map)),

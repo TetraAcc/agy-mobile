@@ -77,6 +77,10 @@ jobs:
             echo "Release signing active with upload-keystore.jks ($(wc -c < android/app/upload-keystore.jks) bytes)"
             echo "signed=release" >> "$GITHUB_OUTPUT"
           else
+            if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+              echo "::error::Release signing secrets are required for tagged Android releases."
+              exit 1
+            fi
             echo "::warning::Release signing secrets not configured; falling back to debug signing."
             echo "signed=debug" >> "$GITHUB_OUTPUT"
           fi
@@ -106,10 +110,10 @@ jobs:
           mkdir -p dist/android
 
           cp "build/app/outputs/flutter-apk/app-release.apk" \
-            "dist/android/agy-remote-v${VERSION}-b${BUILD_NUMBER}.apk"
+            "dist/android/tetrasync-v${VERSION}-b${BUILD_NUMBER}.apk"
 
           cd dist/android
-          sha256sum *.apk > SHA256SUMS.txt
+          sha256sum *.apk > SHA256SUMS-android.txt
           ls -lh
 
       - name: Clean up signing files
@@ -120,7 +124,7 @@ jobs:
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: agy-remote-android-v${{ steps.version.outputs.app_version }}-b${{ steps.version.outputs.build_number }}
+          name: tetrasync-android-v${{ steps.version.outputs.app_version }}-b${{ steps.version.outputs.build_number }}
           path: dist/android/**
           retention-days: 30
 

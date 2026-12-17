@@ -7873,7 +7873,7 @@ abstract class AppLocalizations {
   /// No description provided for @onboardingSettingsSubtitle.
   ///
   /// In zh, this message translates to:
-  /// **'查看 Tailscale 组网、节点接入与核心功能说明'**
+  /// **'查看虚拟内网组网（Tailscale / ZeroTier 等）、节点接入与核心功能说明'**
   String get onboardingSettingsSubtitle;
 
   /// No description provided for @onboardingSettingsAction.
@@ -7975,7 +7975,7 @@ abstract class AppLocalizations {
   /// No description provided for @onboardingS1SingleDesc.
   ///
   /// In zh, this message translates to:
-  /// **'同一台电脑同时运行 Gateway 与节点，手机通过 Tailscale 直连。'**
+  /// **'同一台电脑同时运行 Gateway 与节点，通过虚拟内网或局域网直连。'**
   String get onboardingS1SingleDesc;
 
   /// No description provided for @onboardingS1MultiTitle.
@@ -8113,7 +8113,7 @@ abstract class AppLocalizations {
   /// No description provided for @onboardingPlanNetDesc.
   ///
   /// In zh, this message translates to:
-  /// **'Tailscale 同账号组网（http://<IP>:8768）；如有自有域名，配置反代后可在登录页展开「配置网关地址」填入。（如手机连不上请放行 8768/8765 端口）'**
+  /// **'使用 Tailscale / ZeroTier / EasyTier 等虚拟内网组网（http://<内网IP>:8768），进阶用户也可自建私有中继（Moon / DERP）；如有自有域名，配置反代后可在登录页展开「配置网关地址」填入。（如手机连不上请放行 8768/8765 端口）'**
   String get onboardingPlanNetDesc;
 
   /// No description provided for @onboardingPlanGwTitle.
