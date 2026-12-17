@@ -125,4 +125,24 @@ void main() {
     expect(items.first.path, r'C:\Users\demo\implementation_plan.md');
     expect(items.first.summary, 'Plan summary');
   });
+
+  test('AgentMessage.fromJson / toJson preserves external media attachments and classifies type', () {
+    final msg = AgentMessage.fromJson({
+      'step_index': 12,
+      'source': 'USER_EXPLICIT',
+      'msg_type': 'USER_INPUT',
+      'content': '看这张图',
+      'media': [
+        {'mime_type': 'image/png', 'uri': 'C:/brain/s1/.user_uploaded/pic.jpg', 'filename': 'pic.jpg'},
+        {'mime_type': 'audio/wav', 'uri': 'C:/brain/s1/.user_uploaded/voice.wav'},
+      ],
+    });
+    expect(msg.media.length, 2);
+    expect(msg.media[0].isImage, isTrue);
+    expect(msg.media[0].displayName, 'pic.jpg');
+    expect(msg.media[1].isAudio, isTrue);
+    expect(msg.media[1].displayName, 'voice.wav');
+    final dumped = msg.toJson();
+    expect((dumped['media'] as List).length, 2);
+  });
 }

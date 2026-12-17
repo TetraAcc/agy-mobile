@@ -235,6 +235,12 @@ class ToolCallItem(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
 
 
+class TranscriptMediaItem(BaseModel):
+    mime_type: str = ""
+    uri: str
+    filename: str = ""
+
+
 class TranscriptStep(BaseModel):
     step_index: int
     source: str
@@ -243,6 +249,7 @@ class TranscriptStep(BaseModel):
     content: str
     thinking: str = ""
     tool_calls: list[ToolCallItem] = Field(default_factory=list)
+    media: list[TranscriptMediaItem] = Field(default_factory=list)
     timestamp: str = ""
     model: str = ""
 
