@@ -22,6 +22,8 @@ from agy_hub.common.schemas import (
     ApprovalDecisionResponse,
     ArchivedSessionItem,
     ArchivedSessionsResponse,
+    BtwBranchListResponse,
+    BtwBranchMessagesResponse,
     BtwHistoryItem,
     BtwQuestionResponse,
     ContextWindowUsage,
@@ -56,6 +58,11 @@ from agy_hub.common.transcript import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class BtwBranchNotFoundError(Exception):
+    """Raised when a /btw side-question branch does not exist or belong to the parent session."""
+
 
 _SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
 _NON_PROJECT_DIRS = {
@@ -690,6 +697,9 @@ class BaseEngineProvider(ABC):
         finally:
             conn.close()
 
+    def _is_hidden_side_branch(self, session_id: str) -> bool:
+        return False
+
     def _build_session_metadata(
         self,
         row: tuple[Any, ...],
@@ -717,7 +727,8 @@ class BaseEngineProvider(ABC):
 
         raw_preview = str(preview or "").strip()
         if (
-            "汇报给主代理" in display_title
+            self._is_hidden_side_branch(cid_str)
+            or "汇报给主代理" in display_title
             or "[SIDE QUESTION (/btw)" in display_title
             or "[SIDE QUESTION (/btw)" in raw_preview
         ):
@@ -1711,6 +1722,8 @@ class BaseEngineProvider(ABC):
         *,
         model: str | None = None,
         history: list[BtwHistoryItem] | None = None,
+        branch_id: str | None = None,
+        async_mode: bool = False,
         timeout_seconds: float = 90.0,
     ) -> BtwQuestionResponse:
         """Run an isolated side question via a temporary fast session and purge it afterwards."""
@@ -1761,6 +1774,34 @@ class BaseEngineProvider(ABC):
                 await self.archive_session(temp_sid, purge_disk=True)
             except Exception as exc:
                 logger.debug("Failed to purge temporary /btw session %s: %s", temp_sid, exc)
+
+    async def list_btw_branches(self, session_id: str) -> BtwBranchListResponse:
+        return BtwBranchListResponse(supports_native_branches=False, branches=[])
+
+    async def get_btw_branch_messages(
+        self,
+        session_id: str,
+        branch_id: str,
+    ) -> BtwBranchMessagesResponse:
+        return BtwBranchMessagesResponse(
+            ok=False,
+            branch_id=branch_id,
+            message="当前节点不支持原生分支对话",
+        )
+
+    async def stop_btw_branch(
+        self,
+        session_id: str,
+        branch_id: str,
+    ) -> ActionAckResponse:
+        return ActionAckResponse(ok=False, message="当前节点不支持停止原生分支")
+
+    async def delete_btw_branch(
+        self,
+        session_id: str,
+        branch_id: str,
+    ) -> ActionAckResponse:
+        return ActionAckResponse(ok=False, message="当前节点不支持删除原生分支")
 
     _FILE_LINK_RE = re.compile(r"file:///[^\s\)\]>\"'`]+", re.IGNORECASE)
     _PATH_ARG_KEYS = (

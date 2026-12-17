@@ -11,12 +11,12 @@ void main() {
     username: 'tetra',
     displayName: 'Tetra',
     role: 'admin',
-    defaultNode: 'lab_pc',
+    defaultNode: 'node_c',
   );
   const nodes = [
     HostNode(id: 'windows', name: 'Windows PC', isOnline: true, engineAlive: true, canWrite: true),
-    HostNode(id: 'lab_pc', name: 'Lab PC', isOnline: true, engineAlive: true, canWrite: true),
-    HostNode(id: 'workstation_pc', name: 'Workstation PC', isOnline: false, engineAlive: false, canWrite: true),
+    HostNode(id: 'node_c', name: 'Lab PC', isOnline: true, engineAlive: true, canWrite: true),
+    HostNode(id: 'node_b', name: 'node_b PC', isOnline: false, engineAlive: false, canWrite: true),
   ];
 
   testWidgets('顶部横向药丸清爽展示节点名（无 Tooltip），支持展开列表与回调', (tester) async {
@@ -52,7 +52,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
 
     expect(find.text('Windows PC'), findsOneWidget);
-    expect(find.text('Workstation PC'), findsOneWidget);
+    expect(find.text('node_b PC'), findsOneWidget);
     expect(find.text('离线'), findsOneWidget);
 
     await tester.tap(find.text('Windows PC'));

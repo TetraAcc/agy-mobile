@@ -9,6 +9,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:xterm/xterm.dart';
 
 import '../../core/config/server_config.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/network/token_store.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/realtime/ws_connector.dart';
@@ -315,7 +316,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
   void didUpdateWidget(covariant TerminalPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.nodeId != widget.nodeId) {
-      _terminal.write('\r\n\x1b[90m--- 已切换节点至 ${widget.nodeName} ---\x1b[0m\r\n');
+      _terminal.write('\r\n\x1b[90m${context.l10n.wsTermSwitchedNode(widget.nodeName)}\x1b[0m\r\n');
       unawaited(_reconnect());
       if (widget.isActive) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -418,7 +419,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
             setState(() {
               _connecting = false;
               _connected = false;
-              _statusError = '终端连接异常: $err';
+              _statusError = context.l10n.wsTermConnError('$err');
             });
           } else {
             _connecting = false;
@@ -440,11 +441,11 @@ class _TerminalPanelState extends State<TerminalPanel> {
               _connecting = false;
               _connected = false;
               if (closeCode == 4403) {
-                _statusError = closeReason.isNotEmpty ? closeReason : '无权限访问远程终端（需管理员及写权限）';
+                _statusError = closeReason.isNotEmpty ? closeReason : context.l10n.wsTermNoPerm;
               } else if (closeCode == 4429) {
-                _statusError = '当前节点终端会话数已达上限';
+                _statusError = context.l10n.wsTermMaxSessions;
               } else if (closeCode == 4502) {
-                _statusError = '目标节点不可达，请确认 Node Agent 在线';
+                _statusError = context.l10n.wsTermNodeUnreachable;
               } else if (_statusError.isEmpty && closeReason.isNotEmpty) {
                 _statusError = closeReason;
               }
@@ -468,7 +469,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
         setState(() {
           _connecting = false;
           _connected = false;
-          _statusError = '无法连接终端: $e';
+          _statusError = context.l10n.wsTermConnectFailed('$e');
         });
       } else {
         _connecting = false;
@@ -487,7 +488,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
       setState(() {
         _connecting = false;
         _connected = false;
-        _statusError = '登录态已过期，请重新登录';
+        _statusError = context.l10n.wsTermSessionExpired;
       });
       _notifyConnectionChanged(false);
     }
@@ -543,7 +544,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
         }
       } else if (type == 'exit') {
         final code = decoded['code'] ?? 0;
-        _terminal.write('\r\n\x1b[90m[终端进程已退出，exit code: $code]\x1b[0m\r\n');
+        _terminal.write('\r\n\x1b[90m${context.l10n.wsTermExited('$code')}\x1b[0m\r\n');
         if (mounted) {
           setState(() {
             _connecting = false;
@@ -555,7 +556,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
         }
         _notifyConnectionChanged(false);
       } else if (type == 'error') {
-        final msg = decoded['message']?.toString() ?? '终端运行出错';
+        final msg = decoded['message']?.toString() ?? context.l10n.wsTermRunError;
         _terminal.write('\r\n\x1b[31m$msg\x1b[0m\r\n');
         if (mounted) {
           setState(() {
@@ -737,13 +738,13 @@ class _TerminalPanelState extends State<TerminalPanel> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: isDark ? const Color(0xFF181920) : Colors.white,
-        title: const Text('转发官方 OAuth 回调链接', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
+        title: Text(context.l10n.wsTermOauthCallbackTitle, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '在手机/平板浏览器完成 Google 登录后，页面跳转到 localhost 会提示无法访问。复制地址栏里的完整链接（http://localhost:...）粘贴到下方即可完成本机回调：',
+              context.l10n.wsTermOauthCallbackDesc,
               style: TextStyle(
                 fontSize: 12.5,
                 height: 1.45,
@@ -768,11 +769,11 @@ class _TerminalPanelState extends State<TerminalPanel> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
+            child: Text(context.l10n.commonCancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-            child: const Text('转发完成登录'),
+            child: Text(context.l10n.wsTermOauthCallbackSubmit),
           ),
         ],
       ),
@@ -785,7 +786,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
       if (!mounted) return;
       AppTopToast.show(
         context,
-        msg.isNotEmpty ? msg : (ok ? '回调已转发' : '回调转发失败'),
+        msg.isNotEmpty ? msg : (ok ? context.l10n.wsTermOauthForwarded : context.l10n.wsTermOauthForwardFailed),
         isError: !ok,
       );
       if (ok && !widget.isIdeEngine) {
@@ -808,7 +809,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
       if (!mounted) return;
       AppTopToast.show(
         context,
-        msg.isNotEmpty ? msg : (ok ? '已重启桌面端' : '重启失败'),
+        msg.isNotEmpty ? msg : (ok ? context.l10n.wsTermRestartedIde : context.l10n.wsTermRestartFailed),
         isError: !ok,
       );
       if (ok) {
@@ -835,7 +836,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
             Icon(Icons.switch_account_rounded, size: 14, color: primary),
             const SizedBox(width: 6),
             Text(
-              '官方切号：',
+              context.l10n.wsTermOauthBarLabel,
               style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: textSecondary),
             ),
             const SizedBox(width: 6),
@@ -860,7 +861,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               icon: const Icon(Icons.link_rounded, size: 13),
-              label: const Text('打开登录链接', style: TextStyle(fontSize: 11.5)),
+              label: Text(context.l10n.wsTermOauthOpenLink, style: const TextStyle(fontSize: 11.5)),
             ),
             if (widget.onRelayOAuthCallback != null) ...[
               const SizedBox(width: 6),
@@ -875,7 +876,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                 icon: _isRelayingCallback
                     ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.8))
                     : const Icon(Icons.send_rounded, size: 13),
-                label: const Text('2. 转发回调', style: TextStyle(fontSize: 11.5)),
+                label: Text(context.l10n.wsTermOauthStep2, style: const TextStyle(fontSize: 11.5)),
               ),
             ],
             const SizedBox(width: 6),
@@ -893,8 +894,8 @@ class _TerminalPanelState extends State<TerminalPanel> {
                   : Icon(widget.isIdeEngine ? Icons.restart_alt_rounded : Icons.check_circle_outline_rounded, size: 14),
               label: Text(
                 widget.isIdeEngine
-                    ? (_isRestartingEngine ? '正在重启 IDE...' : '3. 重启 IDE 并刷新')
-                    : '3. 刷新配额',
+                    ? (_isRestartingEngine ? context.l10n.wsTermOauthRestarting : context.l10n.wsTermOauthStep3Restart)
+                    : context.l10n.wsTermOauthStep3Refresh,
                 style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
               ),
             ),
@@ -953,7 +954,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
         _termController.clearSelection();
         HapticFeedback.lightImpact();
         if (mounted) {
-          AppTopToast.show(context, '已复制终端选中内容');
+          AppTopToast.show(context, context.l10n.wsTermCopiedSel);
         }
         return;
       }
@@ -962,7 +963,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
     final text = _extractBufferPlainText();
     if (text.isEmpty) {
       if (mounted) {
-        AppTopToast.show(context, '当前终端暂无可复制的输出', isError: true);
+        AppTopToast.show(context, context.l10n.wsTermNoOutput, isError: true);
       }
       return;
     }
@@ -1002,7 +1003,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '终端文本选择与复制',
+                          context.l10n.wsTermSelectTitle,
                           style: TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w600,
@@ -1017,11 +1018,11 @@ class _TerminalPanelState extends State<TerminalPanel> {
                             Navigator.of(ctx).pop();
                           }
                           if (mounted) {
-                            AppTopToast.show(context, '已复制终端全部输出');
+                            AppTopToast.show(context, context.l10n.wsTermCopiedAll);
                           }
                         },
                         icon: const Icon(Icons.copy_all_rounded, size: 16),
-                        label: const Text('复制全部'),
+                        label: Text(context.l10n.wsTermCopyAll),
                       ),
                       IconButton(
                         icon: Icon(Icons.close_rounded, size: 19, color: textSecondary),
@@ -1040,7 +1041,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '检测到链接（点击直接打开或复制）',
+                          context.l10n.wsTermLinksDetected,
                           style: TextStyle(fontSize: 11.5, color: textSecondary),
                         ),
                         const SizedBox(height: 6),
@@ -1083,7 +1084,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                                         if (mounted) {
                                           AppTopToast.show(
                                             context,
-                                            '已复制链接',
+                                            context.l10n.wsTermCopiedLink,
                                             duration: const Duration(milliseconds: 1500),
                                           );
                                         }
@@ -1113,7 +1114,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
                   child: Text(
-                    '长按下方任意文本即可原生拖选并局部复制：',
+                    context.l10n.wsTermLongPressHint,
                     style: TextStyle(fontSize: 11.5, color: textSecondary),
                   ),
                 ),
@@ -1195,8 +1196,8 @@ class _TerminalPanelState extends State<TerminalPanel> {
                     children: [
                       Text(
                         _shellName.isNotEmpty
-                            ? '${widget.nodeName} · $_shellName${_elevatedMode ? ' (管理员)' : ''}'
-                            : '${widget.nodeName} · 远程终端',
+                            ? '${widget.nodeName} · $_shellName${_elevatedMode ? context.l10n.wsTermHeaderAdmin : ''}'
+                            : context.l10n.wsTermHeaderTitle(widget.nodeName),
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,
@@ -1223,7 +1224,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                   Padding(
                     padding: const EdgeInsets.only(right: 4),
                     child: Tooltip(
-                      message: _elevatedMode ? '切回普通权限终端' : '切换为管理员权限终端',
+                      message: _elevatedMode ? context.l10n.wsTermSwitchNormalTip : context.l10n.wsTermSwitchAdminTip,
                       child: InkWell(
                         key: const ValueKey('terminal_elevated_toggle_btn'),
                         onTap: _toggleElevatedMode,
@@ -1254,7 +1255,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                               ),
                               const SizedBox(width: 4),
                               Text(
-                                _elevatedMode ? '管理员' : '普通',
+                                _elevatedMode ? context.l10n.wsTermModeAdmin : context.l10n.wsTermModeNormal,
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: _elevatedMode ? FontWeight.w600 : FontWeight.w500,
@@ -1273,7 +1274,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                   Padding(
                     padding: const EdgeInsets.only(right: 4),
                     child: Tooltip(
-                      message: '在终端打开当前会话的 agy 交互界面（可执行 /rewind）',
+                      message: context.l10n.wsTermAttachAgyTip,
                       child: FilledButton.tonalIcon(
                         onPressed: _attachCurrentAgyConversation,
                         style: FilledButton.styleFrom(
@@ -1282,25 +1283,25 @@ class _TerminalPanelState extends State<TerminalPanel> {
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
                         icon: const Icon(Icons.history_rounded, size: 13),
-                        label: const Text('接入当前会话', style: TextStyle(fontSize: 11)),
+                        label: Text(context.l10n.wsTermAttachAgy, style: const TextStyle(fontSize: 11)),
                       ),
                     ),
                   ),
                 IconButton(
                   key: const ValueKey('terminal_copy_btn'),
-                  tooltip: '复制选中 / 选择终端文本',
+                  tooltip: context.l10n.wsTermCopySelTip,
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.content_copy_rounded, size: 16),
                   onPressed: _handleCopyOrSelectText,
                 ),
                 IconButton(
-                  tooltip: '粘贴剪贴板',
+                  tooltip: context.l10n.wsTermPasteTip,
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.content_paste_rounded, size: 16),
                   onPressed: _connected ? _pasteFromClipboard : null,
                 ),
                 IconButton(
-                  tooltip: '清屏',
+                  tooltip: context.l10n.wsTermClearTip,
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.cleaning_services_outlined, size: 16),
                   onPressed: () {
@@ -1309,21 +1310,21 @@ class _TerminalPanelState extends State<TerminalPanel> {
                   },
                 ),
                 IconButton(
-                  tooltip: '重新连接终端',
+                  tooltip: context.l10n.wsTermReconnectTip,
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.refresh_rounded, size: 17),
                   onPressed: _reconnect,
                 ),
                 if (widget.onMinimize != null)
                   IconButton(
-                    tooltip: '收起终端（后台保持运行）',
+                    tooltip: context.l10n.wsTermMinimizeTip,
                     visualDensity: VisualDensity.compact,
                     icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
                     onPressed: widget.onMinimize,
                   ),
                 if (widget.onClose != null)
                   IconButton(
-                    tooltip: widget.onMinimize != null ? '结束终端会话' : '关闭终端',
+                    tooltip: widget.onMinimize != null ? context.l10n.wsTermKillTip : context.l10n.wsTermCloseTip,
                     visualDensity: VisualDensity.compact,
                     icon: Icon(
                       widget.onMinimize != null
@@ -1355,7 +1356,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      '当前为管理员 PowerShell（无 UAC 拦截），用完请切回普通模式',
+                      context.l10n.wsTermAdminBanner,
                       style: TextStyle(
                         fontSize: 11,
                         color: AppColors.statusAmber(isDark),
@@ -1367,7 +1368,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                   InkWell(
                     onTap: _toggleElevatedMode,
                     child: Text(
-                      '切回普通',
+                      context.l10n.wsTermBackToNormal,
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
@@ -1402,7 +1403,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
-                    child: const Text('重试', style: TextStyle(fontSize: 11.5)),
+                    child: Text(context.l10n.commonRetry, style: const TextStyle(fontSize: 11.5)),
                   ),
                 ],
               ),
@@ -1465,7 +1466,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
     return Row(
       children: [
         _modeToggleButton(
-          label: '全键盘',
+          label: context.l10n.wsTermFullKeyboard,
           icon: Icons.keyboard_alt_outlined,
           isExpanded: false,
           isDark: isDark,
@@ -1558,7 +1559,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
             Row(
               children: [
                 _modeToggleButton(
-                  label: '快捷栏',
+                  label: context.l10n.wsTermQuickBar,
                   icon: Icons.keyboard_hide_outlined,
                   isExpanded: true,
                   isDark: isDark,

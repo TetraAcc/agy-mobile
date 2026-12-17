@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../models/quote_item.dart';
+import '../l10n/l10n_ext.dart';
 import '../theme/app_colors.dart';
 import 'app_top_toast.dart';
 
@@ -75,7 +76,7 @@ class _SelectionQuoteAreaState extends State<SelectionQuoteArea> {
     );
     AppTopToast.show(
       context,
-      note.trim().isNotEmpty ? '已添加标注到输入框' : '已引用到输入框',
+      note.trim().isNotEmpty ? context.l10n.chatQuoteAddedNoteToast : context.l10n.chatQuoteAddedToast,
       duration: const Duration(milliseconds: 1400),
     );
   }
@@ -183,7 +184,7 @@ class _SelectionQuoteAreaState extends State<SelectionQuoteArea> {
                                 Icon(Icons.format_quote_rounded, size: 13.5, color: onPrimary),
                                 const SizedBox(width: 4),
                                 Text(
-                                  '引用',
+                                  context.l10n.chatQuoteAction,
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w700,
@@ -215,7 +216,7 @@ class _SelectionQuoteAreaState extends State<SelectionQuoteArea> {
                                 Icon(Icons.edit_note_rounded, size: 14, color: primary),
                                 const SizedBox(width: 3),
                                 Text(
-                                  '标注',
+                                  context.l10n.chatQuoteAnnotateAction,
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
@@ -235,14 +236,14 @@ class _SelectionQuoteAreaState extends State<SelectionQuoteArea> {
                             _removeFloatingBar();
                             AppTopToast.show(
                               context,
-                              '已复制选中内容',
+                              context.l10n.chatQuoteCopiedToast,
                               duration: const Duration(milliseconds: 1400),
                             );
                           },
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                             child: Text(
-                              '复制',
+                              context.l10n.commonCopy,
                               style: TextStyle(
                                 fontSize: 12,
                                 color: isDark
@@ -304,7 +305,7 @@ class _SelectionQuoteAreaState extends State<SelectionQuoteArea> {
           final customItems = <ContextMenuButtonItem>[
             if (widget.onAddQuote != null && currentText.isNotEmpty) ...[
               ContextMenuButtonItem(
-                label: '引用',
+                label: context.l10n.chatQuoteAction,
                 onPressed: () {
                   final snapshot = currentText;
                   selectableRegionState.hideToolbar();
@@ -314,7 +315,7 @@ class _SelectionQuoteAreaState extends State<SelectionQuoteArea> {
                 },
               ),
               ContextMenuButtonItem(
-                label: '标注',
+                label: context.l10n.chatQuoteAnnotateAction,
                 onPressed: () {
                   final snapshot = currentText;
                   selectableRegionState.hideToolbar();
@@ -374,7 +375,7 @@ Future<String?> showQuoteAnnotationDialog(
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                source.trim().isNotEmpty ? '添加标注 · $source' : '添加标注',
+                source.trim().isNotEmpty ? context.l10n.chatQuoteDialogTitleWithSource(source) : context.l10n.chatQuoteDialogTitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -422,7 +423,7 @@ Future<String?> showQuoteAnnotationDialog(
                 textInputAction: TextInputAction.done,
                 style: TextStyle(fontSize: 13.5, color: textPrimary),
                 decoration: InputDecoration(
-                  hintText: '写下针对这段内容的修改意见或追问（留空则按纯引用加入）...',
+                  hintText: context.l10n.chatQuoteDialogHint,
                   hintStyle: TextStyle(
                     fontSize: 12.5,
                     color: isDark
@@ -454,7 +455,7 @@ Future<String?> showQuoteAnnotationDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(null),
-            child: const Text('取消'),
+            child: Text(context.l10n.commonCancel),
           ),
           FilledButton(
             key: const ValueKey('quote_annotation_confirm_btn'),
@@ -463,7 +464,7 @@ Future<String?> showQuoteAnnotationDialog(
               foregroundColor: onPrimary,
             ),
             onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: const Text('加入引用栏'),
+            child: Text(context.l10n.chatQuoteDialogConfirm),
           ),
         ],
       );

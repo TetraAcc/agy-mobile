@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 
 class SlashCommandOption {
@@ -94,6 +95,24 @@ class SlashCommandPopup extends StatelessWidget {
     final skills = items.where((e) => e.isSkill).toList();
     final skillColor = AppColors.statusGreen(isDark);
 
+    final l10n = context.l10n;
+    String localizedTitle(SlashCommandOption item) => switch (item.command) {
+          '/grill-me' => l10n.chatSlashGrillTitle,
+          '/learn' => l10n.chatSlashLearnTitle,
+          '/plan' => l10n.chatSlashPlanTitle,
+          '/goal' => l10n.chatSlashGoalTitle,
+          '/review' => l10n.chatSlashReviewTitle,
+          _ => item.title,
+        };
+    String localizedDesc(SlashCommandOption item) => switch (item.command) {
+          '/grill-me' => l10n.chatSlashGrillDesc,
+          '/learn' => l10n.chatSlashLearnDesc,
+          '/plan' => l10n.chatSlashPlanDesc,
+          '/goal' => l10n.chatSlashGoalDesc,
+          '/review' => l10n.chatSlashReviewDesc,
+          _ => item.description,
+        };
+
     Widget buildItemRow(SlashCommandOption item) {
       final cmdColor = item.isSkill ? skillColor : primary;
       return InkWell(
@@ -122,7 +141,7 @@ class SlashCommandPopup extends StatelessWidget {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            item.title,
+                            localizedTitle(item),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -134,10 +153,10 @@ class SlashCommandPopup extends StatelessWidget {
                         ),
                       ],
                     ),
-                    if (item.description.isNotEmpty) ...[
+                    if (localizedDesc(item).isNotEmpty) ...[
                       const SizedBox(height: 1),
                       Text(
-                        item.description,
+                        localizedDesc(item),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 11, color: textSecondary),
@@ -189,7 +208,7 @@ class SlashCommandPopup extends StatelessWidget {
                 Icon(Icons.bolt_rounded, size: 13.5, color: primary),
                 const SizedBox(width: 5),
                 Text(
-                  '斜杠指令',
+                  context.l10n.chatSlashTitle,
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: textPrimary),
                 ),
                 const Spacer(),
@@ -219,7 +238,7 @@ class SlashCommandPopup extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (workflows.isNotEmpty) ...[
-                    if (skills.isNotEmpty) buildSectionHeader('工作流'),
+                    if (skills.isNotEmpty) buildSectionHeader(context.l10n.chatSlashWorkflows),
                     for (var i = 0; i < workflows.length; i++) ...[
                       if (i > 0) Divider(height: 1, color: hairline),
                       buildItemRow(workflows[i]),

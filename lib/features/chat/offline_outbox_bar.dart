@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/config/offline_outbox_store.dart';
+import '../../core/l10n/l10n_ext.dart';
 
 class OfflineOutboxBar extends StatefulWidget {
   final List<OfflineOutboxItem> items;
@@ -81,7 +82,7 @@ class _OfflineOutboxBarState extends State<OfflineOutboxBar> {
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Text(
-                      '等待重连 (${widget.items.length})',
+                      context.l10n.chatOutboxWaiting(widget.items.length),
                       style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: accent),
                     ),
                   ),
@@ -105,7 +106,7 @@ class _OfflineOutboxBarState extends State<OfflineOutboxBar> {
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
                     child: Text(
-                      widget.isFlushing ? '发送中' : '重试',
+                      widget.isFlushing ? context.l10n.chatOutboxSending : context.l10n.commonRetry,
                       style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: accent),
                     ),
                   ),
@@ -155,19 +156,19 @@ class _OfflineOutboxBarState extends State<OfflineOutboxBar> {
                         ),
                       ),
                       IconButton(
-                        tooltip: '立即重试',
+                        tooltip: context.l10n.chatOutboxRetryTooltip,
                         visualDensity: VisualDensity.compact,
                         icon: Icon(Icons.send_rounded, size: 15, color: accent),
                         onPressed: widget.isFlushing ? null : () => widget.onRetryItem(item.id),
                       ),
                       IconButton(
-                        tooltip: '编辑内容',
+                        tooltip: context.l10n.chatOutboxEditTooltip,
                         visualDensity: VisualDensity.compact,
                         icon: Icon(Icons.edit_outlined, size: 15, color: isDark ? Colors.white60 : Colors.black54),
                         onPressed: () => _showEditDialog(item),
                       ),
                       IconButton(
-                        tooltip: '撤回删除',
+                        tooltip: context.l10n.chatOutboxRemoveTooltip,
                         visualDensity: VisualDensity.compact,
                         icon: Icon(Icons.close_rounded, size: 15, color: isDark ? Colors.white54 : Colors.black45),
                         onPressed: () => widget.onDeleteItem(item.id),
@@ -185,7 +186,7 @@ class _OfflineOutboxBarState extends State<OfflineOutboxBar> {
                   onPressed: widget.onClearAll,
                   style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                   child: Text(
-                    '清空暂存',
+                    context.l10n.chatOutboxClear,
                     style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black54),
                   ),
                 ),
@@ -231,7 +232,7 @@ class _OfflineOutboxEditDialogState extends State<_OfflineOutboxEditDialog> {
     return AlertDialog(
       backgroundColor: widget.isDark ? const Color(0xFF222226) : Colors.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: const Text('编辑离线暂存指令', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+      title: Text(context.l10n.chatOutboxEditTitle, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
       content: SizedBox(
         width: 360,
         child: TextField(
@@ -251,14 +252,14 @@ class _OfflineOutboxEditDialogState extends State<_OfflineOutboxEditDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.commonCancel)),
         ElevatedButton(
           onPressed: () {
             final text = _ctrl.text.trim();
             if (text.isEmpty) return;
             Navigator.pop(context, text);
           },
-          child: const Text('保存'),
+          child: Text(context.l10n.commonSave),
         ),
       ],
     );

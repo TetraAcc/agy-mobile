@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/utils/file_utils.dart';
@@ -49,6 +50,49 @@ class ChangeReviewSheet extends StatefulWidget {
     required this.onSendPrompt,
     this.onAddQuote,
   });
+
+  static List<({String title, int added, int removed, String body})>
+      splitGitDiffSections(String diffText) {
+    if (diffText.trim().isEmpty) return const [];
+    final lines = diffText.split('\n');
+    final sections = <({String title, int added, int removed, String body})>[];
+    var currentTitle = 'Diff';
+    var added = 0;
+    var removed = 0;
+    var inHunk = false;
+    final buf = <String>[];
+
+    void flush() {
+      if (buf.isEmpty) return;
+      sections.add((
+        title: currentTitle,
+        added: added,
+        removed: removed,
+        body: buf.join('\n'),
+      ));
+      buf.clear();
+      added = 0;
+      removed = 0;
+      inHunk = false;
+    }
+
+    for (final line in lines) {
+      if (line.startsWith('diff --git ')) {
+        flush();
+        final m = RegExp(r'^diff --git a/.+? b/(.+)$').firstMatch(line);
+        currentTitle = m != null ? m.group(1)!.trim() : line.substring(11).trim();
+      } else if (line.startsWith('@@ ')) {
+        inHunk = true;
+      } else if (inHunk && line.startsWith('+')) {
+        added++;
+      } else if (inHunk && line.startsWith('-')) {
+        removed++;
+      }
+      buf.add(line);
+    }
+    flush();
+    return sections;
+  }
 
   static void show(
     BuildContext context, {
@@ -126,6 +170,9 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
   bool _loadingGitDiff = false;
   String? _gitError;
   bool _gitLoadedOnce = false;
+  final Set<int> _expandedGitFileIndices = {0};
+  final Set<String> _expandedFullDiffKeys = {};
+  static const int _maxCollapsedDiffLines = 300;
 
   @override
   void initState() {
@@ -242,7 +289,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
       if (!mounted) return;
       setState(() {
         _loadingSession = false;
-        _sessionError = '加载本会话修改失败: $e';
+        _sessionError = context.l10n.wsReviewLoadSessionFailed('$e');
       });
     }
   }
@@ -290,7 +337,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
       if (!mounted) return;
       setState(() {
         _loadingGitRepos = false;
-        _gitError = '扫描 Git 仓库失败: $e';
+        _gitError = context.l10n.wsReviewScanGitFailed('$e');
       });
     }
   }
@@ -303,6 +350,10 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
       _gitScope = scope;
       _loadingGitDiff = true;
       _gitError = null;
+      _expandedGitFileIndices
+        ..clear()
+        ..add(0);
+      _expandedFullDiffKeys.clear();
     });
     try {
       final data = await loader(repo.rootId, repo.subPath, scope);
@@ -315,7 +366,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
       if (!mounted) return;
       setState(() {
         _loadingGitDiff = false;
-        _gitError = '加载 Git Diff 失败: $e';
+        _gitError = context.l10n.wsReviewLoadGitFailed('$e');
       });
     }
   }
@@ -335,7 +386,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
               Icon(Icons.rate_review_outlined, color: primary, size: 20),
               const SizedBox(width: 8),
               Text(
-                '变更评审 (Diff)',
+                context.l10n.wsReviewTitle,
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
@@ -353,9 +404,9 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
         ],
         Row(
           children: [
-            _buildTabButton(0, '本会话修改 (${_sessionChanges.totalFiles})', isDark, primary),
+            _buildTabButton(0, context.l10n.wsReviewSessionTab(_sessionChanges.totalFiles), isDark, primary),
             const SizedBox(width: 8),
-            _buildTabButton(1, '工程 Git 变更', isDark, primary),
+            _buildTabButton(1, context.l10n.wsReviewGitTab, isDark, primary),
           ],
         ),
         const SizedBox(height: 10),
@@ -466,7 +517,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '范围:',
+                    context.l10n.wsReviewScopeLabel,
                     style: TextStyle(
                       fontSize: 11.5,
                       color: isDark ? Colors.white54 : Colors.black54,
@@ -475,7 +526,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                   const SizedBox(width: 6),
                   if (hasStep) ...[
                     _buildScopeChip(
-                      label: '单步 #${widget.initialStepIndex}',
+                      label: context.l10n.wsReviewScopeStep(widget.initialStepIndex!),
                       scopeValue: 'step',
                       isDark: isDark,
                       primary: primary,
@@ -485,7 +536,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                   ],
                   if (hasTurn) ...[
                     _buildScopeChip(
-                      label: '本轮修改',
+                      label: context.l10n.wsReviewScopeTurn,
                       scopeValue: 'turn',
                       isDark: isDark,
                       primary: primary,
@@ -494,7 +545,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                     const SizedBox(width: 6),
                   ],
                   _buildScopeChip(
-                    label: '最新修改',
+                    label: context.l10n.wsReviewScopeLatest,
                     scopeValue: 'latest_turn',
                     isDark: isDark,
                     primary: primary,
@@ -502,7 +553,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                   ),
                   const SizedBox(width: 6),
                   _buildScopeChip(
-                    label: '全部修改',
+                    label: context.l10n.wsReviewScopeAll,
                     scopeValue: 'all',
                     isDark: isDark,
                     primary: primary,
@@ -514,7 +565,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
           ),
           if (hasLoader)
             IconButton(
-              tooltip: '刷新修改记录',
+              tooltip: context.l10n.wsReviewRefreshTooltip,
               visualDensity: VisualDensity.compact,
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
@@ -565,12 +616,12 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                   Icon(Icons.fact_check_outlined, size: 46, color: isDark ? Colors.white24 : Colors.black26),
                   const SizedBox(height: 10),
                   Text(
-                    '当前范围暂无文件修改记录',
+                    context.l10n.wsReviewEmptyScope,
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: isDark ? Colors.white70 : Colors.black87),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '可切换上方「全部修改」或「Git 变更」查看完整历史',
+                    context.l10n.wsReviewEmptyScopeHint,
                     style: TextStyle(fontSize: 12, color: isDark ? Colors.white38 : Colors.black45),
                   ),
                 ],
@@ -614,7 +665,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
           child: Row(
             children: [
               Text(
-                '共 ${files.length} 个修改文件',
+                context.l10n.wsReviewTotalFiles(files.length),
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: isDark ? Colors.white70 : Colors.black87),
               ),
               const SizedBox(width: 8),
@@ -678,7 +729,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                                 ),
                                 const SizedBox(width: 6),
                                 Text(
-                                  '${f.editCount} 次修改',
+                                  context.l10n.wsReviewEditCount(f.editCount),
                                   style: TextStyle(fontSize: 10.5, color: isDark ? Colors.white38 : Colors.black45),
                                 ),
                               ],
@@ -758,7 +809,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                 ),
                 onPressed: () => setState(() => _selectedFilePath = null),
                 icon: const Icon(Icons.arrow_back_rounded, size: 16),
-                label: Text('全部文件 (${_sessionChanges.files.length})', style: const TextStyle(fontSize: 12)),
+                label: Text(context.l10n.wsReviewAllFilesChip(_sessionChanges.files.length), style: const TextStyle(fontSize: 12)),
               ),
               Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -767,9 +818,9 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                 children: [
                   if (!_inlineWordMode) _buildWrapToggleButton(isDark, primary, borderColor),
                   SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment<bool>(value: true, label: Text('句词对比', style: TextStyle(fontSize: 11.5))),
-                      ButtonSegment<bool>(value: false, label: Text('行级 Diff', style: TextStyle(fontSize: 11.5))),
+                    segments: [
+                      ButtonSegment<bool>(value: true, label: Text(context.l10n.wsReviewWordDiff, style: const TextStyle(fontSize: 11.5))),
+                      ButtonSegment<bool>(value: false, label: Text(context.l10n.wsReviewLineDiff, style: const TextStyle(fontSize: 11.5))),
                     ],
                     selected: {_inlineWordMode},
                     showSelectedIcon: false,
@@ -820,7 +871,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
               : (hunks.isEmpty
                   ? Center(
                       child: Text(
-                        '暂无该文件的具体改动详情',
+                        context.l10n.wsReviewNoFileDetail,
                         style: TextStyle(fontSize: 13, color: isDark ? Colors.white54 : Colors.black45),
                       ),
                     )
@@ -961,7 +1012,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
 
   Widget _buildWrapToggleButton(bool isDark, Color primary, Color borderColor) {
     return Tooltip(
-      message: _wrapDiffLines ? '当前自动换行（点击切换单行横滚）' : '当前单行横滚（点击切换自动换行）',
+      message: _wrapDiffLines ? context.l10n.wsReviewWrapTooltipOn : context.l10n.wsReviewWrapTooltipOff,
       child: InkWell(
         onTap: () => setState(() => _wrapDiffLines = !_wrapDiffLines),
         borderRadius: BorderRadius.circular(6),
@@ -986,7 +1037,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
               ),
               const SizedBox(width: 4),
               Text(
-                _wrapDiffLines ? '自动换行' : '单行横滚',
+                _wrapDiffLines ? context.l10n.wsReviewWrapLabel : context.l10n.wsReviewScrollLabel,
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: _wrapDiffLines ? FontWeight.w600 : FontWeight.w500,
@@ -1003,9 +1054,17 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
   Widget _buildUnifiedDiffLines(
     String diffText, {
     required bool isDark,
+    String? diffKey,
   }) {
-    final lines = diffText.isEmpty ? <String>[] : diffText.split('\n');
-    final lineWidgets = lines.map((line) {
+    final allLines = diffText.isEmpty ? <String>[] : diffText.split('\n');
+    final isFullExpanded =
+        diffKey == null || _expandedFullDiffKeys.contains(diffKey);
+    final isTruncated =
+        !isFullExpanded && allLines.length > _maxCollapsedDiffLines;
+    final lines = isTruncated
+        ? allLines.sublist(0, _maxCollapsedDiffLines)
+        : allLines;
+    final List<Widget> lineWidgets = lines.map<Widget>((line) {
       Color? bgColor;
       var textColor = isDark ? const Color(0xFFE4E4E7) : const Color(0xFF222226);
       var fontWeight = FontWeight.normal;
@@ -1043,6 +1102,20 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
         ),
       );
     }).toList();
+
+    if (isTruncated) {
+      final remaining = allLines.length - _maxCollapsedDiffLines;
+      lineWidgets.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: TextButton.icon(
+            onPressed: () => setState(() => _expandedFullDiffKeys.add(diffKey)),
+            icon: const Icon(Icons.unfold_more_rounded, size: 16),
+            label: Text(context.l10n.wsReviewExpandDiff(remaining, allLines.length)),
+          ),
+        ),
+      );
+    }
 
     if (_wrapDiffLines) {
       return Column(
@@ -1082,12 +1155,12 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
             Icon(Icons.source_outlined, size: 46, color: isDark ? Colors.white24 : Colors.black26),
             const SizedBox(height: 10),
             Text(
-              '当前节点未扫描到 Git 仓库',
+              context.l10n.wsReviewNoGitRepo,
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: isDark ? Colors.white70 : Colors.black87),
             ),
             const SizedBox(height: 4),
             Text(
-              '普通文稿/小说项目可直接在「本会话修改」查看逐句 Diff',
+              context.l10n.wsReviewNoGitRepoHint,
               style: TextStyle(fontSize: 12, color: isDark ? Colors.white38 : Colors.black45),
             ),
           ],
@@ -1154,9 +1227,9 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                 children: [
                   _buildWrapToggleButton(isDark, primary, borderColor),
                   SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment<String>(value: 'uncommitted', label: Text('未提交', style: TextStyle(fontSize: 11.5))),
-                      ButtonSegment<String>(value: 'head', label: Text('最近提交', style: TextStyle(fontSize: 11.5))),
+                    segments: [
+                      ButtonSegment<String>(value: 'uncommitted', label: Text(context.l10n.wsReviewGitUncommitted, style: const TextStyle(fontSize: 11.5))),
+                      ButtonSegment<String>(value: 'head', label: Text(context.l10n.wsReviewGitHead, style: const TextStyle(fontSize: 11.5))),
                     ],
                     selected: {_gitScope},
                     showSelectedIcon: false,
@@ -1217,40 +1290,155 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                               const SizedBox(height: 8),
                               Text(
                                 diffText == 'No commits yet'
-                                    ? '该 Git 仓库尚无任何提交记录'
-                                    : (statusLines.isEmpty ? '工作区干净 (Clean)' : '当前仅有未跟踪文件'),
+                                    ? context.l10n.wsReviewGitNoCommits
+                                    : (statusLines.isEmpty ? context.l10n.wsReviewGitClean : context.l10n.wsReviewGitUntrackedOnly),
                                 style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white70 : Colors.black87),
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                '可切换右上角「最近提交」查看上次 commit，划选任意 Diff 文字即可引用或标注',
+                                context.l10n.wsReviewGitHint,
                                 style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white38 : Colors.black45),
                               ),
                             ],
                           ),
                         )
-                      : Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF090D16) : const Color(0xFFF8F8F9),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: borderColor),
-                          ),
-                          child: SingleChildScrollView(
-                            child: SelectionQuoteArea(
-                              sourceLabel: 'Git Diff · ${_selectedRepo?.name ?? '仓库'}',
-                              isDark: isDark,
-                              onAddQuote: widget.onAddQuote,
-                              child: _buildUnifiedDiffLines(
-                                diffText,
-                                isDark: isDark,
-                              ),
-                            ),
-                          ),
+                      : _buildGitDiffBody(
+                          diffText,
+                          isDark: isDark,
+                          borderColor: borderColor,
                         ),
         ),
       ],
+    );
+  }
+
+  Widget _buildGitDiffBody(
+    String diffText, {
+    required bool isDark,
+    required Color borderColor,
+  }) {
+    final sections = ChangeReviewSheet.splitGitDiffSections(diffText);
+    if (sections.length <= 1) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF090D16) : const Color(0xFFF8F8F9),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: borderColor),
+        ),
+        child: SingleChildScrollView(
+          child: SelectionQuoteArea(
+            sourceLabel: context.l10n.wsReviewGitSource(_selectedRepo?.name ?? ''),
+            isDark: isDark,
+            onAddQuote: widget.onAddQuote,
+            child: _buildUnifiedDiffLines(
+              diffText,
+              isDark: isDark,
+              diffKey: 'git-single:${_selectedRepo?.id ?? ''}:$_gitScope',
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      itemCount: sections.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (ctx, idx) {
+        final sec = sections[idx];
+        final isExpanded = _expandedGitFileIndices.contains(idx);
+        return Container(
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF090D16) : const Color(0xFFF8F8F9),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: borderColor),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () {
+                  setState(() {
+                    if (isExpanded) {
+                      _expandedGitFileIndices.remove(idx);
+                    } else {
+                      _expandedGitFileIndices.add(idx);
+                    }
+                  });
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  child: Row(
+                    children: [
+                      Icon(
+                        isExpanded
+                            ? Icons.keyboard_arrow_down_rounded
+                            : Icons.keyboard_arrow_right_rounded,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          sec.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontFamily: AppFonts.codeFontFamily,
+                            fontFamilyFallback: AppFonts.codeFallbacks,
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? Colors.white : Colors.black87,
+                          ),
+                        ),
+                      ),
+                      if (sec.added > 0) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          '+${sec.added}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF4ADE80),
+                          ),
+                        ),
+                      ],
+                      if (sec.removed > 0) ...[
+                        const SizedBox(width: 4),
+                        Text(
+                          '-${sec.removed}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFFF87171),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              if (isExpanded)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                  child: SelectionQuoteArea(
+                    sourceLabel: 'Git Diff · ${sec.title}',
+                    isDark: isDark,
+                    onAddQuote: widget.onAddQuote,
+                    child: _buildUnifiedDiffLines(
+                      sec.body,
+                      isDark: isDark,
+                      diffKey: 'git-$idx:${sec.title}',
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

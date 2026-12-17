@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../models/quote_item.dart';
 
@@ -54,7 +55,7 @@ class QuoteDraftBar extends StatelessWidget {
               Icon(Icons.format_quote_rounded, size: 15, color: primary),
               const SizedBox(width: 5),
               Text(
-                '已引用 / 标注 (${items.length})',
+                context.l10n.chatQuoteHeader(items.length),
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -68,7 +69,7 @@ class QuoteDraftBar extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   child: Text(
-                    '清空全部',
+                    context.l10n.chatQuoteClearAll,
                     style: TextStyle(fontSize: 11.5, color: textTertiary),
                   ),
                 ),
@@ -155,7 +156,7 @@ class QuoteDraftBar extends StatelessWidget {
                               if (item.hasNote) ...[
                                 const SizedBox(height: 3),
                                 Text(
-                                  '批注：${item.note.trim()}',
+                                  context.l10n.chatQuoteNotePrefix(item.note.trim()),
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -169,7 +170,7 @@ class QuoteDraftBar extends StatelessWidget {
                           ),
                         ),
                         IconButton(
-                          tooltip: '移除引用',
+                          tooltip: context.l10n.chatQuoteRemoveTooltip,
                           visualDensity: VisualDensity.compact,
                           constraints: const BoxConstraints(
                             minWidth: 26,

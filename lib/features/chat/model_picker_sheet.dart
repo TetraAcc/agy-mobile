@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/config/responsive_layout.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../models/models.dart';
 import 'model_brand_icon.dart';
@@ -49,7 +50,7 @@ class ModelPickerSheet extends StatefulWidget {
   final String activeModel;
   final String pendingModel;
   final ValueChanged<String?> onSelectModel;
-  final String sheetTitle;
+  final String? sheetTitle;
   final String? subtitleOverride;
   final bool allowKeepCurrent;
   final String? selectedMode;
@@ -64,7 +65,7 @@ class ModelPickerSheet extends StatefulWidget {
     required this.activeModel,
     required this.pendingModel,
     required this.onSelectModel,
-    this.sheetTitle = '切换当前会话模型',
+    this.sheetTitle,
     this.subtitleOverride,
     this.allowKeepCurrent = true,
     this.selectedMode,
@@ -80,7 +81,7 @@ class ModelPickerSheet extends StatefulWidget {
     required String activeModel,
     required String pendingModel,
     required ValueChanged<String?> onSelectModel,
-    String sheetTitle = '切换当前会话模型',
+    String? sheetTitle,
     String? subtitleOverride,
     bool allowKeepCurrent = true,
   }) {
@@ -172,7 +173,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
         map[family] = <_ModelVariantEntry>[];
       }
       map[family]!.add(_ModelVariantEntry(
-        variantLabel: variant.isNotEmpty ? variant : '默认',
+        variantLabel: variant.isNotEmpty ? variant : context.l10n.chatModelVariantDefault,
         option: opt,
       ));
     }
@@ -271,7 +272,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
 
     final activeDisplay = widget.activeModel.isNotEmpty
         ? formatModelDisplayName(widget.activeModel, widget.models)
-        : '跟随默认模型';
+        : context.l10n.chatModelFollowDefault;
     final selectedId = widget.pendingModel.isNotEmpty ? widget.pendingModel : widget.activeModel;
     final hasPendingSwitch =
         widget.pendingModel.isNotEmpty && widget.pendingModel != widget.activeModel;
@@ -318,7 +319,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                widget.sheetTitle,
+                                widget.sheetTitle ?? context.l10n.chatModelPickerTitle,
                                 style: TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w700,
@@ -327,7 +328,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                widget.subtitleOverride ?? '当前：$activeDisplay · 点击系列选思考强度',
+                                widget.subtitleOverride ?? context.l10n.chatModelPickerSubtitle(activeDisplay),
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   color: isDark ? Colors.white54 : Colors.black54,
@@ -341,7 +342,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                         TextButton.icon(
                           onPressed: _openCustomModelDialog,
                           icon: const Icon(Icons.edit_rounded, size: 14),
-                          label: const Text('自定义', style: TextStyle(fontSize: 12)),
+                          label: Text(context.l10n.chatModelCustomBtn, style: const TextStyle(fontSize: 12)),
                           style: TextButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             minimumSize: Size.zero,
@@ -364,7 +365,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                       ),
                       decoration: InputDecoration(
                         isDense: true,
-                        hintText: '搜索模型（如 neon / claude / orchestrator）...',
+                        hintText: context.l10n.chatModelSearchHint,
                         hintStyle: TextStyle(
                           fontSize: 13,
                           color: isDark ? Colors.white38 : Colors.black38,
@@ -423,7 +424,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  '取消待切换，恢复沿用 $activeDisplay',
+                                  context.l10n.chatModelRevertToast(activeDisplay),
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
@@ -444,8 +445,8 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                             padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
                             child: Text(
                               widget.models.isEmpty && query.isEmpty
-                                  ? '正在加载当前节点可用模型，请稍后重试或点击右上角「自定义」输入模型 ID'
-                                  : '未找到匹配的模型，可点击右上角「自定义」直接输入模型 ID',
+                                  ? context.l10n.chatModelEmptyLoading
+                                  : context.l10n.chatModelEmptyNoMatch,
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 12.5,
@@ -594,8 +595,8 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                             ),
                             child: Text(
                               currentVariant?.option.id == selectedVariant.option.id
-                                  ? (isSingle ? '当前' : '当前·${selectedVariant.variantLabel}')
-                                  : (isSingle ? '待切换' : '切→${selectedVariant.variantLabel}'),
+                                  ? (isSingle ? context.l10n.chatModelBadgeCurrent : context.l10n.chatModelBadgeCurrentVariant(selectedVariant.variantLabel))
+                                  : (isSingle ? context.l10n.chatModelBadgePending : context.l10n.chatModelBadgePendingVariant(selectedVariant.variantLabel)),
                               style: TextStyle(
                                 fontSize: 9.5,
                                 fontWeight: FontWeight.w600,
@@ -734,17 +735,17 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
     final effortAccent = isDark ? const Color(0xFFA78BFA) : const Color(0xFF7C3AED);
     final effortFg = isDark ? const Color(0xFFC4B5FD) : const Color(0xFF6D28D9);
 
-    const modes = [
-      ('auto', '自动'),
-      ('accept-edits', '接受编辑'),
-      ('plan', '规划模式'),
+    final modes = [
+      ('auto', context.l10n.chatModelModeAuto),
+      ('accept-edits', context.l10n.chatModelModeAcceptEdits),
+      ('plan', context.l10n.chatModelModePlan),
     ];
-    const efforts = [
-      ('default', '默认'),
-      ('low', '低'),
-      ('medium', '中'),
-      ('high', '高'),
-      ('max', '最高'),
+    final efforts = [
+      ('default', context.l10n.chatModelVariantDefault),
+      ('low', context.l10n.chatModelEffortLow),
+      ('medium', context.l10n.chatModelEffortMedium),
+      ('high', context.l10n.chatModelEffortHigh),
+      ('max', context.l10n.chatModelEffortMax),
     ];
 
     Widget buildSegmented({
@@ -807,8 +808,8 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('执行模式', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textPrimary)),
-                Text('对下条消息生效', style: TextStyle(fontSize: 11, color: textSecondary)),
+                Text(context.l10n.chatModelExecModeTitle, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textPrimary)),
+                Text(context.l10n.chatModelExecModeHint, style: TextStyle(fontSize: 11, color: textSecondary)),
               ],
             ),
             const SizedBox(height: 6),
@@ -826,11 +827,11 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  '思考强度（含 Orchestrator）',
+                  context.l10n.chatModelEffortTitle,
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textPrimary),
                 ),
                 Text(
-                  '当前：${formatEffortShortLabel(widget.selectedEffort ?? 'default')}',
+                  context.l10n.chatModelEffortCurrent(formatEffortShortLabel(widget.selectedEffort ?? 'default')),
                   style: TextStyle(fontSize: 11, color: effortFg),
                 ),
               ],
@@ -884,13 +885,13 @@ class _CustomModelIdDialogState extends State<_CustomModelIdDialog> {
     return AlertDialog(
       backgroundColor: isDark ? AppColors.darkCard : Colors.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      title: const Text('输入自定义模型 ID', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+      title: Text(context.l10n.chatModelCustomDialogTitle, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
       content: TextField(
         controller: _controller,
         autofocus: true,
         style: const TextStyle(fontSize: 13.5, fontFamily: 'monospace'),
-        decoration: const InputDecoration(
-          hintText: '如 gemini-4-neon-high 或 claude-sonnet-5-5-medium',
+        decoration: InputDecoration(
+          hintText: context.l10n.chatModelCustomDialogHint,
           isDense: true,
         ),
         onSubmitted: (v) {
@@ -900,14 +901,14 @@ class _CustomModelIdDialogState extends State<_CustomModelIdDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(context.l10n.commonCancel),
         ),
         FilledButton(
           onPressed: () {
             final text = _controller.text.trim();
             if (text.isNotEmpty) Navigator.of(context).pop(text);
           },
-          child: const Text('应用'),
+          child: Text(context.l10n.chatModelCustomApply),
         ),
       ],
     );

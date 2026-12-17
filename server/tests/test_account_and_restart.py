@@ -379,7 +379,7 @@ async def test_start_switch_ignores_transient_not_signed_in_flash_and_logs_out(
             async def _delayed_redraw():
                 await asyncio.sleep(0.15)
                 if not self._closed:
-                    on_output("\nAntigravity CLI 1.5.26\ndemo@example.com\n>\n? for shortcuts\n")
+                    on_output("\nAntigravity CLI 1.5.26\nlimember_b417@gmail.com\n>\n? for shortcuts\n")
 
             loop.create_task(_delayed_redraw())
 
@@ -580,7 +580,7 @@ def test_win_tray_resolve_bind_host_fallback(monkeypatch) -> None:
             raise OSError(10049, "The requested address is not valid in its context")
 
     monkeypatch.setattr(win_tray.socket, "socket", lambda *a, **kw: _FailSock())
-    assert win_tray._resolve_bind_host("100.64.0.10") == "0.0.0.0"
+    assert win_tray._resolve_bind_host("100.82.7.111") == "0.0.0.0"
     assert win_tray._resolve_bind_host("127.0.0.1") == "127.0.0.1"
     # Unmocked check doesn't crash on loopback
     monkeypatch.undo()

@@ -32,7 +32,11 @@ from agy_hub.agent.config import (
 )
 from agy_hub.agent.message_queue import SessionMessageQueueManager
 from agy_hub.agent.power import NodePowerManager
-from agy_hub.agent.providers.base import BaseEngineProvider, InvalidSessionIdError
+from agy_hub.agent.providers.base import (
+    BaseEngineProvider,
+    BtwBranchNotFoundError,
+    InvalidSessionIdError,
+)
 from agy_hub.agent.providers.deck import CliEngineProvider
 from agy_hub.agent.providers.windows import IdeEngineProvider
 from agy_hub.agent.terminal import PtySession, TerminalManager, TerminalUnavailableError, is_windows_process_elevated
@@ -58,6 +62,8 @@ from agy_hub.common.schemas import (
     AutomationLogsResponse,
     AutomationToggleRequest,
     AutomationUpsertRequest,
+    BtwBranchListResponse,
+    BtwBranchMessagesResponse,
     BtwQuestionRequest,
     BtwQuestionResponse,
     CreateSessionRequest,
@@ -546,12 +552,93 @@ def create_agent_app(
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         else:
             clean_sid = "_none"
-        return await engine_provider.ask_btw(
-            clean_sid,
-            payload.question,
-            model=payload.model,
-            history=payload.history,
-        )
+        btw_kwargs: dict[str, Any] = {
+            "model": payload.model,
+            "history": payload.history,
+        }
+        if payload.branch_id:
+            btw_kwargs["branch_id"] = payload.branch_id
+        if payload.async_mode:
+            btw_kwargs["async_mode"] = True
+        try:
+            return await engine_provider.ask_btw(
+                clean_sid,
+                payload.question,
+                **btw_kwargs,
+            )
+        except BtwBranchNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    @app.get("/agent/sessions/{sid}/btw/branches", response_model=BtwBranchListResponse)
+    async def list_btw_branches(
+        sid: str,
+        _caller: GatewayCaller = Depends(require_gateway_signature),
+    ) -> BtwBranchListResponse:
+        clean_sid = (sid or "").strip()
+        if not clean_sid or clean_sid == "_none":
+            return BtwBranchListResponse(supports_native_branches=False, branches=[])
+        try:
+            clean_sid = engine_provider.validate_session_id(clean_sid)
+        except InvalidSessionIdError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return await engine_provider.list_btw_branches(clean_sid)
+
+    @app.get(
+        "/agent/sessions/{sid}/btw/branches/{branch_id}/messages",
+        response_model=BtwBranchMessagesResponse,
+    )
+    async def get_btw_branch_messages(
+        sid: str,
+        branch_id: str,
+        _caller: GatewayCaller = Depends(require_gateway_signature),
+    ) -> BtwBranchMessagesResponse:
+        try:
+            clean_sid = engine_provider.validate_session_id(sid)
+            clean_bid = engine_provider.validate_session_id(branch_id)
+        except InvalidSessionIdError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        try:
+            return await engine_provider.get_btw_branch_messages(clean_sid, clean_bid)
+        except BtwBranchNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    @app.post(
+        "/agent/sessions/{sid}/btw/branches/{branch_id}/stop",
+        response_model=ActionAckResponse,
+    )
+    async def stop_btw_branch(
+        sid: str,
+        branch_id: str,
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> ActionAckResponse:
+        try:
+            clean_sid = engine_provider.validate_session_id(sid)
+            clean_bid = engine_provider.validate_session_id(branch_id)
+        except InvalidSessionIdError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        try:
+            return await engine_provider.stop_btw_branch(clean_sid, clean_bid)
+        except BtwBranchNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    @app.delete(
+        "/agent/sessions/{sid}/btw/branches/{branch_id}",
+        response_model=ActionAckResponse,
+    )
+    async def delete_btw_branch(
+        sid: str,
+        branch_id: str,
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> ActionAckResponse:
+        try:
+            clean_sid = engine_provider.validate_session_id(sid)
+            clean_bid = engine_provider.validate_session_id(branch_id)
+        except InvalidSessionIdError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        try:
+            return await engine_provider.delete_btw_branch(clean_sid, clean_bid)
+        except BtwBranchNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
     @app.get("/agent/sessions/{sid}/approvals", response_model=PendingApprovalsResponse)
     async def get_session_approvals(

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/responsive_layout.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../core/widgets/resizable_pill_handle.dart';
 import '../../models/models.dart';
@@ -149,6 +150,17 @@ class SplitWorkspaceController extends Notifier<SplitWorkspaceState> {
     );
   }
 
+  /// Closes the secondary pane if it is currently viewing [sessionId]
+  /// (or has [sessionId] pending as its target).
+  bool closeIfSecondaryMatches(String sessionId) {
+    if (sessionId.isEmpty || !state.isOpen) return false;
+    final matchesSecondary = state.secondarySessionId == sessionId;
+    final matchesPending = state.pendingTargetSessionId == sessionId;
+    if (!matchesSecondary && !matchesPending) return false;
+    closeSplit();
+    return true;
+  }
+
   void toggleSplit() {
     if (state.isOpen) {
       closeSplit();
@@ -280,12 +292,12 @@ class SplitWorkspaceHost extends ConsumerWidget {
           axis: Axis.vertical,
           isDark: isDark,
           hitThickness: dividerWidth,
-          tooltip: '拖动调节分屏比例，双击恢复 50:50 等分',
+          tooltip: context.l10n.splitResizeTip,
           onDoubleTap: () {
             splitNotifier.setSplitRatio(0.5);
             AppTopToast.show(
               ctx,
-              '分屏比例已复位 50:50',
+              context.l10n.splitResetToast,
               duration: const Duration(milliseconds: 1400),
             );
           },

@@ -44,6 +44,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1992,6 +1993,42 @@ void main() {
     expect(downloadCount, 1);
   });
 
+  testWidgets('FileViewerSheet 支持在文件夹中显示(定位文件)按钮与绝对路径判定', (tester) async {
+    expect(FileViewerSheet.isWindowsAbsolutePath(r'D:\Projects\a.txt'), isTrue);
+    expect(FileViewerSheet.isWindowsAbsolutePath('C:/Users/demo/b.pdf'), isTrue);
+    expect(FileViewerSheet.isWindowsAbsolutePath('docs/guide.md'), isFalse);
+
+    var revealCount = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 520,
+            height: 640,
+            child: FileViewerSheet(
+              rootId: 'scratch',
+              name: 'guide.md',
+              path: 'docs/guide.md',
+              content: 'hello',
+              totalLines: 1,
+              truncated: false,
+              size: 5,
+              isEmbedded: true,
+              onDownload: () {},
+              onRevealInExplorer: () => revealCount++,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('在文件夹中显示'), findsOneWidget);
+    await tester.tap(find.byTooltip('在文件夹中显示'));
+    await tester.pump();
+    expect(revealCount, 1);
+  });
+
   testWidgets('MessageCard 对话文件卡片优先触发智能预览并保留独立下载按钮，二进制包直接下载', (tester) async {
     String? openedPath;
     String? downloadedPath;
@@ -2566,7 +2603,7 @@ void main() {
       'queued_messages': 0,
       'pending_approvals': 0,
       'remaining_seconds': 42,
-      'armed_by': 'alice',
+      'armed_by': 'member_b',
     });
     expect(parsed.actionLabel, '睡眠');
     expect(parsed.isCountdown, isTrue);
@@ -2633,7 +2670,7 @@ void main() {
             height: 800,
             child: QuotaDrawer(
               nodes: const [
-                HostNode(id: 'win', name: 'Workstation PC', isOnline: true, engineAlive: true, canWrite: true, canDelete: true),
+                HostNode(id: 'win', name: 'node_b PC', isOnline: true, engineAlive: true, canWrite: true, canDelete: true),
               ],
               selectedNode: 'win',
               onSwitchNode: (_) {},
@@ -3802,6 +3839,30 @@ void main() {
     expect(find.textContaining('return const Scaffold();'), findsOneWidget);
   });
 
+  test('ChangeReviewSheet.splitGitDiffSections 正确拆分多文件 Diff 并统计增删行', () {
+    const raw = '''diff --git a/lib/a.dart b/lib/a.dart
+--- a/lib/a.dart
++++ b/lib/a.dart
+@@ -1,2 +1,4 @@
++final a = 1;
++++count;
+--- sql comment
+-final oldA = 0;
+diff --git a/lib/b.dart b/lib/b.dart
+--- a/lib/b.dart
++++ b/lib/b.dart
+@@ -1 +1,2 @@
++final b = 2;''';
+    final sections = ChangeReviewSheet.splitGitDiffSections(raw);
+    expect(sections.length, 2);
+    expect(sections[0].title, 'lib/a.dart');
+    expect(sections[0].added, 2);
+    expect(sections[0].removed, 2);
+    expect(sections[1].title, 'lib/b.dart');
+    expect(sections[1].added, 1);
+    expect(sections[1].removed, 0);
+  });
+
   testWidgets('SessionArtifactsSheet 展示交付物类型徽章与摘要', (tester) async {
     const items = [
       SessionArtifactItem(
@@ -3978,6 +4039,58 @@ void main() {
     await tester.tap(find.text('清空'));
     await tester.pumpAndSettle();
     expect(find.text('顺便问一句 (/btw)'), findsOneWidget);
+  });
+
+  testWidgets('BtwPanel 支持原生分支切换、新建/删除与停止生成按钮', (tester) async {
+    var stopped = false;
+    var createdNew = false;
+    String? deletedId;
+    String? selectedId;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: BtwPanel(
+            isDark: true,
+            canWrite: true,
+            isBusy: true,
+            supportsNativeBranches: true,
+            activeBranchId: 'b1',
+            branches: const [
+              BtwBranchItem(branchId: 'b1', title: '分支一：排查报错'),
+              BtwBranchItem(branchId: 'b2', title: '分支二：重构方案'),
+            ],
+            items: const [
+              BtwMessageItem(role: 'user', content: '为什么报错？'),
+              BtwMessageItem(
+                role: 'assistant',
+                content: '正在分析...',
+                thinking: '查看调用栈',
+                isStreaming: true,
+              ),
+            ],
+            onSendQuestion: (_) async {},
+            onClear: () {},
+            onStop: () => stopped = true,
+            onNewBranch: () => createdNew = true,
+            onSelectBranch: (id) => selectedId = id,
+            onDeleteBranch: (id) => deletedId = id,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('分支一：排查报错'), findsOneWidget);
+    expect(find.text('思考过程'), findsOneWidget);
+    expect(find.byKey(const ValueKey('btw_panel_stop_btn')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('btw_panel_stop_btn')));
+    expect(stopped, isTrue);
+    expect(createdNew, isFalse);
+    expect(deletedId, isNull);
+    expect(selectedId, isNull);
   });
 
   testWidgets('MessageCard 在用户发言下方展示回退按钮，在 AI 回复下方展示重做按钮', (tester) async {
@@ -4365,6 +4478,45 @@ void main() {
     expect(find.byKey(const ValueKey('node_power_reboot_now_btn')), findsNothing);
     expect(find.text('网关宿主机（Steam Deck）不支持远程电源控制'), findsOneWidget);
     await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('MarkdownMessageBody 使用 flutter_math_fork 渲染块级与行内 LaTeX 公式，跳过货币与代码块', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: MarkdownMessageBody(
+              text: r'''
+行内公式 $x(t - t_0) \Leftrightarrow X(\omega)e^{-j\omega t_0}$ 以及 \(E = mc^2\)，价格 $100 保持原样。
+
+$$
+X(\omega) = \int_{-\infty}^{\infty} x(t) e^{-j\omega t} dt
+$$
+
+\[
+x(t) = \begin{cases} 1 & (|t| < 1) \\ 0 & (|t| \ge 1) \end{cases}
+\]
+
+```tex
+$a + b = c$
+```
+''',
+              isDark: true,
+              resolveMediaUrl: (p) => p,
+              onOpenUrl: (_) {},
+              onDownloadPath: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 4 处公式（2 个行内 + 2 个块级）应渲染为 Math widget
+    expect(find.byType(Math), findsNWidgets(4));
+    // 货币数字 $100 与代码块内容保持原样不误解析为公式
+    expect(find.textContaining(r'$100'), findsOneWidget);
+    expect(find.textContaining(r'$a + b = c$'), findsOneWidget);
   });
 }
 

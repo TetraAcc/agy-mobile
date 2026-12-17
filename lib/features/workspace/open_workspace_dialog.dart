@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
@@ -88,7 +89,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '加载目录失败: $e';
+        _error = context.l10n.wsExplorerLoadDirFailed('$e');
       });
     }
   }
@@ -113,7 +114,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _error = '打开工作区失败: $e';
+        _error = context.l10n.wsOpenFailed('$e');
       });
     }
   }
@@ -158,7 +159,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '打开 / 新建项目工作区',
+                          context.l10n.wsOpenTitle,
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
@@ -167,7 +168,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
                         ),
                         if (widget.nodeName.isNotEmpty)
                           Text(
-                            '节点：${widget.nodeName}',
+                            context.l10n.wsOpenNodeLabel(widget.nodeName),
                             style: TextStyle(fontSize: 11.5, color: textTertiary),
                           ),
                       ],
@@ -241,7 +242,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
                     ],
                     Expanded(
                       child: Text(
-                        data?.currentPath ?? '正在加载目录...',
+                        data?.currentPath ?? context.l10n.wsOpenLoadingDir,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -254,7 +255,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
                     ),
                     const SizedBox(width: 6),
                     Tooltip(
-                      message: _showHidden ? '隐藏 . 开头文件夹' : '显示隐藏文件夹（如 .gemini）',
+                      message: _showHidden ? context.l10n.wsOpenHideDotDirs : context.l10n.wsOpenShowDotDirs,
                       child: InkWell(
                         key: const ValueKey('workspace_toggle_hidden_btn'),
                         borderRadius: BorderRadius.circular(6),
@@ -297,7 +298,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
                   isDense: true,
                   prefixIcon: Icon(Icons.search_rounded, size: 16, color: textTertiary),
                   prefixIconConstraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                  hintText: '过滤当前目录下的文件夹...',
+                  hintText: context.l10n.wsOpenFilterHint,
                   hintStyle: TextStyle(fontSize: 12, color: textTertiary),
                   filled: true,
                   fillColor: isDark ? AppColors.darkBg : AppColors.lightBg,
@@ -340,7 +341,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
                       : filteredDirs.isEmpty
                           ? Center(
                               child: Text(
-                                q.isEmpty ? '当前目录下没有子文件夹' : '没有匹配的文件夹',
+                                q.isEmpty ? context.l10n.wsOpenNoSubdirs : context.l10n.wsOpenNoMatchSubdirs,
                                 style: TextStyle(fontSize: 12.5, color: textTertiary),
                               ),
                             )
@@ -383,7 +384,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
                                             borderRadius: BorderRadius.circular(4),
                                           ),
                                           child: Text(
-                                            '已添加',
+                                            context.l10n.wsOpenAddedBadge,
                                             style: TextStyle(
                                               fontSize: 10,
                                               color: AppColors.statusGreen(isDark),
@@ -404,7 +405,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
                                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                         ),
                                         onPressed: _submitting ? null : () => _submitOpen(dir.path),
-                                        child: const Text('选此目录', style: TextStyle(fontSize: 11.5)),
+                                        child: Text(context.l10n.wsOpenSelectDir, style: const TextStyle(fontSize: 11.5)),
                                       ),
                                       Icon(Icons.chevron_right_rounded, size: 16, color: textTertiary),
                                     ],
@@ -433,7 +434,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
                         },
                         decoration: InputDecoration(
                           isDense: true,
-                          hintText: '输入新项目文件夹名称（将在当前目录下创建）',
+                          hintText: context.l10n.wsOpenNewFolderHint,
                           hintStyle: TextStyle(fontSize: 12, color: textTertiary),
                           filled: true,
                           fillColor: cardBg,
@@ -449,7 +450,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
                           : () {
                               final name = _newFolderController.text.trim();
                               if (name.isEmpty) {
-                                setState(() => _error = '请输入新项目名称');
+                                setState(() => _error = context.l10n.wsOpenNameRequired);
                                 return;
                               }
                               _submitOpen(data.currentPath, createName: name);
@@ -459,7 +460,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
-                      child: const Text('创建并打开', style: TextStyle(fontSize: 12.5)),
+                      child: Text(context.l10n.wsOpenCreateAndOpen, style: const TextStyle(fontSize: 12.5)),
                     ),
                   ],
                 ),
@@ -475,7 +476,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
                       _showCreateBar ? Icons.expand_less_rounded : Icons.create_new_folder_outlined,
                       size: 16,
                     ),
-                    label: Text(_showCreateBar ? '收起新建' : '新建文件夹', style: const TextStyle(fontSize: 12.5)),
+                    label: Text(_showCreateBar ? context.l10n.wsOpenCollapseCreate : context.l10n.wsOpenNewFolderBtn, style: const TextStyle(fontSize: 12.5)),
                     style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     ),
@@ -492,7 +493,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
                         : const Icon(Icons.folder_open_rounded, size: 15),
-                    label: const Text('打开当前目录', style: TextStyle(fontSize: 12.5)),
+                    label: Text(context.l10n.wsOpenCurrentDirBtn, style: const TextStyle(fontSize: 12.5)),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: primary,
                       foregroundColor: Colors.white,

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
+import '../../l10n/generated/app_localizations_zh.dart';
 import '../../models/models.dart';
 
 class PromptRailAnchor {
@@ -22,19 +24,19 @@ class PromptRailAnchor {
   });
 }
 
-String _cleanPromptText(String raw) {
+String _cleanPromptText(String raw, AppLocalizations l10n) {
   var s = raw.replaceAll(RegExp(r'\[用户上传图片:\s*.*?\]\n?'), '').trim();
   s = s.replaceAll(RegExp(r'\[用户上传文件:\s*.*?\]\n?'), '').trim();
   s = s.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (s.isEmpty && (raw.contains('[用户上传图片:') || raw.contains('[用户上传文件:'))) {
-    return '[图片 / 附件]';
+    return l10n.chatJumpAttachmentPlaceholder;
   }
   return s;
 }
 
-String _cleanReplySnippet(String raw) {
+String _cleanReplySnippet(String raw, AppLocalizations l10n) {
   return raw
-      .replaceAll(RegExp(r'```[\s\S]*?```'), ' [代码块] ')
+      .replaceAll(RegExp(r'```[\s\S]*?```'), l10n.chatJumpCodeBlockPlaceholder)
       .replaceAll(RegExp(r'[#>*`]+'), ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
@@ -57,13 +59,17 @@ String _formatAnchorTime(String rawTimestamp) {
   return '$hh:$mm';
 }
 
-List<PromptRailAnchor> extractPromptRailAnchors(List<AgentMessage> messages) {
+List<PromptRailAnchor> extractPromptRailAnchors(
+  List<AgentMessage> messages, [
+  AppLocalizations? l10n,
+]) {
+  final t = l10n ?? AppLocalizationsZh();
   final anchors = <PromptRailAnchor>[];
   var turn = 0;
   for (var i = 0; i < messages.length; i++) {
     final msg = messages[i];
     if (!msg.isUser) continue;
-    final promptText = _cleanPromptText(msg.content);
+    final promptText = _cleanPromptText(msg.content, t);
     if (promptText.isEmpty) continue;
     turn++;
 
@@ -71,13 +77,13 @@ List<PromptRailAnchor> extractPromptRailAnchors(List<AgentMessage> messages) {
     for (var j = i + 1; j < messages.length; j++) {
       final next = messages[j];
       if (next.isUser) break;
-      final cleaned = _cleanReplySnippet(next.content);
+      final cleaned = _cleanReplySnippet(next.content, t);
       if (cleaned.isNotEmpty) {
         replySnippet = cleaned;
       }
     }
     if (replySnippet.isEmpty) {
-      replySnippet = '等待或执行中…';
+      replySnippet = t.chatJumpWaiting;
     }
 
     anchors.add(
@@ -507,17 +513,18 @@ class _PromptJumpRailState extends State<PromptJumpRail> {
     final String leftMeta;
     final String rightMeta;
 
+    final l10n = context.l10n;
     if (_previewMorePill) {
-      promptTitle = widget.isLoadingMore ? '正在加载更早历史消息…' : '加载更早历史消息';
-      replyBody = '当前仅显示最近加载的对话轮次，点击或松手向上拉取更早记录。';
-      leftMeta = '共已加载 ${widget.anchors.length} 轮';
-      rightMeta = '顶部';
+      promptTitle = widget.isLoadingMore ? l10n.chatJumpLoadingOlder : l10n.chatJumpLoadOlder;
+      replyBody = l10n.chatJumpLoadOlderDesc;
+      leftMeta = l10n.chatJumpLoadedCount(widget.anchors.length);
+      rightMeta = l10n.chatJumpTop;
     } else {
       final idx = (_previewAnchorIndex ?? 0).clamp(0, widget.anchors.length - 1);
       final anchor = widget.anchors[idx];
       promptTitle = anchor.promptText;
       replyBody = anchor.replySnippet;
-      leftMeta = _dragCancelled ? '左滑已取消跳转' : '${idx + 1} of ${widget.anchors.length}';
+      leftMeta = _dragCancelled ? l10n.chatJumpSwipeCancelled : '${idx + 1} / ${widget.anchors.length}';
       rightMeta = anchor.timestampLabel;
     }
 

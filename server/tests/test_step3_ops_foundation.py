@@ -97,7 +97,7 @@ def test_public_tunnel_node_auto_timeout_defaults() -> None:
     tunnel_node = NodeConfig(name="School", base_url="https://abc-xyz.trycloudflare.com")
     assert tunnel_node.health_timeout_seconds == 5.0
 
-    lan_node = NodeConfig(name="Deck", base_url="http://192.168.1.10:8765")
+    lan_node = NodeConfig(name="Deck", base_url="http://100.64.0.21:8765")
     assert lan_node.health_timeout_seconds == 2.0
 
     local_https_node = NodeConfig(name="LocalHttps", base_url="https://127.0.0.1:8765")

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/utils/latex_math_converter.dart';
@@ -58,6 +60,170 @@ class _SearchHighlightElementBuilder extends MarkdownElementBuilder {
   }
 }
 
+class _LatexBlockSyntax extends md.BlockSyntax {
+  static final RegExp _openPattern = RegExp(r'^[ ]{0,3}(\$\$|(?<!\\)\\\[)(.*)$');
+
+  @override
+  RegExp get pattern => _openPattern;
+
+  const _LatexBlockSyntax();
+
+  @override
+  bool canParse(md.BlockParser parser) {
+    final m = _openPattern.firstMatch(parser.current.content);
+    if (m == null) return false;
+    final openDelim = m.group(1)!;
+    final closeDelim = openDelim == r'$$' ? r'$$' : r'\]';
+    final rest = (m.group(2) ?? '').trimRight();
+    if (rest.endsWith(closeDelim) && rest.length >= closeDelim.length) {
+      final body = rest.substring(0, rest.length - closeDelim.length).trim();
+      if (body.isEmpty) return false;
+      if (openDelim != r'$$' && !LatexMathConverter.looksLikeMathBody(body)) {
+        return false;
+      }
+      return true;
+    }
+    if (rest.contains(closeDelim)) return false;
+    for (var i = 1; i <= 200; i++) {
+      final line = parser.peek(i);
+      if (line == null) return false;
+      if (line.content.trimRight().endsWith(closeDelim)) return true;
+    }
+    return false;
+  }
+
+  @override
+  md.Node? parse(md.BlockParser parser) {
+    final m = _openPattern.firstMatch(parser.current.content);
+    if (m == null) return null;
+    final openDelim = m.group(1)!;
+    final closeDelim = openDelim == r'$$' ? r'$$' : r'\]';
+    final rest = (m.group(2) ?? '').trimRight();
+
+    if (rest.endsWith(closeDelim) && rest.length >= closeDelim.length) {
+      final body = rest.substring(0, rest.length - closeDelim.length).trim();
+      parser.advance();
+      return md.Element('p', [
+        md.Element('latex', [md.Text(body)])..attributes['display'] = 'block',
+      ]);
+    }
+
+    final lines = <String>[];
+    if (rest.isNotEmpty) lines.add(rest);
+    parser.advance();
+
+    while (!parser.isDone) {
+      final raw = parser.current.content;
+      final trimmedRight = raw.trimRight();
+      if (trimmedRight.endsWith(closeDelim)) {
+        final tail = trimmedRight
+            .substring(0, trimmedRight.length - closeDelim.length)
+            .trimRight();
+        if (tail.isNotEmpty) lines.add(tail);
+        parser.advance();
+        break;
+      }
+      lines.add(raw);
+      parser.advance();
+    }
+
+    final body = lines.join('\n').trim();
+    return md.Element('p', [
+      md.Element('latex', [md.Text(body)])..attributes['display'] = 'block',
+    ]);
+  }
+}
+
+class _DoubleDollarInlineSyntax extends md.InlineSyntax {
+  _DoubleDollarInlineSyntax() : super(r'\$\$([^\n]+?)\$\$');
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    final body = (match.group(1) ?? '').trim();
+    if (body.isEmpty) return false;
+    final el = md.Element('latex', [md.Text(body)])
+      ..attributes['display'] = 'block';
+    parser.addNode(el);
+    return true;
+  }
+}
+
+class _ParenBracketInlineMathSyntax extends md.InlineSyntax {
+  _ParenBracketInlineMathSyntax()
+      : super(r'(?<!\\)\\\(([^\n]+?)(?<!\\)\\\)|(?<!\\)\\\[([^\n]+?)(?<!\\)\\\]');
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    final isBracket = match.group(1) == null;
+    final body = (match.group(1) ?? match.group(2) ?? '').trim();
+    if (body.isEmpty || !LatexMathConverter.looksLikeMathBody(body)) {
+      return false;
+    }
+    final el = md.Element('latex', [md.Text(body)])
+      ..attributes['display'] = isBracket ? 'block' : 'inline';
+    parser.addNode(el);
+    return true;
+  }
+}
+
+class _DollarInlineSyntax extends md.InlineSyntax {
+  _DollarInlineSyntax()
+      : super(
+          r'(?<![\\\$])\$(?!\s|\$)([^\$\n]*?[^\s\\\$])\$(?![0-9\$])|(?<![\\\$])\$([^\s\$\n])\$(?![0-9\$])',
+        );
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    final body = (match.group(1) ?? match.group(2) ?? '').trim();
+    if (body.isEmpty) return false;
+    final el = md.Element('latex', [md.Text(body)])
+      ..attributes['display'] = 'inline';
+    parser.addNode(el);
+    return true;
+  }
+}
+
+class _LatexElementBuilder extends MarkdownElementBuilder {
+  final bool isDark;
+
+  _LatexElementBuilder({required this.isDark});
+
+  @override
+  Widget? visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
+    final tex = element.textContent.trim();
+    if (tex.isEmpty) return null;
+    final isBlock = element.attributes['display'] == 'block';
+    final baseStyle = (parentStyle ?? preferredStyle ?? DefaultTextStyle.of(context).style)
+        .copyWith(
+      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+    );
+    final mathWidget = Math.tex(
+      tex,
+      mathStyle: isBlock ? MathStyle.display : MathStyle.text,
+      textStyle: baseStyle,
+      onErrorFallback: (_) => Text(
+        LatexMathConverter.convertMathExpression(tex),
+        style: baseStyle,
+      ),
+    );
+    if (!isBlock) {
+      return mathWidget;
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: mathWidget,
+      ),
+    );
+  }
+}
+
 class MarkdownMessageBody extends StatelessWidget {
   final String text;
   final bool isDark;
@@ -95,22 +261,25 @@ class MarkdownMessageBody extends StatelessWidget {
       for (final f in bodyFallbacks)
         if (!AppFonts.codeFallbacks.contains(f)) f,
     ];
-    final normalizedText = LatexMathConverter.normalizeMarkdownMath(text);
     final trimmedQuery = highlightQuery.trim();
     final hasSearchMatch = trimmedQuery.isNotEmpty &&
-        normalizedText.toLowerCase().contains(trimmedQuery.toLowerCase());
-    final extensionSet = hasSearchMatch
-        ? md.ExtensionSet(
-            md.ExtensionSet.gitHubFlavored.blockSyntaxes,
-            [
-              ...md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
-              _SearchHighlightInlineSyntax(trimmedQuery),
-            ],
-          )
-        : md.ExtensionSet.gitHubFlavored;
+        text.toLowerCase().contains(trimmedQuery.toLowerCase());
+    final extensionSet = md.ExtensionSet(
+      [
+        const _LatexBlockSyntax(),
+        ...md.ExtensionSet.gitHubFlavored.blockSyntaxes,
+      ],
+      [
+        _DoubleDollarInlineSyntax(),
+        _ParenBracketInlineMathSyntax(),
+        _DollarInlineSyntax(),
+        ...md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
+        if (hasSearchMatch) _SearchHighlightInlineSyntax(trimmedQuery),
+      ],
+    );
 
     return MarkdownBody(
-      data: normalizedText,
+      data: text,
       selectable: false,
       extensionSet: extensionSet,
       builders: {
@@ -119,6 +288,7 @@ class MarkdownMessageBody extends StatelessWidget {
           highlightQuery: hasSearchMatch ? trimmedQuery : '',
           isFocusedMatch: isFocusedMatch,
         ),
+        'latex': _LatexElementBuilder(isDark: isDark),
         if (hasSearchMatch)
           'searchmark': _SearchHighlightElementBuilder(
             isDark: isDark,
@@ -304,7 +474,7 @@ class MarkdownMessageBody extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      '未直接加载: $filename',
+                      context.l10n.chatImageNotLoaded(filename),
                       style: TextStyle(
                         fontSize: 10,
                         color: isDark ? Colors.white38 : Colors.black45,
@@ -323,7 +493,7 @@ class MarkdownMessageBody extends StatelessWidget {
                   ),
                   onPressed: () => onDownloadPath(rawUriStr),
                   icon: const Icon(Icons.download_rounded, size: 14),
-                  label: const Text('下载查看', style: TextStyle(fontSize: 11)),
+                  label: Text(context.l10n.chatDownloadView, style: const TextStyle(fontSize: 11)),
                 ),
             ],
           ),

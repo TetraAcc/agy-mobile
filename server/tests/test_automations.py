@@ -290,3 +290,40 @@ def test_automations_gateway_agent_e2e_and_rbac(tmp_path: Path) -> None:
 
         del_resp = client.delete("/api/v2/nodes/win/automations/e2e-task", headers=w_hdr)
         assert del_resp.status_code == 200
+
+
+def test_automation_startup_error_clears_next_run_text(tmp_path):
+    store = AutomationStore(config_dir=tmp_path)
+    store.create_automation(
+        AutomationUpsertRequest(
+            id="broken-task",
+            display_name="Broken Task",
+            cron_expr="0 9 * * *",
+            timezone="Asia/Tokyo",
+            prompt="hello",
+            enabled=True,
+        ),
+    )
+    log_dir = store.data_dir / "broken-task" / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    (log_dir / "sidecar.log").write_text(
+        "Next execution scheduled 2026-12-16 09:00:00\n"
+        "ERROR failed to start sidecar: invalid cron state\n",
+        encoding="utf-8",
+    )
+
+    resp = store.list_automations()
+    item = next(x for x in resp.items if x.id == "broken-task")
+    assert item.next_run_text == ""
+    assert item.last_run_ok is False
+    assert "failed to start sidecar" in item.last_run_error
+
+    # Non-fatal runtime ERROR log line should not clear next_run_text
+    (log_dir / "sidecar.log").write_text(
+        "Next execution scheduled 2026-12-16 09:00:00\n"
+        "ERROR transient network timeout\n",
+        encoding="utf-8",
+    )
+    resp2 = store.list_automations()
+    item2 = next(x for x in resp2.items if x.id == "broken-task")
+    assert item2.next_run_text == "2026-12-16 09:00:00"

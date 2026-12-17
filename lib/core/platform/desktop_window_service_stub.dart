@@ -13,6 +13,8 @@ class DesktopWindowService {
 
   static bool get isWindowsDesktop => debugOverrideIsWindowsDesktop ?? false;
 
+  String? get localAgentNodeId => null;
+
   final ValueNotifier<DesktopWindowMode> modeNotifier =
       ValueNotifier<DesktopWindowMode>(DesktopWindowMode.full);
   final ValueNotifier<CapsuleDockEdge> capsuleDockNotifier =

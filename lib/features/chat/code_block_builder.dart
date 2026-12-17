@@ -8,6 +8,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:highlight/highlight.dart' show Node, highlight;
 import 'package:markdown/markdown.dart' as md;
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/utils/search_highlight_utils.dart';
@@ -369,7 +370,7 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
                     ),
                     if (lineCount >= 10)
                       Text(
-                        ' · $lineCount 行',
+                        context.l10n.chatCodeLinesSuffix(lineCount),
                         style: TextStyle(
                           fontFamily: AppFonts.codeFontFamily,
                           fontFamilyFallback: AppFonts.codeFallbacks,
@@ -395,7 +396,7 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          _copied ? '已复制' : '复制',
+                          _copied ? context.l10n.chatCodeCopied : context.l10n.commonCopy,
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
@@ -484,7 +485,7 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
                                     Icon(Icons.unfold_less_rounded, size: 14, color: mutedText),
                                     const SizedBox(width: 4),
                                     Text(
-                                      '收起长代码',
+                                      context.l10n.chatCodeCollapse,
                                       style: TextStyle(
                                         fontSize: 11.5,
                                         fontWeight: FontWeight.w500,
@@ -546,7 +547,7 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
                                   Icon(Icons.unfold_more_rounded, size: 14, color: primary),
                                   const SizedBox(width: 5),
                                   Text(
-                                    '展开全部（共 $lineCount 行）',
+                                    context.l10n.chatCodeExpandAll(lineCount),
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w600,

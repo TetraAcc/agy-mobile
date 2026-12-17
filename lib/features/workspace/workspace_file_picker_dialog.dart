@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/utils/file_utils.dart';
 import '../../models/models.dart';
 
@@ -130,7 +131,7 @@ class WorkspaceFilePickerDialog extends StatelessWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        currentSubPath.isEmpty ? '工作区: $rootName' : '$rootName/$currentSubPath',
+                        currentSubPath.isEmpty ? context.l10n.wsPickerTitleRoot(rootName) : '$rootName/$currentSubPath',
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 14,
@@ -214,7 +215,7 @@ class WorkspaceFilePickerDialog extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      '返回上一层目录 (..)',
+                      context.l10n.wsPickerParentDir,
                       style: TextStyle(color: Theme.of(context).colorScheme.primary, fontSize: 12),
                     ),
                   ],
@@ -244,7 +245,7 @@ class WorkspaceFilePickerDialog extends StatelessWidget {
                                 ),
                                 const SizedBox(height: 8),
                                 Text(
-                                  '当前目录为空',
+                                  context.l10n.wsPickerEmptyDir,
                                   style: TextStyle(
                                     color: isDark ? Colors.white38 : Colors.black45,
                                     fontSize: 13,
@@ -264,22 +265,22 @@ class WorkspaceFilePickerDialog extends StatelessWidget {
                               final isBin = FileUtils.isBinaryFile(item.path);
 
                               VoidCallback? previewAction;
-                              String previewTooltip = '查看内容';
+                              String previewTooltip = context.l10n.wsPickerViewContent;
                               IconData previewIcon = Icons.visibility_outlined;
                               if (isPdf && onPreviewPdf != null) {
                                 previewAction = () => onPreviewPdf!(item.path);
-                                previewTooltip = '在线预览 PDF';
+                                previewTooltip = context.l10n.wsPickerPreviewPdf;
                               } else if (isImg && onPreviewImage != null) {
                                 previewAction = () => onPreviewImage!(item.path);
-                                previewTooltip = '预览图片';
+                                previewTooltip = context.l10n.wsPickerPreviewImage;
                               } else if (isMedia && (onPreviewMedia != null || onPreviewPdf != null)) {
                                 final mediaCb = onPreviewMedia ?? onPreviewPdf!;
                                 previewAction = () => mediaCb(item.path);
-                                previewTooltip = '播放音视频';
+                                previewTooltip = context.l10n.wsPickerPlayMedia;
                                 previewIcon = Icons.play_circle_outline_rounded;
                               } else if (isOffice || !isBin) {
                                 previewAction = () => onReadFile(item.path);
-                                previewTooltip = isOffice ? '预览文档内容' : '查看内容';
+                                previewTooltip = isOffice ? context.l10n.wsPickerPreviewDoc : context.l10n.wsPickerViewContent;
                               }
 
                               return ListTile(
@@ -311,7 +312,7 @@ class WorkspaceFilePickerDialog extends StatelessWidget {
                                         children: [
                                           IconButton(
                                             icon: const Icon(Icons.download_rounded, size: 18),
-                                            tooltip: '下载到本地',
+                                            tooltip: context.l10n.wsExplorerDownloadLocal,
                                             color: Colors.greenAccent.shade400,
                                             onPressed: () => onDownload(item.path),
                                           ),
@@ -324,7 +325,7 @@ class WorkspaceFilePickerDialog extends StatelessWidget {
                                             ),
                                           IconButton(
                                             icon: const Icon(Icons.add_comment_outlined, size: 18),
-                                            tooltip: '引用到输入框',
+                                            tooltip: context.l10n.wsPickerQuoteToInput,
                                             color: isDark ? Colors.white54 : Colors.black45,
                                             onPressed: () {
                                               Navigator.pop(context);

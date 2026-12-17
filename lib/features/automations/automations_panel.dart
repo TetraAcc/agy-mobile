@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/cron_utils.dart';
 import '../../core/widgets/app_top_toast.dart';
@@ -93,6 +94,30 @@ const List<_AutomationPresetTemplate> _kAutomationTemplates = [
   ),
 ];
 
+String _tplName(AppLocalizations l10n, _AutomationPresetTemplate tpl) => switch (tpl.id) {
+      'daily-mail-brief' => l10n.autoTplDigestName,
+      'nightly-repo-check' => l10n.autoTplGitName,
+      'service-quota-guard' => l10n.autoTplQuotaName,
+      'weekly-git-summary' => l10n.autoTplWeeklyName,
+      _ => tpl.displayName,
+    };
+
+String _tplDesc(AppLocalizations l10n, _AutomationPresetTemplate tpl) => switch (tpl.id) {
+      'daily-mail-brief' => l10n.autoTplDigestDesc,
+      'nightly-repo-check' => l10n.autoTplGitDesc,
+      'service-quota-guard' => l10n.autoTplQuotaDesc,
+      'weekly-git-summary' => l10n.autoTplWeeklyDesc,
+      _ => tpl.description,
+    };
+
+String _tplSchedule(AppLocalizations l10n, _AutomationPresetTemplate tpl) => switch (tpl.id) {
+      'daily-mail-brief' => l10n.autoTplDigestTime,
+      'nightly-repo-check' => l10n.autoTplGitTime,
+      'service-quota-guard' => l10n.autoTplQuotaTime,
+      'weekly-git-summary' => l10n.autoTplWeeklyTime,
+      _ => tpl.scheduleSummary,
+    };
+
 class AutomationsPanel extends StatefulWidget {
   final String nodeId;
   final String nodeName;
@@ -172,7 +197,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
       setState(() {
         _loading = false;
         _items = const [];
-        _error = '尚未选择控制节点';
+        _error = context.l10n.hubNoNodeSelected;
       });
       return;
     }
@@ -219,10 +244,10 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
       });
       _notifyCount(_items);
       _showSnack(
-        '已将「${updated.displayName}」${updated.enabled ? '启用' : '停用'}（同步写入桌面端 config.json）',
+        context.l10n.autoToggledToast(updated.displayName, updated.enabled ? context.l10n.autoStateEnabled : context.l10n.autoStateDisabled),
       );
     } catch (e) {
-      _showSnack('切换状态失败: $e', isError: true);
+      _showSnack(context.l10n.autoToggleFailed('$e'), isError: true);
     } finally {
       if (mounted) setState(() => _busyIds.remove(item.id));
     }
@@ -235,18 +260,18 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
       final (ok, sid, msg) = await widget.onRunNow(widget.nodeId, item.id);
       if (!mounted) return;
       if (!ok || sid.isEmpty) {
-        _showSnack(msg.isNotEmpty ? msg : '触发单次运行失败', isError: true);
+        _showSnack(msg.isNotEmpty ? msg : context.l10n.autoRunOnceFailed, isError: true);
         return;
       }
       _showSnack(
-        '已在 ${widget.nodeName} 发起单次运行',
+        context.l10n.autoRunOnceStarted(widget.nodeName),
         action: SnackBarAction(
-          label: '打开会话',
+          label: context.l10n.autoOpenSessionBtn,
           onPressed: () => widget.onOpenSession(sid, item.displayName),
         ),
       );
     } catch (e) {
-      _showSnack('触发运行失败: $e', isError: true);
+      _showSnack(context.l10n.autoTriggerFailed('$e'), isError: true);
     } finally {
       if (mounted) setState(() => _busyIds.remove(item.id));
     }
@@ -268,7 +293,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
         _logsById[item.id] = res.lines;
       });
     } catch (e) {
-      _showSnack('加载调度日志失败: $e', isError: true);
+      _showSnack(context.l10n.autoLoadLogFailed('$e'), isError: true);
     } finally {
       if (mounted) setState(() => _loadingLogIds.remove(item.id));
     }
@@ -280,15 +305,15 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
       builder: (ctx) => AlertDialog(
         backgroundColor: isDark ? AppColors.darkCard : AppColors.lightBg,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        title: const Text('删除自动化任务？', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        title: Text(context.l10n.autoDeleteTitle, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         content: Text(
-          '确定要删除「${item.displayName}」(${item.id}) 吗？\n将移除 sidecar.json 并在 config.json 中清理其配置（历史对话仍保留）。',
+          context.l10n.autoDeleteBody(item.displayName, item.id),
           style: TextStyle(fontSize: 13, color: isDark ? Colors.white70 : Colors.black87),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: Text(context.l10n.commonCancel),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
@@ -296,7 +321,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
               backgroundColor: Colors.redAccent.shade700,
               foregroundColor: Colors.white,
             ),
-            child: const Text('确认删除'),
+            child: Text(context.l10n.autoDeleteConfirmBtn),
           ),
         ],
       ),
@@ -311,9 +336,9 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
         _items = _items.where((e) => e.id != item.id).toList();
       });
       _notifyCount(_items);
-      _showSnack('已删除「${item.displayName}」');
+      _showSnack(context.l10n.autoDeletedToast(item.displayName));
     } catch (e) {
-      _showSnack('删除失败: $e', isError: true);
+      _showSnack(context.l10n.autoDeleteFailed('$e'), isError: true);
     } finally {
       if (mounted) setState(() => _busyIds.remove(item.id));
     }
@@ -339,7 +364,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
         if (!mounted) return;
         setState(() => _items = [created, ..._items]);
         _notifyCount(_items);
-        _showSnack('已创建自动化「${created.displayName}」');
+        _showSnack(context.l10n.autoCreatedToast(created.displayName));
       } else {
         final updated = await widget.onUpdate(widget.nodeId, existing.id, saved);
         if (!mounted) return;
@@ -347,15 +372,15 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
           _items = _items.map((e) => e.id == updated.id ? updated : e).toList();
         });
         _notifyCount(_items);
-        _showSnack('已更新「${updated.displayName}」（保留既有权限授权）');
+        _showSnack(context.l10n.autoUpdatedToast(updated.displayName));
       }
     } catch (e) {
-      _showSnack('${existing == null ? '创建' : '更新'}失败: $e', isError: true);
+      _showSnack(context.l10n.autoActionFailed(existing == null ? context.l10n.autoCreateVerb : context.l10n.autoUpdateVerb, '$e'), isError: true);
     }
   }
 
   String _formatEventTime(int ms) {
-    if (ms <= 0) return '未知时间';
+    if (ms <= 0) return context.l10n.autoUnknownTime;
     final dt = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toLocal();
     String two(int n) => n.toString().padLeft(2, '0');
     return '${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}:${two(dt.second)}';
@@ -387,7 +412,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
             children: [
               if (widget.onClose != null) ...[
                 IconButton(
-                  tooltip: '返回会话',
+                  tooltip: context.l10n.autoBackToChatTip,
                   icon: const Icon(Icons.arrow_back_rounded, size: 19),
                   visualDensity: VisualDensity.compact,
                   onPressed: widget.onClose,
@@ -401,7 +426,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                     Row(
                       children: [
                         Text(
-                          'Automations 自动化',
+                          context.l10n.autoTitle,
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.bold,
@@ -427,7 +452,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                 ),
               ),
               IconButton(
-                tooltip: '刷新自动化列表',
+                tooltip: context.l10n.autoRefreshTip,
                 icon: const Icon(Icons.refresh_rounded, size: 19),
                 onPressed: _loading ? null : _loadData,
               ),
@@ -445,7 +470,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                   icon: const Icon(Icons.add_rounded, size: 16),
-                  label: const Text('新建自动化'),
+                  label: Text(context.l10n.autoNewBtn),
                 ),
               ],
             ],
@@ -472,7 +497,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                             OutlinedButton.icon(
                               onPressed: _loadData,
                               icon: const Icon(Icons.refresh_rounded, size: 16),
-                              label: const Text('重试'),
+                              label: Text(context.l10n.commonRetry),
                             ),
                           ],
                         ),
@@ -517,7 +542,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
               ),
               const SizedBox(height: 12),
               Text(
-                '安排定时自动化任务',
+                context.l10n.autoEmptyTitle,
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w600,
@@ -527,8 +552,8 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
               const SizedBox(height: 4),
               Text(
                 widget.canWrite
-                    ? '让受控主机按计划在后台运行巡检或简报，点击下方模板可一键预填表单'
-                    : '当前节点暂未配置自动化任务（当前账号为只读权限）',
+                    ? context.l10n.autoEmptyWriteDesc
+                    : context.l10n.autoEmptyReadOnlyDesc,
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12.5, color: muted, height: 1.45),
               ),
@@ -580,7 +605,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                                             children: [
                                               Expanded(
                                                 child: Text(
-                                                  tpl.displayName,
+                                                  _tplName(context.l10n, tpl),
                                                   maxLines: 1,
                                                   overflow: TextOverflow.ellipsis,
                                                   style: TextStyle(
@@ -592,7 +617,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                                               ),
                                               const SizedBox(width: 6),
                                               Text(
-                                                tpl.scheduleSummary,
+                                                _tplSchedule(context.l10n, tpl),
                                                 style: TextStyle(
                                                   fontSize: 11,
                                                   fontWeight: FontWeight.w500,
@@ -603,7 +628,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                                           ),
                                           const SizedBox(height: 3),
                                           Text(
-                                            tpl.description,
+                                            _tplDesc(context.l10n, tpl),
                                             maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
@@ -635,7 +660,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                   ),
                   icon: const Icon(Icons.add_rounded, size: 16),
-                  label: const Text('从空白自定义创建', style: TextStyle(fontSize: 12.5)),
+                  label: Text(context.l10n.autoCreateBlankBtn, style: const TextStyle(fontSize: 12.5)),
                 ),
               ],
             ],
@@ -698,7 +723,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                             ),
                           ),
                           child: Text(
-                            item.enabled ? '已启用' : '未启用',
+                            item.enabled ? context.l10n.autoBadgeEnabled : context.l10n.autoBadgeDisabled,
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
@@ -743,6 +768,9 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                 color: primary,
               ),
               Builder(builder: (_) {
+                final suppressNextRun =
+                    item.lastRunOk == false && item.nextRunText.isEmpty;
+                if (suppressNextRun) return const SizedBox.shrink();
                 final countdown = item.enabled
                     ? CronUtils.formatNextRunCountdown(
                         item.cronExpr,
@@ -759,22 +787,41 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
               }),
               if (item.lastRunOk != null)
                 _buildChip(
-                  text:
-                      '最近: ${_formatShortRunTime(item.lastRunAtMs)} · ${item.lastRunOk! ? '成功' : '失败'}',
+                  text: item.lastRunAtMs > 0
+                      ? context.l10n.autoRecentRunStatus(_formatShortRunTime(item.lastRunAtMs), item.lastRunOk! ? context.l10n.autoRunOk : context.l10n.autoRunFail)
+                      : (item.lastRunOk! ? context.l10n.autoStatusHealthy : context.l10n.autoStatusStartFailed),
                   color: item.lastRunOk! ? green : red,
                 ),
               if (item.workspacePath.isNotEmpty)
                 _buildChip(
-                  text: '工作区: ${item.workspacePath.split(RegExp(r'[\\/]')).last}',
+                  text: context.l10n.autoWorkspaceChip(item.workspacePath.split(RegExp(r'[\\/]')).last),
                   color: muted,
                 ),
               if (item.accessGrants.isNotEmpty)
                 _buildChip(
-                  text: '权限 ×${item.accessGrants.length}',
+                  text: context.l10n.autoGrantsChip(item.accessGrants.length),
                   color: muted,
                 ),
             ],
           ),
+          if (item.lastRunOk == false && item.lastRunError.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: red.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: red.withValues(alpha: 0.25)),
+              ),
+              child: Text(
+                item.lastRunError,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: red),
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           Divider(color: borderColor, height: 1),
           const SizedBox(height: 10),
@@ -802,7 +849,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                   icon: const Icon(Icons.chat_bubble_outline_rounded, size: 14),
-                  label: Text(latestCid.isEmpty ? '暂无会话' : '最近会话'),
+                  label: Text(latestCid.isEmpty ? context.l10n.autoNoSessionYet : context.l10n.autoLatestSession),
                 );
               }),
               if (widget.canWrite)
@@ -818,7 +865,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                   icon: const Icon(Icons.play_arrow_rounded, size: 15),
-                  label: const Text('立即运行'),
+                  label: Text(context.l10n.autoRunNowBtn),
                 ),
               OutlinedButton(
                 key: ValueKey('automation_history_btn_${item.id}'),
@@ -836,7 +883,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                   textStyle: const TextStyle(fontSize: 12),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 ),
-                child: Text('运行历史 (${item.eventCount})'),
+                child: Text(context.l10n.autoHistoryTab(item.eventCount)),
               ),
               OutlinedButton(
                 key: ValueKey('automation_logs_btn_${item.id}'),
@@ -846,7 +893,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                   textStyle: const TextStyle(fontSize: 12),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 ),
-                child: const Text('调度日志'),
+                child: Text(context.l10n.autoLogsTab),
               ),
               if (widget.canWrite)
                 OutlinedButton(
@@ -857,7 +904,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                     textStyle: const TextStyle(fontSize: 12),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                  child: const Text('编辑'),
+                  child: Text(context.l10n.chatQuickCmdEdit),
                 ),
               if (widget.canDelete)
                 OutlinedButton(
@@ -870,7 +917,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                     textStyle: const TextStyle(fontSize: 12),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                  child: const Text('删除'),
+                  child: Text(context.l10n.commonDelete),
                 ),
             ],
           ),
@@ -879,7 +926,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
             if (item.recentEvents.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Text('尚无历史执行记录', style: TextStyle(fontSize: 12, color: muted)),
+                child: Text(context.l10n.autoNoHistory, style: TextStyle(fontSize: 12, color: muted)),
               )
             else
               Column(
@@ -935,7 +982,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
                             child: Text(
-                              '打开会话 →',
+                              context.l10n.autoOpenSessionLink,
                               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: primary),
                             ),
                           ),
@@ -959,7 +1006,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
                   ? const Center(child: Padding(padding: EdgeInsets.all(8), child: CircularProgressIndicator(strokeWidth: 2)))
                   : SelectableText(
                       (_logsById[item.id] ?? const []).isEmpty
-                          ? '暂无调度日志'
+                          ? context.l10n.autoNoLogs
                           : _logsById[item.id]!.join('\n'),
                       style: TextStyle(fontSize: 11.5, fontFamily: 'monospace', color: muted, height: 1.4),
                     ),
@@ -1050,9 +1097,9 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
   }
 
   void _applyTemplateFields(_AutomationPresetTemplate tpl) {
-    _nameCtrl.text = tpl.displayName;
+    _nameCtrl.text = _tplName(context.l10n, tpl);
     _idCtrl.text = tpl.id;
-    _descCtrl.text = tpl.description;
+    _descCtrl.text = _tplDesc(context.l10n, tpl);
     _promptCtrl.text = tpl.prompt;
     _cadence = tpl.cadence;
     _hourCtrl.text = tpl.hour;
@@ -1109,11 +1156,11 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
     final tz = _tzCtrl.text.trim().isEmpty ? 'Asia/Tokyo' : _tzCtrl.text.trim();
 
     if (name.isEmpty || id.isEmpty || prompt.isEmpty) {
-      setState(() => _validationError = '请填写任务名称、任务 ID 与执行指令 Prompt');
+      setState(() => _validationError = context.l10n.autoFormValidationRequired);
       return;
     }
     if (cron.split(RegExp(r'\s+')).length != 5) {
-      setState(() => _validationError = 'Cron 表达式必须包含 5 个字段（分 时 日 月 周）');
+      setState(() => _validationError = context.l10n.autoFormValidationCron);
       return;
     }
     Navigator.pop(
@@ -1142,7 +1189,7 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       title: Text(
-        isEdit ? '编辑自动化：${widget.existing!.displayName}' : '新建自动化任务',
+        isEdit ? context.l10n.autoFormEditTitle(widget.existing!.displayName) : context.l10n.autoFormNewTitle,
         style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
       ),
       content: SizedBox(
@@ -1154,7 +1201,7 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
             children: [
               if (!isEdit) ...[
                 Text(
-                  '快捷模板（点击一键预填）',
+                  context.l10n.autoFormTemplatesTitle,
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
@@ -1172,7 +1219,7 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
                         child: ActionChip(
                           avatar: Icon(tpl.icon, size: 14, color: primary),
                           label: Text(
-                            tpl.displayName,
+                            _tplName(context.l10n, tpl),
                             style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: active ? FontWeight.w600 : FontWeight.normal,
@@ -1199,7 +1246,7 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
                 key: const ValueKey('automation_form_name'),
                 controller: _nameCtrl,
                 onChanged: _onNameChanged,
-                decoration: const InputDecoration(labelText: '任务名称 *', isDense: true),
+                decoration: InputDecoration(labelText: context.l10n.autoFormNameLabel, isDense: true),
               ),
               const SizedBox(height: 10),
               TextField(
@@ -1208,28 +1255,28 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
                 readOnly: isEdit,
                 onChanged: (_) => _idManuallyEdited = true,
                 decoration: InputDecoration(
-                  labelText: '任务 ID (kebab-case) *',
-                  helperText: isEdit ? '已有任务 ID 不可修改' : '仅限小写字母、数字、- 和 _',
+                  labelText: context.l10n.autoFormIdLabel,
+                  helperText: isEdit ? context.l10n.autoFormIdImmutableHelper : context.l10n.autoFormIdPatternHelper,
                   isDense: true,
                 ),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: _descCtrl,
-                decoration: const InputDecoration(labelText: '简介说明（可选）', isDense: true),
+                decoration: InputDecoration(labelText: context.l10n.autoFormDescLabel, isDense: true),
               ),
               const SizedBox(height: 12),
-              const Text('调度频率 (Cron)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
+              Text(context.l10n.autoFormCronHeader, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  for (final entry in const [
-                    (_CadenceMode.hourly, '每小时'),
-                    (_CadenceMode.daily, '每天'),
-                    (_CadenceMode.weekly, '每周'),
-                    (_CadenceMode.custom, '自定义 Cron'),
+                  for (final entry in [
+                    (_CadenceMode.hourly, context.l10n.autoFormCadenceHourly),
+                    (_CadenceMode.daily, context.l10n.autoFormCadenceDaily),
+                    (_CadenceMode.weekly, context.l10n.autoFormCadenceWeekly),
+                    (_CadenceMode.custom, context.l10n.autoFormCadenceCustom),
                   ])
                     ChoiceChip(
                       label: Text(entry.$2, style: const TextStyle(fontSize: 12)),
@@ -1244,13 +1291,13 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
                   controller: _minuteCtrl,
                   keyboardType: TextInputType.number,
                   onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(labelText: '每小时第几分钟 (0-59)', isDense: true),
+                  decoration: InputDecoration(labelText: context.l10n.autoFormMinuteLabel, isDense: true),
                 )
               else if (_cadence == _CadenceMode.daily)
                 TextField(
                   controller: _hourCtrl,
                   onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(labelText: '执行小时（可用逗号分隔多个，如 9,21）', isDense: true),
+                  decoration: InputDecoration(labelText: context.l10n.autoFormHoursMultiLabel, isDense: true),
                 )
               else if (_cadence == _CadenceMode.weekly)
                 Row(
@@ -1258,12 +1305,12 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
                     Expanded(
                       child: DropdownButtonFormField<String>(
                         initialValue: _weekday,
-                        decoration: const InputDecoration(labelText: '星期', isDense: true),
-                        items: const [
-                          DropdownMenuItem(value: '1', child: Text('每周一')),
-                          DropdownMenuItem(value: '5', child: Text('每周五')),
-                          DropdownMenuItem(value: '1-5', child: Text('工作日 (周一至五)')),
-                          DropdownMenuItem(value: '0', child: Text('每周日')),
+                        decoration: InputDecoration(labelText: context.l10n.autoFormWeekdayLabel, isDense: true),
+                        items: [
+                          DropdownMenuItem(value: '1', child: Text(context.l10n.autoFormWeekdayMon)),
+                          DropdownMenuItem(value: '5', child: Text(context.l10n.autoFormWeekdayFri)),
+                          DropdownMenuItem(value: '1-5', child: Text(context.l10n.autoFormWeekdayWorkdays)),
+                          DropdownMenuItem(value: '0', child: Text(context.l10n.autoFormWeekdaySun)),
                         ],
                         onChanged: (v) {
                           if (v != null) setState(() => _weekday = v);
@@ -1275,7 +1322,7 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
                       child: TextField(
                         controller: _hourCtrl,
                         onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(labelText: '小时 (0-23)', isDense: true),
+                        decoration: InputDecoration(labelText: context.l10n.autoFormHourLabel, isDense: true),
                       ),
                     ),
                   ],
@@ -1284,13 +1331,13 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
                 TextField(
                   controller: _customCronCtrl,
                   onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(labelText: '5 段 Cron 表达式', isDense: true),
+                  decoration: InputDecoration(labelText: context.l10n.autoFormCronExprLabel, isDense: true),
                 ),
               const SizedBox(height: 8),
               TextField(
                 controller: _tzCtrl,
                 onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(labelText: 'IANA 时区', isDense: true),
+                decoration: InputDecoration(labelText: context.l10n.autoFormTzLabel, isDense: true),
               ),
               const SizedBox(height: 8),
               Container(
@@ -1311,20 +1358,20 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
                 controller: _promptCtrl,
                 minLines: 3,
                 maxLines: 6,
-                decoration: const InputDecoration(
-                  labelText: '执行指令 Prompt *',
+                decoration: InputDecoration(
+                  labelText: context.l10n.autoFormPromptLabel,
                   alignLabelWithHint: true,
                 ),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: _workspaceCtrl,
-                decoration: const InputDecoration(labelText: '关联工作区路径（可选）', isDense: true),
+                decoration: InputDecoration(labelText: context.l10n.autoFormWsLabel, isDense: true),
               ),
               if (isEdit) ...[
                 const SizedBox(height: 8),
                 Text(
-                  '说明：保存编辑时会无损保留原有 agent_permissions 授权规则。',
+                  context.l10n.autoFormPermNotice,
                   style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white54 : Colors.black54),
                 ),
               ],
@@ -1348,7 +1395,7 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
             backgroundColor: primary,
             foregroundColor: AppColors.accentForeground(isDark, primary),
           ),
-          child: const Text('保存'),
+          child: Text(context.l10n.commonSave),
         ),
       ],
     );

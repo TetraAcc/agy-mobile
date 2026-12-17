@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
@@ -29,10 +30,14 @@ class FileViewerSheet extends StatefulWidget {
   final int? highlightEndLine;
   final VoidCallback? onClose;
   final VoidCallback? onDownload;
+  final VoidCallback? onRevealInExplorer;
   final VoidCallback? onOpenExternal;
   final Future<FileSaveResult> Function(String content, double? expectedMtime)? onSave;
   final ValueChanged<String>? onInsertReference;
   final QuoteDraftCallback? onAddQuote;
+
+  static bool isWindowsAbsolutePath(String p) =>
+      RegExp(r'^[A-Za-z]:[/\\]|^\\\\').hasMatch(p.trim());
 
   const FileViewerSheet({
     super.key,
@@ -52,6 +57,7 @@ class FileViewerSheet extends StatefulWidget {
     this.highlightEndLine,
     this.onClose,
     this.onDownload,
+    this.onRevealInExplorer,
     this.onOpenExternal,
     this.onSave,
     this.onInsertReference,
@@ -85,8 +91,8 @@ class FileViewerSheet extends StatefulWidget {
     if (!isOfficePreview && !hasPdfEmbed && (content.contains('\x00') || FileUtils.isBinaryFile(name))) {
       AppTopToast.show(
         context,
-        '文件 [$name] 为二进制文件，已转为下载通道',
-        actionLabel: '立即下载',
+        context.l10n.wsViewerBinaryRedirect(name),
+        actionLabel: context.l10n.wsViewerDownloadNow,
         onAction: () => onDownloadFallback(path),
       );
       onDownloadFallback(path);
@@ -241,18 +247,18 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
         _isEditing = false;
         _isSaving = false;
       });
-      AppTopToast.show(context, '已保存 ${widget.name}');
+      AppTopToast.show(context, context.l10n.wsViewerSavedToast(widget.name));
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
         _isSaving = false;
-        _saveError = e.statusCode == 409 ? '文件在磁盘上已被修改，请重新加载后再编辑' : e.message;
+        _saveError = e.statusCode == 409 ? context.l10n.wsViewerConflictErr : e.message;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _isSaving = false;
-        _saveError = '保存失败: $e';
+        _saveError = context.l10n.wsViewerSaveFailed('$e');
       });
     }
   }
@@ -289,7 +295,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
         if (!_isEditing && _isHtmlFile) ...[
           IconButton(
             key: const ValueKey('file_viewer_html_toggle'),
-            tooltip: _htmlPreview ? '查看 HTML 源码' : '切换交互预览',
+            tooltip: _htmlPreview ? context.l10n.wsViewerHtmlSourceTooltip : context.l10n.wsViewerHtmlPreviewTooltip,
             visualDensity: VisualDensity.compact,
             constraints: compact ? const BoxConstraints(minWidth: 30, minHeight: 30) : null,
             padding: compact ? EdgeInsets.zero : null,
@@ -302,7 +308,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
           ),
           if (_htmlPreview)
             IconButton(
-              tooltip: '刷新预览',
+              tooltip: context.l10n.wsViewerRefreshPreviewTooltip,
               visualDensity: VisualDensity.compact,
               constraints: compact ? const BoxConstraints(minWidth: 30, minHeight: 30) : null,
               padding: compact ? EdgeInsets.zero : null,
@@ -312,7 +318,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
         ],
         if (!_isEditing && _isMarkdownFile)
           IconButton(
-            tooltip: _markdownPreview ? '切换源码视图' : '切换 Markdown 预览',
+            tooltip: _markdownPreview ? context.l10n.wsViewerMdSourceTooltip : context.l10n.wsViewerMdPreviewTooltip,
             visualDensity: VisualDensity.compact,
             constraints: compact ? const BoxConstraints(minWidth: 30, minHeight: 30) : null,
             padding: compact ? EdgeInsets.zero : null,
@@ -325,7 +331,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
           ),
         if (!_isEditing && widget.onOpenExternal != null && (_isHtmlFile || _isPdfMode))
           IconButton(
-            tooltip: '在新窗口打开',
+            tooltip: context.l10n.wsViewerOpenNewWindow,
             visualDensity: VisualDensity.compact,
             constraints: compact ? const BoxConstraints(minWidth: 30, minHeight: 30) : null,
             padding: compact ? EdgeInsets.zero : null,
@@ -335,7 +341,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
         if (!_isEditing && widget.onInsertReference != null)
           compact
               ? IconButton(
-                  tooltip: '引用路径到输入框',
+                  tooltip: context.l10n.wsViewerQuotePathTooltip,
                   visualDensity: VisualDensity.compact,
                   constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                   padding: EdgeInsets.zero,
@@ -348,7 +354,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
                     Navigator.pop(context);
                   },
                   icon: const Icon(Icons.alternate_email_rounded, size: 15),
-                  label: const Text('引用', style: TextStyle(fontSize: 12)),
+                  label: Text(context.l10n.chatQuoteAction, style: const TextStyle(fontSize: 12)),
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -357,7 +363,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
         if (!_isEditing && _canEditNow)
           compact
               ? IconButton(
-                  tooltip: '编辑文件',
+                  tooltip: context.l10n.wsViewerEditTooltip,
                   visualDensity: VisualDensity.compact,
                   constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                   padding: EdgeInsets.zero,
@@ -367,7 +373,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
               : TextButton.icon(
                   onPressed: _enterEditMode,
                   icon: const Icon(Icons.edit_outlined, size: 15),
-                  label: const Text('编辑', style: TextStyle(fontSize: 12)),
+                  label: Text(context.l10n.wsViewerEditLabel, style: const TextStyle(fontSize: 12)),
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -380,7 +386,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
               visualDensity: VisualDensity.compact,
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             ),
-            child: Text('取消', style: TextStyle(fontSize: 12, color: textSecondary)),
+            child: Text(context.l10n.commonCancel, style: TextStyle(fontSize: 12, color: textSecondary)),
           ),
           const SizedBox(width: 4),
           ElevatedButton.icon(
@@ -392,7 +398,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
                     child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                   )
                 : const Icon(Icons.save_rounded, size: 14),
-            label: Text(_isSaving ? '保存中' : '保存', style: const TextStyle(fontSize: 12)),
+            label: Text(_isSaving ? context.l10n.sidebarSaving : context.l10n.commonSave, style: const TextStyle(fontSize: 12)),
             style: ElevatedButton.styleFrom(
               backgroundColor: primary,
               foregroundColor: AppColors.accentForeground(isDark, primary),
@@ -405,16 +411,25 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
           if (widget.onDownload != null)
             IconButton(
               icon: Icon(Icons.download_rounded, size: compact ? 16.5 : 18, color: textSecondary),
-              tooltip: '下载文件',
+              tooltip: context.l10n.chatMsgDownloadFileTooltip,
               visualDensity: VisualDensity.compact,
               constraints: compact ? const BoxConstraints(minWidth: 30, minHeight: 30) : null,
               padding: compact ? EdgeInsets.zero : null,
               onPressed: widget.onDownload,
             ),
+          if (widget.onRevealInExplorer != null)
+            IconButton(
+              icon: Icon(Icons.folder_open_rounded, size: compact ? 16.5 : 18, color: textSecondary),
+              tooltip: context.l10n.wsViewerShowInExplorer,
+              visualDensity: VisualDensity.compact,
+              constraints: compact ? const BoxConstraints(minWidth: 30, minHeight: 30) : null,
+              padding: compact ? EdgeInsets.zero : null,
+              onPressed: widget.onRevealInExplorer,
+            ),
           if (!_isPdfMode)
             IconButton(
               icon: Icon(Icons.copy_rounded, size: compact ? 15.5 : 17, color: textSecondary),
-              tooltip: '复制全文',
+              tooltip: context.l10n.wsViewerCopyAll,
               visualDensity: VisualDensity.compact,
               constraints: compact ? const BoxConstraints(minWidth: 30, minHeight: 30) : null,
               padding: compact ? EdgeInsets.zero : null,
@@ -422,7 +437,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
                 Clipboard.setData(ClipboardData(text: _content));
                 AppTopToast.show(
                   context,
-                  '已复制到剪贴板',
+                  context.l10n.wsViewerCopiedAll,
                   duration: const Duration(milliseconds: 1600),
                 );
               },
@@ -430,7 +445,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
           if (!widget.isEmbedded || widget.onClose != null)
             IconButton(
               icon: const Icon(Icons.close_rounded, size: 19),
-              tooltip: '关闭预览',
+              tooltip: context.l10n.wsViewerClosePreview,
               visualDensity: VisualDensity.compact,
               onPressed: handleClose,
             ),
@@ -713,7 +728,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
                           const SizedBox(width: 7),
                           Expanded(
                             child: Text(
-                              _isEditing ? '${widget.name}（编辑中）' : widget.name,
+                              _isEditing ? context.l10n.wsViewerEditingSuffix(widget.name) : widget.name,
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
@@ -774,14 +789,14 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
                   Expanded(
                     child: Text(
                       _isPdfMode
-                          ? 'PDF 内嵌预览'
+                          ? context.l10n.wsViewerPdfBanner
                           : (widget.isOfficePreview
                               ? (widget.truncated
-                                  ? 'Office 文档预览（只读 · 内容已截断，完整版请下载）'
-                                  : 'Office 文档内容预览（只读 · 如需原版排版请下载）')
+                                  ? context.l10n.wsViewerOfficeTruncated
+                                  : context.l10n.wsViewerOfficeBanner)
                               : (widget.truncated
-                                  ? '共 $_totalLines 行 (已显示前 2000 行，暂不可编辑)'
-                                  : '共 $_totalLines 行')),
+                                  ? context.l10n.wsViewerLinesTruncated(_totalLines)
+                                  : context.l10n.wsViewerLinesCount(_totalLines))),
                       style: TextStyle(fontSize: 11, color: textSecondary),
                       overflow: TextOverflow.ellipsis,
                     ),

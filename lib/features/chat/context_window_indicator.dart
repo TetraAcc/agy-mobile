@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/config/responsive_layout.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
+import '../../l10n/generated/app_localizations_zh.dart';
 import '../../models/models.dart';
 
 String formatTokenCount(int tokens) {
@@ -29,50 +31,51 @@ Color contextUsageAccentColor(double percent, Color primary, {required bool isDa
   return primary;
 }
 
-String contextUsageStatusLabel(double percent) {
-  if (percent >= 85.0) return '即将自动压缩';
-  if (percent >= 60.0) return '建议关注';
-  return '空间充裕';
+String contextUsageStatusLabel(double percent, [AppLocalizations? l10n]) {
+  final t = l10n ?? AppLocalizationsZh();
+  if (percent >= 85.0) return t.chatCtxStatusHigh;
+  if (percent >= 60.0) return t.chatCtxStatusMid;
+  return t.chatCtxStatusOk;
 }
 
 /// Maps official English token breakdown group names/types to localized labels.
-/// Keeps original English names intact in the data model for future i18n/English mode.
-String formatContextTokenGroupName(ContextTokenGroup group) {
+String formatContextTokenGroupName(ContextTokenGroup group, [AppLocalizations? l10n]) {
+  final t = l10n ?? AppLocalizationsZh();
   switch (group.tokenType) {
     case 'TOKEN_TYPE_CHAT_MESSAGES':
-      return '对话消息';
+      return t.chatCtxCatMessages;
     case 'TOKEN_TYPE_SKILLS':
-      return '技能定义';
+      return t.chatCtxCatSkills;
     case 'TOKEN_TYPE_TOOLS':
-      return '工具定义';
+      return t.chatCtxCatTools;
     case 'TOKEN_TYPE_SUBAGENTS':
-      return '子代理';
+      return t.chatCtxCatSubagents;
     case 'TOKEN_TYPE_SYSTEM_PROMPT':
-      return '系统提示词';
+      return t.chatCtxCatSystem;
     case 'TOKEN_TYPE_RULES':
-      return '用户规则';
+      return t.chatCtxCatUserRules;
     case 'TOKEN_TYPE_PLUGINS':
-      return '插件';
+      return t.chatCtxCatPlugins;
     case 'TOKEN_TYPE_MCP_TOOLS':
-      return 'MCP 工具';
+      return t.chatCtxCatMcp;
   }
   switch (group.name.trim().toLowerCase()) {
     case 'chat messages':
-      return '对话消息';
+      return t.chatCtxCatMessages;
     case 'skills':
-      return '技能定义';
+      return t.chatCtxCatSkills;
     case 'tools':
-      return '工具定义';
+      return t.chatCtxCatTools;
     case 'subagents':
-      return '子代理';
+      return t.chatCtxCatSubagents;
     case 'system prompt':
-      return '系统提示词';
+      return t.chatCtxCatSystem;
     case 'rules':
-      return '用户规则';
+      return t.chatCtxCatUserRules;
     case 'plugins':
-      return '插件';
+      return t.chatCtxCatPlugins;
     case 'mcp tools':
-      return 'MCP 工具';
+      return t.chatCtxCatMcp;
     default:
       return group.name;
   }
@@ -153,7 +156,7 @@ class ContextWindowRingButton extends StatelessWidget {
         .withValues(alpha: isDark ? 0.85 : 0.9);
     final pctText = '${usage.percent.toStringAsFixed(usage.percent >= 10 ? 0 : 1)}%';
     final tooltipText =
-        '上下文 $pctText · ${formatTokenCount(usage.usedTokens)} / ${formatTokenCount(usage.maxTokens)}';
+        context.l10n.chatCtxSummary(pctText, formatTokenCount(usage.usedTokens), formatTokenCount(usage.maxTokens));
 
     return Tooltip(
       message: tooltipText,
@@ -285,7 +288,7 @@ class _ContextBreakdownCard extends StatelessWidget {
     final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
 
     final accent = contextUsageAccentColor(usage.percent, primary, isDark: isDark);
-    final statusLabel = contextUsageStatusLabel(usage.percent);
+    final statusLabel = contextUsageStatusLabel(usage.percent, context.l10n);
     final palette = isDark ? _groupPaletteDark : _groupPaletteLight;
     final pctInt = usage.percent.round().clamp(0, 100);
 
@@ -349,7 +352,7 @@ class _ContextBreakdownCard extends StatelessWidget {
                     Row(
                       children: [
                         Text(
-                          '上下文容量',
+                          context.l10n.chatCtxTitle,
                           style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
@@ -383,7 +386,7 @@ class _ContextBreakdownCard extends StatelessWidget {
                 onPressed: onClose,
                 icon: Icon(Icons.close_rounded, size: 18, color: textTertiary),
                 visualDensity: VisualDensity.compact,
-                tooltip: '关闭',
+                tooltip: context.l10n.commonClose,
               ),
             ],
           ),
@@ -438,7 +441,7 @@ class _ContextBreakdownCard extends StatelessWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        formatContextTokenGroupName(usage.groups[i]),
+                        formatContextTokenGroupName(usage.groups[i], context.l10n),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12.5, color: textPrimary),
@@ -481,7 +484,7 @@ class _ContextBreakdownCard extends StatelessWidget {
                   if (usage.lastTurn != null)
                     Expanded(
                       child: Text(
-                        '上轮: 输${formatTokenCount(usage.lastTurn!.inputTokens)} · 缓${formatTokenCount(usage.lastTurn!.cacheReadTokens)} · 出${formatTokenCount(usage.lastTurn!.outputTokens)}',
+                        context.l10n.chatCtxLastTurn(formatTokenCount(usage.lastTurn!.inputTokens), formatTokenCount(usage.lastTurn!.cacheReadTokens), formatTokenCount(usage.lastTurn!.outputTokens)),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -508,7 +511,7 @@ class _ContextBreakdownCard extends StatelessWidget {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                         textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
                       ),
-                      child: const Text('执行 /compact'),
+                      child: Text(context.l10n.chatCtxCompactBtn),
                     ),
                   ],
                 ],

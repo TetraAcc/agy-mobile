@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/config/composer_prefs.dart';
 import '../../core/config/responsive_layout.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/platform/desktop_window_service.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/theme/app_colors.dart';
@@ -172,19 +173,20 @@ class _BottomInputBarState extends State<BottomInputBar> {
 
     final isWide = ResponsiveLayout.useDesktopWorkbench(context);
 
+    final l10n = context.l10n;
     final String hintText;
     if (!widget.isConnected) {
-      hintText = '请先连接到节点...';
+      hintText = l10n.chatInputConnectNodeHint;
     } else if (!widget.canWrite) {
-      hintText = '当前节点为只读权限';
+      hintText = l10n.chatInputReadOnlyHint;
     } else if (widget.isThinking) {
-      hintText = isQueueMode ? '执行中，输入后将排队入列...' : '执行中，输入后将立即发送...';
+      hintText = isQueueMode ? l10n.chatInputRunningQueueHint : l10n.chatInputRunningSteerHint;
     } else if (_isCtrlEnter && !_isTouchMobile) {
-      hintText = '向 Agent 发送指令... (Ctrl+Enter 发送)';
+      hintText = l10n.chatInputCtrlEnterHint;
     } else if (isWide && !_isTouchMobile) {
-      hintText = '输入指令，回车发送，Shift + Enter 换行';
+      hintText = l10n.chatInputEnterHint;
     } else {
-      hintText = '向 Agent 发送指令...';
+      hintText = l10n.chatInputDefaultHint;
     }
 
     final composerBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
@@ -365,10 +367,10 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                       alignment: Alignment.centerLeft,
                                       child: Tooltip(
                                         message: widget.isModelSwitchPending
-                                            ? '下一条消息将切换为 ${widget.activeModelLabel}'
+                                            ? l10n.chatModelPendingSwitch(widget.activeModelLabel)
                                             : (widget.activeModelLabel.isNotEmpty
-                                                ? '当前模型：${widget.activeModelLabel}（点击切换）'
-                                                : '选择或切换会话模型'),
+                                                ? l10n.chatModelCurrentTooltip(widget.activeModelLabel)
+                                                : l10n.chatModelSelectTooltip),
                                         child: InkWell(
                                           borderRadius: BorderRadius.circular(8),
                                           onTap: widget.onPickModel,
@@ -408,10 +410,10 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                                 Flexible(
                                                   child: Text(
                                                     widget.isModelSwitchPending
-                                                        ? '切换→ ${widget.activeModelLabel}'
+                                                        ? l10n.chatModelSwitchChip(widget.activeModelLabel)
                                                         : (widget.activeModelLabel.isNotEmpty
                                                             ? widget.activeModelLabel
-                                                            : '切换模型'),
+                                                            : l10n.chatModelSwitchLabel),
                                                     style: TextStyle(
                                                       fontSize: 12.5,
                                                       fontWeight: FontWeight.w500,
@@ -512,7 +514,7 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                               child: TactileScale(
                                                 enabled: canSendNow,
                                                 child: Tooltip(
-                                                  message: _isCtrlEnter ? '发送 (Ctrl+Enter)' : '发送',
+                                                  message: _isCtrlEnter ? l10n.chatSendCtrlEnterTooltip : l10n.chatSendTooltip,
                                                   child: InkWell(
                                                     borderRadius: BorderRadius.circular(8),
                                                     onTap: inputEnabled ? widget.onSendMessage : null,
@@ -538,7 +540,7 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                                         children: [
                                                           if (isWide) ...[
                                                             Text(
-                                                              '发送',
+                                                              l10n.chatSendTooltip,
                                                               style: TextStyle(
                                                                 fontSize: 13,
                                                                 fontWeight: FontWeight.w600,
@@ -572,7 +574,7 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                                   if (inputEnabled && hasTextOrAttach) ...[
                                                     TactileScale(
                                                       child: Tooltip(
-                                                        message: isQueueMode ? '排队入列' : '立即发送',
+                                                        message: isQueueMode ? l10n.chatQueueTooltip : l10n.chatSteerTooltip,
                                                         child: InkWell(
                                                           borderRadius: BorderRadius.circular(16),
                                                           onTap: widget.onSendMessage,
@@ -599,7 +601,7 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                                   TactileScale(
                                                     enabled: inputEnabled,
                                                     child: Tooltip(
-                                                      message: '停止当前任务',
+                                                      message: l10n.chatStopTaskTooltip,
                                                       child: InkWell(
                                                         borderRadius: BorderRadius.circular(999),
                                                         onTap: inputEnabled ? widget.onStopTask : null,

@@ -22,6 +22,30 @@ class DesktopWindowService {
   static const String _runRegKey = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run';
   static const String _runRegValue = 'TetraSyncAgent';
 
+  String? _cachedLocalNodeId;
+  bool _localNodeIdLoaded = false;
+
+  /// Returns the local Windows Agent node_id from `%APPDATA%/TetraSync/agent_config.json`, if present.
+  String? get localAgentNodeId {
+    if (!isWindowsDesktop) return null;
+    if (_localNodeIdLoaded) return _cachedLocalNodeId;
+    _localNodeIdLoaded = true;
+    try {
+      final appdata = Platform.environment['APPDATA'] ?? '';
+      final cfgPath = appdata.isNotEmpty
+          ? '$appdata${Platform.pathSeparator}TetraSync${Platform.pathSeparator}agent_config.json'
+          : '${Platform.environment['USERPROFILE'] ?? '.'}\\AppData\\Roaming\\TetraSync\\agent_config.json';
+      final file = File(cfgPath);
+      if (!file.existsSync()) return null;
+      final decoded = jsonDecode(file.readAsStringSync());
+      if (decoded is Map) {
+        final raw = decoded['node_id']?.toString().trim() ?? '';
+        if (raw.isNotEmpty) _cachedLocalNodeId = raw;
+      }
+    } catch (_) {}
+    return _cachedLocalNodeId;
+  }
+
   @visibleForTesting
   static bool? debugOverrideIsWindowsDesktop;
 

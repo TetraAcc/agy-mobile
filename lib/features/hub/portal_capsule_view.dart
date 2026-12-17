@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/network/api_client.dart';
 import '../../core/platform/desktop_window_service.dart';
 import '../../models/models.dart';
@@ -340,7 +341,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
     setState(() {
       _sendingText = true;
       _stage = _CapsuleStage.transferring;
-      _statusLine = '发送文字中';
+      _statusLine = context.l10n.portalStatusSendingText;
     });
     _syncRingAnimation();
     try {
@@ -372,7 +373,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
         _expanded = false;
         _stage = _CapsuleStage.done;
         _progress = 1.0;
-        _statusLine = '文字已送达 ${target.name}';
+        _statusLine = context.l10n.portalStatusTextDelivered(target.name);
       });
       _syncRingAnimation();
       await _syncNativeCapsuleGeometry();
@@ -382,7 +383,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
       setState(() {
         _sendingText = false;
         _stage = _CapsuleStage.error;
-        _statusLine = '文字发送失败';
+        _statusLine = context.l10n.portalStatusTextFailed;
       });
       _syncRingAnimation();
       _scheduleResetIdle();
@@ -498,7 +499,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
     } else {
       setState(() {
         _pendingPaths = evt.paths;
-        _statusLine = '选择目标接收 ${evt.paths.length} 个文件';
+        _statusLine = context.l10n.portalStatusDropChooseTarget(evt.paths.length);
       });
       unawaited(_toggleExpand(true));
     }
@@ -507,10 +508,10 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
   String _formatTransferError(Object err) {
     if (err is ApiException) {
       if (err.statusCode == 413) {
-        return '超过网关/CF单文件上限(100MB)';
+        return context.l10n.portalErrFileTooLarge;
       }
       if (err.statusCode == 502 || err.statusCode == 504) {
-        return '对端节点超时/离线(${err.statusCode})';
+        return context.l10n.portalErrNodeOffline(err.statusCode);
       }
       if (err.message.trim().isNotEmpty) {
         return '${err.statusCode}: ${err.message.trim()}';
@@ -519,7 +520,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
     }
     final s = err.toString();
     if (s.toLowerCase().contains('timeout')) {
-      return '网络传输超时';
+      return context.l10n.portalErrTimeout;
     }
     return s.length > 60 ? s.substring(0, 60) : s;
   }
@@ -534,7 +535,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
       _transferQueue.add((nodeId: nodeId, nodeName: nodeName, paths: List<String>.from(paths)));
       if (mounted) {
         final queuedFiles = _transferQueue.fold<int>(0, (sum, q) => sum + q.paths.length);
-        setState(() => _statusLine = '已入队等待 (+$queuedFiles)');
+        setState(() => _statusLine = context.l10n.portalStatusQueued(queuedFiles));
       }
       return;
     }
@@ -544,7 +545,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
       _stage = _CapsuleStage.transferring;
       _progress = 0.02;
       _pendingPaths = const [];
-      _statusLine = '直传中 2%';
+      _statusLine = context.l10n.portalStatusSendingPct(2);
     });
     _syncRingAnimation();
 
@@ -566,7 +567,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
       if (!mounted) return;
       setState(() {
         _stage = _CapsuleStage.error;
-        _statusLine = '仅支持本地文件';
+        _statusLine = context.l10n.portalStatusLocalFilesOnly;
       });
       _syncRingAnimation();
       _drainOrResetTransfer();
@@ -590,7 +591,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
       try {
         len = await file.length();
         if (mounted) {
-          setState(() => _statusLine = '发送 $name');
+          setState(() => _statusLine = context.l10n.portalStatusSendingFile(name));
         }
         Future<Map<String, dynamic>> sendToRoot(String rid) => api.uploadLocalFileToNodeRoot(
               nodeId: nodeId,
@@ -607,7 +608,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                 final pct = (ratio * 100).round().clamp(1, 99);
                 setState(() {
                   _progress = ratio;
-                  _statusLine = '直传中 $pct%';
+                  _statusLine = context.l10n.portalStatusSendingPct(pct);
                 });
               },
             );
@@ -665,18 +666,18 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
       setState(() {
         _stage = _CapsuleStage.done;
         _progress = 1.0;
-        _statusLine = okCount > 1 ? '已送达 $okCount 个文件' : '已送达接收目录';
+        _statusLine = okCount > 1 ? context.l10n.portalStatusDeliveredCount(okCount) : context.l10n.portalStatusDeliveredDir;
       });
     } else if (okCount > 0) {
       setState(() {
         _stage = _CapsuleStage.error;
         _progress = 1.0;
-        _statusLine = '$okCount成功 $failCount失败';
+        _statusLine = context.l10n.portalStatusPartialFail(okCount, failCount);
       });
     } else {
       setState(() {
         _stage = _CapsuleStage.error;
-        _statusLine = lastErrorMsg.isNotEmpty ? lastErrorMsg : '传送失败';
+        _statusLine = lastErrorMsg.isNotEmpty ? lastErrorMsg : context.l10n.portalStatusTransferFailed;
       });
     }
     _syncRingAnimation();
@@ -702,7 +703,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
       setState(() {
         _stage = _CapsuleStage.idle;
         _progress = 0.0;
-        _statusLine = _expressDrop ? '' : '拖入后选节点';
+        _statusLine = _expressDrop ? '' : context.l10n.portalStatusDropHint;
       });
       _syncRingAnimation();
       _scheduleAutoSleep();
@@ -720,22 +721,22 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
         globalPos.dy + 1,
       ),
       items: [
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'full',
-          child: Text('展开完整控制台', style: TextStyle(fontSize: 13, color: _textMain)),
+          child: Text(context.l10n.portalMenuExpandConsole, style: const TextStyle(fontSize: 13, color: _textMain)),
         ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'open_dir',
-          child: Text('打开文件接收目录', style: TextStyle(fontSize: 13, color: _textMain)),
+          child: Text(context.l10n.portalMenuOpenInbox, style: const TextStyle(fontSize: 13, color: _textMain)),
         ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'view_log',
-          child: Text('查看传送日志', style: TextStyle(fontSize: 13, color: _textMain)),
+          child: Text(context.l10n.portalMenuViewLogs, style: const TextStyle(fontSize: 13, color: _textMain)),
         ),
         PopupMenuItem(
           value: 'express',
           child: Text(
-            _expressDrop ? '✓ 拖入直接发送至目标节点' : '拖入时先选择目标节点',
+            _expressDrop ? context.l10n.portalMenuExpressOn : context.l10n.portalMenuExpressOff,
             style: const TextStyle(fontSize: 13, color: _textMain),
           ),
         ),
@@ -743,15 +744,15 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
         CheckedPopupMenuItem<String>(
           value: 'auto_copy_text',
           checked: _autoCopyIncomingText,
-          child: const Text(
-            '收到文字自动写入剪贴板',
-            style: TextStyle(fontSize: 13, color: _textMain),
+          child: Text(
+            context.l10n.portalMenuAutoCopyText,
+            style: const TextStyle(fontSize: 13, color: _textMain),
           ),
         ),
         const PopupMenuDivider(),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'exit',
-          child: Text('关闭前端（仅留托盘守护）', style: TextStyle(fontSize: 13, color: _errRed)),
+          child: Text(context.l10n.portalMenuTrayOnly, style: const TextStyle(fontSize: 13, color: _errRed)),
         ),
       ],
     );
@@ -770,7 +771,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
     } else if (choice == 'express') {
       setState(() {
         _expressDrop = !_expressDrop;
-        _statusLine = _expressDrop ? '' : '拖入后选节点';
+        _statusLine = _expressDrop ? '' : context.l10n.portalStatusDropHint;
       });
     } else if (choice == 'auto_copy_text') {
       unawaited(_setAutoCopyPref(!_autoCopyIncomingText));
@@ -876,7 +877,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
               minLines: 2,
               style: const TextStyle(fontSize: 12, color: _textMain, height: 1.35),
               decoration: InputDecoration(
-                hintText: '输入发往 ${target?.name ?? "目标节点"} 的文字...',
+                hintText: context.l10n.portalTextInputHint(target?.name ?? context.l10n.portalTargetFallback),
                 hintStyle: const TextStyle(fontSize: 11.5, color: _textMuted),
                 isDense: true,
                 filled: true,
@@ -909,7 +910,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                         final text = clip?.text?.trim() ?? '';
                         if (text.isEmpty) {
                           if (mounted) {
-                            setState(() => _statusLine = '剪贴板为空');
+                            setState(() => _statusLine = context.l10n.portalClipboardEmpty);
                           }
                           return;
                         }
@@ -923,7 +924,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 icon: const Icon(Icons.content_paste_go_rounded, size: 13),
-                label: const Text('传剪贴板', style: TextStyle(fontSize: 11.5)),
+                label: Text(context.l10n.portalSendClipboardBtn, style: const TextStyle(fontSize: 11.5)),
               ),
               const Spacer(),
               FilledButton(
@@ -937,7 +938,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 child: Text(
-                  _sendingText ? '发送中...' : '发送',
+                  _sendingText ? context.l10n.chatOutboxSending : context.l10n.wsArtifactsSend,
                   style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                 ),
               ),
@@ -975,23 +976,23 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
         children: [
           Row(
             children: [
-              const Text(
-                '传送日志',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _textMain),
+              Text(
+                context.l10n.portalLogsTitle,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _textMain),
               ),
               const Spacer(),
               InkWell(
                 key: const ValueKey('capsule_inbox_open_dir_btn'),
                 onTap: () => unawaited(_openLocalTransferDir()),
                 borderRadius: BorderRadius.circular(6),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.folder_open_rounded, size: 13, color: _cyan),
-                      SizedBox(width: 4),
-                      Text('打开目录', style: TextStyle(fontSize: 11, color: _cyan)),
+                      const Icon(Icons.folder_open_rounded, size: 13, color: _cyan),
+                      const SizedBox(width: 4),
+                      Text(context.l10n.portalOpenDirShort, style: const TextStyle(fontSize: 11, color: _cyan)),
                     ],
                   ),
                 ),
@@ -1006,7 +1007,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  child: const Text('全部已读', style: TextStyle(fontSize: 11)),
+                  child: Text(context.l10n.portalMarkAllRead, style: const TextStyle(fontSize: 11)),
                 ),
               ],
             ],
@@ -1014,10 +1015,10 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
           const SizedBox(height: 6),
           Expanded(
             child: _inboxItems.isEmpty
-                ? const Center(
+                ? Center(
                     child: Text(
-                      '暂无传送记录',
-                      style: TextStyle(fontSize: 12, color: _textMuted),
+                      context.l10n.portalNoLogs,
+                      style: const TextStyle(fontSize: 12, color: _textMuted),
                     ),
                   )
                 : ListView.separated(
@@ -1073,7 +1074,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                   Row(
                                     children: [
                                       Text(
-                                        isErr ? '失败' : (isFile ? 'FILE' : 'TEXT'),
+                                        isErr ? context.l10n.portalLogFailBadge : (isFile ? 'FILE' : 'TEXT'),
                                         style: TextStyle(
                                           fontSize: 9.5,
                                           fontWeight: FontWeight.w700,
@@ -1129,7 +1130,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                   }
                                 } else {
                                   unawaited(Clipboard.setData(ClipboardData(text: content)));
-                                  setState(() => _statusLine = '已复制文字');
+                                  setState(() => _statusLine = context.l10n.portalCopiedText);
                                 }
                                 if (unread) {
                                   unawaited(_markInboxRead(itemId));
@@ -1143,7 +1144,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
-                                  isFile ? '定位' : '复制',
+                                  isFile ? context.l10n.portalLocateBtn : context.l10n.commonCopy,
                                   style: const TextStyle(fontSize: 10.5, color: _textMain),
                                 ),
                               ),
@@ -1274,7 +1275,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
   @override
   Widget build(BuildContext context) {
     final target = _targetNode;
-    final targetTitle = target?.name ?? (_nodes.isEmpty ? '连接中' : '未选节点');
+    final targetTitle = target?.name ?? (_nodes.isEmpty ? context.l10n.hubConnecting : context.l10n.portalUnselectedNode);
     final isTargetOnline = target?.isOnline ?? false;
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
@@ -1514,10 +1515,10 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                   children: [
                                     Expanded(
                                       child: _nodes.isEmpty
-                                          ? const Center(
+                                          ? Center(
                                               child: Text(
-                                                '暂无可用节点',
-                                                style: TextStyle(fontSize: 12, color: _textMuted),
+                                                context.l10n.sidebarNoNodesAvailable,
+                                                style: const TextStyle(fontSize: 12, color: _textMuted),
                                               ),
                                             )
                                           : ListView.builder(
@@ -1574,9 +1575,9 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                                           ),
                                                         ),
                                                         if (!node.isOnline)
-                                                          const Text('离线', style: TextStyle(fontSize: 12, color: _textMuted))
+                                                          Text(context.l10n.hubStatusOffline, style: TextStyle(fontSize: 12, color: _textMuted))
                                                         else if (_pendingPaths.isNotEmpty)
-                                                          const Text('传送至此', style: TextStyle(fontSize: 12, color: _cyan))
+                                                          Text(context.l10n.portalSendHere, style: TextStyle(fontSize: 12, color: _cyan))
                                                         else if (selected)
                                                           const Icon(Icons.check_rounded, size: 14, color: _cyan),
                                                       ],
@@ -1598,14 +1599,14 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                             key: const ValueKey('capsule_open_transfer_dir_btn'),
                                             onTap: () => unawaited(_openLocalTransferDir()),
                                             borderRadius: BorderRadius.circular(6),
-                                            child: const Padding(
-                                              padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                            child: Padding(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                                               child: Row(
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  Icon(Icons.folder_open_rounded, size: 13, color: _cyan),
-                                                  SizedBox(width: 4),
-                                                  Text('打开接收目录', style: TextStyle(fontSize: 11, color: _cyan)),
+                                                  const Icon(Icons.folder_open_rounded, size: 13, color: _cyan),
+                                                  const SizedBox(width: 4),
+                                                  Text(context.l10n.portalOpenInboxBtn, style: const TextStyle(fontSize: 11, color: _cyan)),
                                                 ],
                                               ),
                                             ),
@@ -1622,14 +1623,14 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                               unawaited(_pollLocalInbox());
                                             },
                                             borderRadius: BorderRadius.circular(6),
-                                            child: const Padding(
-                                              padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                            child: Padding(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                                               child: Row(
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  Icon(Icons.history_rounded, size: 13, color: _textMuted),
-                                                  SizedBox(width: 4),
-                                                  Text('传送日志', style: TextStyle(fontSize: 11, color: _textMuted)),
+                                                  const Icon(Icons.history_rounded, size: 13, color: _textMuted),
+                                                  const SizedBox(width: 4),
+                                                  Text(context.l10n.portalLogsTitle, style: const TextStyle(fontSize: 11, color: _textMuted)),
                                                 ],
                                               ),
                                             ),

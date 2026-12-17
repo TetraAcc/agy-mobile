@@ -10,9 +10,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_update_service.dart';
 import '../../core/config/composer_prefs.dart';
+import '../../core/config/onboarding_prefs.dart';
 import '../../core/config/responsive_layout.dart';
 import '../../core/config/sidebar_prefs.dart';
 import '../../core/config/widget_prefs.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/network/api_client.dart';
 import '../../core/platform/android_native_bridge.dart';
 import '../../core/platform/desktop_window_service.dart';
@@ -22,6 +24,7 @@ import '../../core/theme/theme_provider.dart';
 import '../../core/utils/duration_utils.dart';
 import '../../core/utils/file_utils.dart';
 import '../../core/utils/search_highlight_utils.dart';
+import '../onboarding/onboarding_wizard_dialog.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../core/widgets/resizable_pill_handle.dart';
 import '../../core/widgets/selection_quote_area.dart';
@@ -172,6 +175,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   Timer? _sessionKeepAliveTimer;
   final Map<String, List<BtwMessageItem>> _btwHistoryByKey = <String, List<BtwMessageItem>>{};
   final Set<String> _btwBusyKeys = <String>{};
+  final Map<String, bool> _btwSupportsNativeByKey = <String, bool>{};
+  final Map<String, List<BtwBranchItem>> _btwBranchesByKey = <String, List<BtwBranchItem>>{};
+  final Map<String, String?> _btwActiveBranchByKey = <String, String?>{};
+  final Map<String, Timer> _btwPollTimersByKey = <String, Timer>{};
+  final Set<String> _btwPollInFlightKeys = <String>{};
+  final Map<String, int> _btwReqSeqByKey = <String, int>{};
   String _mentionCategory = 'all';
   int _dismissedMentionAnchor = -1;
   bool _dismissedSlashMenu = false;
@@ -181,27 +190,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   final Map<String, List<SlashCommandOption>> _nodeSlashSkillsCache = {};
   final Set<String> _loadingSlashSkillsNodes = {};
 
-  static const List<String> _kNewChatGreetings = [
-    '开始新项目',
-    '开始新学习',
-    '开始新探索',
-    '开始新构思',
-    '开始新实验',
-    '开始新构建',
-    '开始新调优',
-    '开始新对话',
-  ];
+  static const int _kGreetingCount = 8;
   final math.Random _greetingRng = math.Random();
-  late String _newChatGreeting;
+  late int _greetingIndex;
+
+  String _resolvedGreeting(AppLocalizations l10n) => switch (_greetingIndex % _kGreetingCount) {
+        0 => l10n.hubNewProject,
+        1 => l10n.hubNewLearning,
+        2 => l10n.hubNewExplore,
+        3 => l10n.hubNewIdeation,
+        4 => l10n.hubNewExperiment,
+        5 => l10n.hubNewBuild,
+        6 => l10n.hubNewTuning,
+        _ => l10n.hubNewChat,
+      };
 
   void _rotateNewChatGreeting() {
-    if (_kNewChatGreetings.length <= 1) return;
-    final candidates = _kNewChatGreetings.where((g) => g != _newChatGreeting).toList();
-    final next = candidates[_greetingRng.nextInt(candidates.length)];
+    final next = (_greetingIndex + 1 + _greetingRng.nextInt(_kGreetingCount - 1)) % _kGreetingCount;
     if (mounted) {
-      setState(() => _newChatGreeting = next);
+      setState(() => _greetingIndex = next);
     } else {
-      _newChatGreeting = next;
+      _greetingIndex = next;
     }
   }
 
@@ -279,7 +288,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             (sk) => SlashCommandOption(
               command: '/${sk.name.trim()}',
               title: sk.name.trim(),
-              description: sk.description.trim().isNotEmpty ? sk.description.trim() : '运行 ${sk.name} 技能',
+              description: sk.description.trim().isNotEmpty ? sk.description.trim() : context.l10n.hubRunSkillDesc(sk.name),
               icon: Icons.auto_awesome_outlined,
               isSkill: true,
               expandedPrompt: '请使用 ${sk.name.trim()} 技能：',
@@ -317,7 +326,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         _draftQuotes = [..._draftQuotes, item];
       }
     });
-    _showSnack(item.hasNote ? '已加入待发标注' : '已引用到输入框上方');
+    _showSnack(item.hasNote ? context.l10n.hubAddedNoteToast : context.l10n.hubAddedQuoteToast);
   }
 
   Future<void> _editDraftQuote(QuoteDraftItem item) async {
@@ -687,7 +696,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ? olderHits.first
           : res.hits.where((h) => h.stepIndex != null).firstOrNull;
       if (targetHit == null || targetHit.stepIndex == null) {
-        _showSnack('更早历史中未找到包含「$trimmed」的消息');
+        _showSnack(context.l10n.hubOlderSearchNoMatch(trimmed));
         return;
       }
       final ok = await hubNotifier.ensureStepLoaded(targetHit.stepIndex!);
@@ -710,7 +719,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       }
     } catch (e) {
       if (!mounted) return;
-      _showSnack('检索更早历史失败: $e', isError: true);
+      _showSnack(context.l10n.hubOlderSearchFailed('$e'), isError: true);
     } finally {
       if (mounted) setState(() => _isSearchingEarlierInChat = false);
     }
@@ -736,7 +745,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     targetSession ??= hubState.generalSessions.where((s) => s.id == hit.sessionId).firstOrNull;
     targetSession ??= SessionItem(
       id: hit.sessionId,
-      title: hit.sessionTitle.isNotEmpty ? hit.sessionTitle : '会话 ${hit.sessionId}',
+      title: hit.sessionTitle.isNotEmpty ? hit.sessionTitle : context.l10n.hubSessionFallback(hit.sessionId),
       preview: hit.snippet,
       updatedAt: hit.updatedAt,
       workspacePath: hit.workspacePath,
@@ -768,7 +777,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   @override
   void initState() {
     super.initState();
-    _newChatGreeting = _kNewChatGreetings[_greetingRng.nextInt(_kNewChatGreetings.length)];
+    _greetingIndex = _greetingRng.nextInt(_kGreetingCount);
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScrollChanged);
     _sessionKeepAliveTimer = Timer.periodic(const Duration(minutes: 10), (_) {
@@ -799,6 +808,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       Future.microtask(() {
         ref.read(hubControllerProvider.notifier).initializeForUser(widget.user);
       });
+      if (!WidgetsBinding.instance.runtimeType.toString().contains('TestWidgetsFlutterBinding')) {
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          if (!mounted) return;
+          if (!await OnboardingPrefs.hasSeen() && mounted) {
+            final hubState = ref.read(hubControllerProvider);
+            final hasNode = _pickWinCliTargetNode(hubState) != null;
+            await showOnboardingWizardDialog(
+              context,
+              onLaunchCliInstallSession: hasNode ? _launchWinCliInstallSession : null,
+            );
+          }
+        });
+      }
     } else {
       Future.microtask(() {
         final split = ref.read(splitWorkspaceProvider);
@@ -853,6 +875,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   @override
   void dispose() {
     _sessionKeepAliveTimer?.cancel();
+    for (final t in _btwPollTimersByKey.values) {
+      t.cancel();
+    }
+    _btwPollTimersByKey.clear();
     _desktopDropSub?.cancel();
     _shareSub?.cancel();
     _widgetActionSub?.cancel();
@@ -1253,7 +1279,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     for (final path in evt.paths) {
       final meta = await DesktopWindowService.instance.statLocalFile(path);
       if (meta == null) {
-        _showSnack('暂不支持直接拖入文件夹，请先压缩后传送', isError: true);
+        _showSnack(context.l10n.hubDropFolderUnsupported, isError: true);
         continue;
       }
       if (meta.size <= 25 * 1024 * 1024) {
@@ -1273,10 +1299,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         }
       }
       if (nodeId.isEmpty || !hubState.canWrite) {
-        _showSnack('文件较大或当前节点只读，无法上传：${meta.filename}', isError: true);
+        _showSnack(context.l10n.hubUploadBlocked(meta.filename), isError: true);
         continue;
       }
-      _showSnack('正在流式传送 ${meta.filename} 至工作区 scratch...');
+      _showSnack(context.l10n.hubStreamingToScratch(meta.filename));
       try {
         await api.uploadLocalFileToNodeRoot(
           nodeId: nodeId,
@@ -1286,12 +1312,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           contentLength: meta.size,
         );
         if (mounted) {
-          _showSnack('已送达 ${hubState.currentNode?.name ?? nodeId}/scratch/${meta.filename}');
+          _showSnack(context.l10n.hubDeliveredToScratch(hubState.currentNode?.name ?? nodeId, meta.filename));
           unawaited(ref.read(hubControllerProvider.notifier).refreshFileRoots());
         }
       } catch (e) {
         if (mounted) {
-          _showSnack('传送失败: $e', isError: true);
+          _showSnack(context.l10n.hubTransferFailed('$e'), isError: true);
         }
       }
     }
@@ -1337,7 +1363,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     if (err != null) {
       _showSnack(err, isError: true);
     } else {
-      _showSnack('📎 附件已就绪: ${picked.filename}');
+      _showSnack(context.l10n.hubAttachReady(picked.filename));
     }
   }
 
@@ -1363,11 +1389,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final failCount = errors.where((e) => e != null).length;
     final okCount = picked.length - failCount;
     if (failCount == 0) {
-      _showSnack('📎 已添加 $okCount 个附件');
+      _showSnack(context.l10n.hubAttachAddedCount(okCount));
     } else if (okCount > 0) {
-      _showSnack('📎 已添加 $okCount 个附件，$failCount 个上传失败', isError: true);
+      _showSnack(context.l10n.hubAttachPartialFail(okCount, failCount), isError: true);
     } else {
-      _showSnack(errors.first ?? '附件上传失败', isError: true);
+      _showSnack(errors.first ?? context.l10n.hubAttachFailed, isError: true);
     }
   }
 
@@ -1400,12 +1426,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           final prefix = _inputController.text.trim().isNotEmpty ? '\n' : '';
           _insertText('$prefix$sharedText');
           if (payload.files.isEmpty) {
-            _showSnack('已填入来自其他应用的分享内容');
+            _showSnack(context.l10n.hubSharedTextFilled);
           }
         }
         if (payload.files.isNotEmpty) {
           if (!ref.read(hubControllerProvider).canWrite) {
-            _showSnack('当前节点为只读权限，无法上传分享的文件', isError: true);
+            _showSnack(context.l10n.hubSharedFileReadOnly, isError: true);
             for (final f in payload.files) {
               unawaited(PlatformBridge.deleteLocalFile(f.path));
             }
@@ -1437,7 +1463,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final bytes = await PlatformBridge.readLocalFileBytes(photo.path);
     unawaited(PlatformBridge.deleteLocalFile(photo.path));
     if (bytes == null || bytes.isEmpty) {
-      _showSnack('未能读取拍摄的照片', isError: true);
+      _showSnack(context.l10n.hubPhotoReadFailed, isError: true);
       return;
     }
     await _onPickedLocalFile(
@@ -1499,7 +1525,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     } else {
       HapticFeedback.lightImpact();
       if (expectQueue) {
-        _showSnack('已加入待发队列');
+        _showSnack(context.l10n.hubQueuedToast);
       }
     }
   }
@@ -1510,7 +1536,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     if (err != null) {
       _showSnack(err, isError: true);
     } else {
-      _showSnack('已向 Agent 发送停止指令');
+      _showSnack(context.l10n.hubStopSentToast);
     }
   }
 
@@ -1558,7 +1584,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           (s) => s?.id == sessionId,
           orElse: () => null,
         );
-    final target = found ?? SessionItem(id: sessionId, title: title.isNotEmpty ? title : '自动化任务');
+    final target = found ?? SessionItem(id: sessionId, title: title.isNotEmpty ? title : context.l10n.hubAutomationTask);
     if (mounted && _showAutomationsView) {
       setState(() => _showAutomationsView = false);
     }
@@ -1583,9 +1609,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     if (err != null) {
       _showSnack(err, isError: true);
     } else {
+      ref.read(splitWorkspaceProvider.notifier).closeIfSecondaryMatches(sessionId);
       _showSnack(
-        '已归档会话',
-        actionLabel: '撤销',
+        context.l10n.hubArchivedToast,
+        actionLabel: context.l10n.hubUndo,
         onAction: () async {
           final restoreErr =
               await ref.read(hubControllerProvider.notifier).restoreSession(sessionId);
@@ -1593,7 +1620,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           if (restoreErr != null) {
             _showSnack(restoreErr, isError: true);
           } else {
-            _showSnack('已撤销归档');
+            _showSnack(context.l10n.hubUndoneArchiveToast);
           }
         },
       );
@@ -1607,9 +1634,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       _showSnack(err, isError: true);
       return;
     }
+    ref.read(splitWorkspaceProvider.notifier).closeIfSecondaryMatches(session.id);
     _showSnack(
-      '已归档「${session.title}」',
-      actionLabel: '撤销',
+      context.l10n.hubArchivedNamedToast(session.title),
+      actionLabel: context.l10n.hubUndo,
       onAction: () async {
         final restoreErr =
             await ref.read(hubControllerProvider.notifier).restoreSession(session.id);
@@ -1617,7 +1645,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         if (restoreErr != null) {
           _showSnack(restoreErr, isError: true);
         } else {
-          _showSnack('已恢复「${session.title}」');
+          _showSnack(context.l10n.hubRestoredNamedToast(session.title));
         }
       },
     );
@@ -1631,7 +1659,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     if (err != null) {
       _showSnack(err, isError: true);
     } else {
-      _showSnack('已永久删除会话');
+      _showSnack(context.l10n.hubDeletedPermToast);
     }
   }
 
@@ -1650,7 +1678,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final hubState = ref.read(hubControllerProvider);
     final nodeId = hubState.selectedNodeId;
     if (nodeId.isEmpty) {
-      _showSnack('尚未选择控制节点');
+      _showSnack(context.l10n.hubNoNodeSelected);
       return;
     }
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -1690,7 +1718,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final hubState = ref.read(hubControllerProvider);
     final nodeId = hubState.selectedNodeId;
     if (nodeId.isEmpty) {
-      _showSnack('请先选择目标节点', isError: true);
+      _showSnack(context.l10n.hubSelectTargetNode, isError: true);
       return;
     }
     final nodeName = hubState.currentNode?.name ?? nodeId;
@@ -1706,12 +1734,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     if (!mounted) return;
     if (res == null) {
       _showSnack(
-        '桌面最多关注 ${WidgetPrefsState.maxPinnedSessions} 个会话，可在设置中调整',
+        context.l10n.hubWidgetPinLimit(WidgetPrefsState.maxPinnedSessions),
         isError: true,
       );
       return;
     }
-    _showSnack(res ? '已固定到桌面小组件' : '已取消桌面关注');
+    _showSnack(res ? context.l10n.hubWidgetPinnedToast : context.l10n.hubWidgetUnpinnedToast);
     _scheduleSyncWidgetSnapshot(immediate: true);
   }
 
@@ -1767,7 +1795,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       }
       matched ??= SessionItem(
         id: evt.sessionId,
-        title: '已关注会话',
+        title: context.l10n.hubPinnedSessionsTitle,
         updatedAt: '',
         lastModified: '',
       );
@@ -1877,12 +1905,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
     final activeProjectLabel = hubState.draftProjectName.isNotEmpty
         ? hubState.draftProjectName
-        : '默认目录 (scratch)';
+        : context.l10n.hubDefaultScratchDir;
 
     final modeLabel = switch (hubState.selectedMode) {
-      'plan' => '规划模式',
-      'fast' => '快速模式',
-      _ => '自动模式',
+      'plan' => context.l10n.chatModelModePlan,
+      'fast' => context.l10n.hubModeFast,
+      _ => context.l10n.hubModeAuto,
     };
 
     return Wrap(
@@ -1892,7 +1920,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       children: [
         PopupMenuButton<String>(
           key: const ValueKey('draft_project_picker'),
-          tooltip: '选择目标项目/工作区',
+          tooltip: context.l10n.hubSelectWorkspaceTip,
           onSelected: (value) {
             if (value == '__open_new_workspace__') {
               unawaited(_openNewProjectDialog());
@@ -1920,7 +1948,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     Icon(Icons.create_new_folder_outlined, size: 16, color: primary),
                     const SizedBox(width: 8),
                     Text(
-                      '打开 / 新建项目工作区...',
+                      context.l10n.hubOpenNewWorkspaceMenu,
                       style: TextStyle(color: primary, fontWeight: FontWeight.w600),
                     ),
                   ],
@@ -1928,9 +1956,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               ),
               const PopupMenuDivider(),
             ],
-            const PopupMenuItem<String>(
+            PopupMenuItem<String>(
               value: '__scratch__',
-              child: Text('默认目录 (scratch)'),
+              child: Text(context.l10n.hubDefaultScratchDir),
             ),
             for (final name in projectMap.keys)
               PopupMenuItem<String>(
@@ -1968,12 +1996,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         ),
         PopupMenuButton<String>(
           key: const ValueKey('draft_mode_picker'),
-          tooltip: '选择执行模式',
+          tooltip: context.l10n.hubSelectExecModeTip,
           onSelected: hubNotifier.setSelectedMode,
-          itemBuilder: (_) => const [
-            PopupMenuItem<String>(value: 'auto', child: Text('自动模式 (Auto)')),
-            PopupMenuItem<String>(value: 'plan', child: Text('规划模式 (Plan)')),
-            PopupMenuItem<String>(value: 'fast', child: Text('快速模式 (Fast)')),
+          itemBuilder: (_) => [
+            PopupMenuItem<String>(value: 'auto', child: Text(context.l10n.hubModeAutoMenu)),
+            PopupMenuItem<String>(value: 'plan', child: Text(context.l10n.hubModePlanMenu)),
+            PopupMenuItem<String>(value: 'fast', child: Text(context.l10n.hubModeFastMenu)),
           ],
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -2110,7 +2138,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           candidates.add(AtMentionCandidate(
             category: 'file',
             title: base,
-            subtitle: '本轮变更',
+            subtitle: context.l10n.hubTurnChangesSubtitle,
             insertText: '@$p',
           ));
         }
@@ -2134,7 +2162,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
     if (_mentionCategory == 'all' || _mentionCategory == 'session') {
       final allSessions = <(SessionItem, String)>[
-        for (final s in hubState.generalSessions) (s, '历史会话'),
+        for (final s in hubState.generalSessions) (s, context.l10n.hubHistorySessionTag),
         for (final entry in hubState.projects.entries)
           for (final s in entry.value) (s, entry.key),
       ];
@@ -2233,12 +2261,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   selectedId.trim().isEmpty ||
                   selectedId == liveState.activeSessionModel) {
                 _showSnack(
-                  liveState.activeSessionId.isEmpty ? '已恢复默认模型' : '已恢复沿用当前会话模型',
+                  liveState.activeSessionId.isEmpty ? context.l10n.hubModelRestoredDefault : context.l10n.hubModelRestoredCurrent,
                 );
               } else {
                 final label = formatModelDisplayName(selectedId, models);
                 _showSnack(
-                  liveState.activeSessionId.isEmpty ? '已选择模型 $label' : '下一条消息将切换为 $label',
+                  liveState.activeSessionId.isEmpty ? context.l10n.hubModelSelected(label) : context.l10n.chatModelPendingSwitch(label),
                 );
               }
             },
@@ -2284,7 +2312,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               _rightPanelOpen = false;
             }
           });
-          _showSnack('📦 文件 [${data.name}] 为二进制文件，已自动转为下载通道');
+          _showSnack(context.l10n.wsViewerBinaryRedirect(data.name));
           return await _downloadFileResult(relPath, rootId: rootId, filename: data.name);
         }
         final isReadOnlyVirtualRoot = data.rootId == '__session__';
@@ -2315,7 +2343,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         }
         return await _downloadFileResult(relPath, rootId: rootId);
       } on ApiException catch (e) {
-        final msg = '读取失败: ${e.message}';
+        final msg = context.l10n.hubReadFailed(e.message);
         if (mounted && reqId == _sidePreviewReqId) {
           setState(() {
             _loadingSidePreview = false;
@@ -2324,7 +2352,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         }
         return msg;
       } catch (e) {
-        final msg = '读取异常: $e';
+        final msg = context.l10n.hubReadException('$e');
         if (mounted && reqId == _sidePreviewReqId) {
           setState(() {
             _loadingSidePreview = false;
@@ -2369,9 +2397,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     } on BinaryFileApiException {
       return await _downloadFileResult(relPath, rootId: rootId);
     } on ApiException catch (e) {
-      return '读取失败: ${e.message}';
+      return context.l10n.hubReadFailed(e.message);
     } catch (e) {
-      return '读取异常: $e';
+      return context.l10n.hubReadException('$e');
     }
   }
 
@@ -2410,7 +2438,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         });
         return null;
       } on ApiException catch (e) {
-        final msg = '文档预览失败: ${e.message}';
+        final msg = context.l10n.hubDocPreviewFailed(e.message);
         if (mounted && reqId == _sidePreviewReqId) {
           setState(() {
             _loadingSidePreview = false;
@@ -2419,7 +2447,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         }
         return msg;
       } catch (e) {
-        final msg = '文档预览异常: $e';
+        final msg = context.l10n.hubDocPreviewException('$e');
         if (mounted && reqId == _sidePreviewReqId) {
           setState(() {
             _loadingSidePreview = false;
@@ -2455,9 +2483,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       );
       return null;
     } on ApiException catch (e) {
-      return '文档预览失败: ${e.message}';
+      return context.l10n.hubDocPreviewFailed(e.message);
     } catch (e) {
-      return '文档预览异常: $e';
+      return context.l10n.hubDocPreviewException('$e');
     }
   }
 
@@ -2540,11 +2568,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   void _openTerminalPanel(HubState hubState) {
     if (hubState.selectedNodeId.isEmpty) {
-      _showSnack('当前尚未连接节点', isError: true);
+      _showSnack(context.l10n.wsExplorerConnectFirst, isError: true);
       return;
     }
     if (!hubState.canWrite) {
-      _showSnack('当前节点为只读权限，无法打开远程终端', isError: true);
+      _showSnack(context.l10n.hubTerminalReadOnly, isError: true);
       return;
     }
     if (ResponsiveLayout.useSideWorkspacePanel(context)) {
@@ -2614,7 +2642,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     ),
                     IconButton(
                       icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                      tooltip: '外部打开',
+                      tooltip: context.l10n.hubOpenExternal,
                       onPressed: () {
                         Navigator.of(ctx).pop();
                         _openMediaExternal(cleanPath, rootId: rootId);
@@ -2622,7 +2650,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     ),
                     IconButton(
                       icon: const Icon(Icons.download_rounded, size: 18),
-                      tooltip: '下载图片',
+                      tooltip: context.l10n.hubDownloadImage,
                       onPressed: () {
                         Navigator.of(ctx).pop();
                         _downloadFile(cleanPath, rootId: rootId, filename: displayName);
@@ -2630,7 +2658,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     ),
                     IconButton(
                       icon: const Icon(Icons.close_rounded, size: 18),
-                      tooltip: '关闭',
+                      tooltip: context.l10n.commonClose,
                       onPressed: () => Navigator.of(ctx).pop(),
                     ),
                   ],
@@ -2666,7 +2694,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                             children: [
                               const Icon(Icons.broken_image_outlined, size: 36, color: Colors.grey),
                               const SizedBox(height: 8),
-                              const Text('图片预览加载失败', style: TextStyle(fontSize: 12.5)),
+                              Text(context.l10n.hubImagePreviewFailed, style: const TextStyle(fontSize: 12.5)),
                               const SizedBox(height: 10),
                               OutlinedButton.icon(
                                 onPressed: () {
@@ -2674,7 +2702,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                   _downloadFile(cleanPath, rootId: rootId, filename: displayName);
                                 },
                                 icon: const Icon(Icons.download_rounded, size: 16),
-                                label: const Text('转为下载'),
+                                label: Text(context.l10n.hubSwitchToDownload),
                               ),
                             ],
                           ),
@@ -2772,7 +2800,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final roots = await hub.refreshFileRoots();
     final state = ref.read(hubControllerProvider);
     if (roots.isEmpty) {
-      _showSnack('当前节点没有配置可浏览的文件根目录', isError: true);
+      _showSnack(context.l10n.hubNoBrowseRoots, isError: true);
       return;
     }
 
@@ -2863,7 +2891,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final hubState = ref.read(hubControllerProvider);
     final hub = ref.read(hubControllerProvider.notifier);
     if (hubState.activeSessionId.isEmpty) {
-      _showSnack('请先选择一个会话');
+      _showSnack(context.l10n.hubSelectSessionFirst);
       return;
     }
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -3120,8 +3148,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               Expanded(
                 child: Text(
                   syncing
-                      ? '正在同步最新对话（当前显示本地缓存$timeStr）'
-                      : '离线只读缓存（电脑断联时可浏览最近对话$timeStr）',
+                      ? context.l10n.hubCacheSyncingBanner(timeStr)
+                      : context.l10n.hubCacheOfflineBanner(timeStr),
                   style: TextStyle(fontSize: 11.5, color: textColor, fontWeight: FontWeight.w500),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -3134,7 +3162,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                     child: Text(
-                      '重连',
+                      context.l10n.hubReconnectBtn,
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,
@@ -3151,7 +3179,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   }
 
   String _formatBytes(int bytes) {
-    if (bytes <= 0) return '未知大小';
+    if (bytes <= 0) return context.l10n.hubUnknownSize;
     if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
     return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
@@ -3198,7 +3226,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               ),
               const SizedBox(height: 6),
               Text(
-                '已下载到本地缓存 (${_formatBytes(file.sizeBytes)})',
+                context.l10n.hubDownloadedCacheToast(_formatBytes(file.sizeBytes)),
                 style: TextStyle(
                   fontSize: 12,
                   color: isDark ? Colors.white54 : Colors.black54,
@@ -3210,16 +3238,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   Expanded(
                     child: OutlinedButton.icon(
                       icon: const Icon(Icons.share_rounded, size: 18),
-                      label: const Text('转发 / 分享'),
+                      label: Text(context.l10n.hubForwardShare),
                       onPressed: () async {
                         Navigator.pop(ctx);
                         final ok = await AndroidNativeBridge.shareLocalFile(
                           file.path,
                           mimeType: file.mimeType,
-                          title: '分享 ${file.filename}',
+                          title: context.l10n.hubShareTitle(file.filename),
                         );
                         if (!ok && mounted) {
-                          _showSnack('未能唤起系统分享面板', isError: true);
+                          _showSnack(context.l10n.hubShareFailed, isError: true);
                         }
                       },
                     ),
@@ -3228,7 +3256,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   Expanded(
                     child: FilledButton.icon(
                       icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                      label: const Text('直接打开'),
+                      label: Text(context.l10n.hubOpenDirect),
                       onPressed: () async {
                         Navigator.pop(ctx);
                         final ok = await AndroidNativeBridge.openLocalFile(
@@ -3236,7 +3264,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                           mimeType: file.mimeType,
                         );
                         if (!ok && mounted) {
-                          _showSnack('未找到可打开此类型文件的应用，可尝试转发给其他应用', isError: true);
+                          _showSnack(context.l10n.hubNoAppForFile, isError: true);
                         }
                       },
                     ),
@@ -3275,7 +3303,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       return null;
     }
     if (res.error != null || res.file == null) {
-      return res.error ?? '下载失败';
+      return res.error ?? context.l10n.hubDownloadFailed;
     }
     final file = res.file!;
     if (autoOpen) {
@@ -3311,9 +3339,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     if (err != null) {
       _showSnack(err, isError: true);
     } else if (AndroidNativeBridge.isAndroidNative) {
-      _showSnack('已交由系统下载器后台下载，进度请见通知栏');
+      _showSnack(context.l10n.hubSystemDownloaderToast);
     } else {
-      _showSnack('已发起安全下载');
+      _showSnack(context.l10n.hubSecureDownloadToast);
     }
   }
 
@@ -3369,6 +3397,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     );
   }
 
+  HostNode? _pickWinCliTargetNode(HubState hubState) {
+    final onlineWritable = hubState.nodes.where((n) => n.isOnline && n.canWrite).toList();
+    if (onlineWritable.isEmpty) return null;
+    for (final n in onlineWritable) {
+      if (n.id == hubState.selectedNodeId) return n;
+    }
+    for (final n in onlineWritable) {
+      final lowId = n.id.toLowerCase();
+      final lowName = n.name.toLowerCase();
+      if (n.engine.toLowerCase() == 'ide' ||
+          lowId.contains('win') ||
+          lowName.contains('win')) {
+        return n;
+      }
+    }
+    return onlineWritable.first;
+  }
+
+  Future<void> _launchWinCliInstallSession(String prompt) async {
+    final hubNotifier = ref.read(hubControllerProvider.notifier);
+    final hubState = ref.read(hubControllerProvider);
+    final target = _pickWinCliTargetNode(hubState);
+    if (target == null) return;
+    if (target.id != hubState.selectedNodeId) {
+      await _handleSwitchNode(target.id);
+    }
+    hubNotifier.startNewSessionDraft();
+    final err = await hubNotifier.sendMessage(prompt);
+    if (err != null && err.isNotEmpty && mounted) {
+      _showSnack(err, isError: true);
+    }
+  }
+
   void _showSettingsDialog({SettingsCategory? initialCategory}) {
     final auth = ref.read(authControllerProvider);
     SettingsView.open(
@@ -3386,7 +3447,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       onSaveUrl: (newUrl) async {
         await ref.read(authControllerProvider.notifier).updateServerUrl(newUrl);
         if (mounted) {
-          _showSnack('已保存网关地址: $newUrl（下次重连生效）');
+          _showSnack(context.l10n.hubGatewaySavedToast(newUrl));
         }
       },
       onLogout: _confirmLogout,
@@ -3397,14 +3458,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('退出登录'),
-        content: const Text('确定要退出当前账号吗？'),
+        title: Text(context.l10n.hubLogoutTitle),
+        content: Text(context.l10n.hubLogoutConfirm),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.l10n.commonCancel)),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-            child: const Text('退出'),
+            child: Text(context.l10n.hubLogoutBtn),
           ),
         ],
       ),
@@ -3420,7 +3481,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final currentNode = hubState.currentNode ?? hubState.nodes.first;
 
     return PopupMenuButton<String>(
-      tooltip: '切换目标电脑',
+      tooltip: context.l10n.hubSwitchComputerTip,
       offset: const Offset(0, 45),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       color: isDark ? AppColors.darkCard : AppColors.lightBg,
@@ -3480,7 +3541,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  !node.isOnline ? '离线' : (node.engineAlive ? '在线' : '未启动'),
+                  !node.isOnline ? context.l10n.hubStatusOffline : (node.engineAlive ? context.l10n.hubStatusOnline : context.l10n.hubStatusNotStarted),
                   style: TextStyle(
                     fontSize: 10,
                     color: !node.isOnline
@@ -3608,7 +3669,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         unawaited(hubNotifier.fetchModels());
         final err = await hubNotifier.fetchQuota(force: true);
         if (err != null && err.isNotEmpty && mounted) {
-          _showSnack('刷新配额失败: $err', isError: true);
+          _showSnack(context.l10n.hubRefreshQuotaFailed('$err'), isError: true);
         }
       },
       canWrite: hubState.canWrite,
@@ -3616,18 +3677,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       allowNewSession: allowNewSession,
       onNewSession: () {
         if (_showAutomationsView) {
-          setState(() {
-            _showAutomationsView = false;
-          });
+          setState(() => _showAutomationsView = false);
         }
         _rotateNewChatGreeting();
         ref.read(hubControllerProvider.notifier).startNewSessionDraft();
       },
       onNewSessionInProject: (projName, wsPath, rootId) {
         if (_showAutomationsView) {
-          setState(() {
-            _showAutomationsView = false;
-          });
+          setState(() => _showAutomationsView = false);
         }
         _rotateNewChatGreeting();
         ref.read(hubControllerProvider.notifier).startNewSessionDraft(
@@ -3644,9 +3701,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       runningSessionIds: hubState.runningSessionIds,
       onSwitchSession: (s) {
         if (_showAutomationsView) {
-          setState(() {
-            _showAutomationsView = false;
-          });
+          setState(() => _showAutomationsView = false);
         }
         hubNotifier.selectSession(s);
       },
@@ -3706,7 +3761,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       secondarySessionId: (!widget.isSecondaryPane && splitState.isOpen)
           ? splitState.secondarySessionId
           : null,
-      secondaryPaneBadgeLabel: splitState.isSwapped ? '左' : '右',
+      secondaryPaneBadgeLabel: splitState.isSwapped ? context.l10n.hubSecondaryPaneLeftBadge : context.l10n.hubSecondaryPaneBadge,
       onOpenInSplitPane: canSplit
           ? (session) {
               setState(() {
@@ -3747,27 +3802,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('重启 Antigravity 桌面端？'),
-        content: Text('将通过网关重启【$nodeName】的 Antigravity.exe 进程并等待重新连接（当前会话历史不会丢失）。'),
+        title: Text(context.l10n.hubRestartIdeTitle),
+        content: Text(context.l10n.hubRestartIdeBody(nodeName)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(context.l10n.commonCancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('立即重启'),
+            child: Text(context.l10n.hubRestartNowBtn),
           ),
         ],
       ),
     );
     if (confirmed != true || !mounted) return;
-    _showSnack('正在重启 $nodeName 的 Antigravity 桌面端...');
+    _showSnack(context.l10n.hubRestartingIdeToast(nodeName));
     final api = ref.read(apiClientProvider);
     final (ok, msg) = await api.restartNodeEngine(nodeId);
     if (!mounted) return;
     _showSnack(
-      msg.isNotEmpty ? msg : (ok ? '已重启桌面端' : '重启失败'),
+      msg.isNotEmpty ? msg : (ok ? context.l10n.wsTermRestartedIde : context.l10n.wsTermRestartFailed),
       isError: !ok,
     );
     if (ok) {
@@ -3791,12 +3846,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final ok = await showRemoteOAuthDialog(
       context,
       isDark: isDark,
-      title: '${node?.name ?? nodeId} · 官方账号切换',
+      title: context.l10n.hubOfficialSwitchTitle(node?.name ?? nodeId),
       autoLaunchBrowser: true,
-      loadingMessage: '正在后台驱动 agy 登出并拉取官方 Google 登录链接...',
+      loadingMessage: context.l10n.hubOfficialSwitchLoading,
       submittingMessage: isIde
-          ? '正在完成官方登录并自动重启桌面端 IDE...'
-          : '正在完成官方登录并刷新配额...',
+          ? context.l10n.hubOfficialSwitchCompletingRestart
+          : context.l10n.hubOfficialSwitchCompletingRefresh,
       onStartOAuth: () => api.startAccountOAuthSwitch(nodeId),
       onCompleteOAuth: ({
         required String targetType,
@@ -3821,7 +3876,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     );
     if (!mounted) return;
     if (ok) {
-      _showSnack(completedMessage ?? '官方账号切换完成，正在刷新配额');
+      _showSnack(completedMessage ?? context.l10n.hubOfficialSwitchDone);
       unawaited(hubNotifier.refreshNodes());
       unawaited(hubNotifier.fetchQuota(force: true));
     }
@@ -3918,7 +3973,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           builder: (_, pinned, __) => IconButton(
             key: const ValueKey('desktop_always_on_top_btn'),
             visualDensity: VisualDensity.compact,
-            tooltip: pinned ? '取消窗口置顶' : '窗口置顶',
+            tooltip: pinned ? context.l10n.hubWinUnpinTip : context.l10n.hubWinPinTip,
             icon: Icon(
               pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
               size: 18,
@@ -3930,7 +3985,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         IconButton(
           key: const ValueKey('desktop_portal_capsule_btn'),
           visualDensity: VisualDensity.compact,
-          tooltip: '收起为传送门小胶囊 (Ctrl+Shift+M)',
+          tooltip: context.l10n.hubWinCapsuleTip,
           icon: Icon(
             Icons.picture_in_picture_alt_rounded,
             size: 18,
@@ -3944,7 +3999,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       ],
       _DesktopCaptionButton(
         key: const ValueKey('desktop_win_minimize_btn'),
-        tooltip: '最小化',
+        tooltip: context.l10n.hubWinMinimizeTip,
         icon: Icons.remove_rounded,
         iconColor: textSecondary,
         isDark: isDark,
@@ -3954,7 +4009,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         valueListenable: DesktopWindowService.instance.maximizedNotifier,
         builder: (_, maximized, __) => _DesktopCaptionButton(
           key: const ValueKey('desktop_win_maximize_btn'),
-          tooltip: maximized ? '还原窗口' : '最大化',
+          tooltip: maximized ? context.l10n.hubWinRestoreTip : context.l10n.hubWinMaximizeTip,
           icon: maximized
               ? Icons.filter_none_rounded
               : Icons.crop_square_rounded,
@@ -3966,7 +4021,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       ),
       _DesktopCaptionButton(
         key: const ValueKey('desktop_win_close_btn'),
-        tooltip: '关闭窗口',
+        tooltip: context.l10n.hubWinCloseTip,
         icon: Icons.close_rounded,
         iconColor: textSecondary,
         isDark: isDark,
@@ -4031,7 +4086,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           if (_isSidebarCollapsed) ...[
             IconButton(
               key: const ValueKey('desktop_expand_sidebar_btn'),
-              tooltip: '展开侧边栏',
+              tooltip: context.l10n.sidebarExpand,
               visualDensity: VisualDensity.compact,
               constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
               padding: EdgeInsets.zero,
@@ -4065,7 +4120,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       Flexible(
                         child: Text(
                           _showAutomationsView
-                              ? '自动化任务'
+                              ? context.l10n.hubAutomationTask
                               : hubState.activeSessionTitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -4108,7 +4163,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         if (!tightHeader) ...[
                           const SizedBox(width: 5),
                           Text(
-                            hubState.isConnecting ? '连接中...' : '未连接',
+                            hubState.isConnecting ? context.l10n.hubConnecting : context.l10n.hubDisconnected,
                             style: TextStyle(fontSize: 12, color: textSecondary),
                           ),
                         ],
@@ -4134,7 +4189,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 size: 19,
                 color: _isChatSearching ? primary : textSecondary,
               ),
-              tooltip: '搜索对话内容',
+              tooltip: context.l10n.hubSearchInChatTip,
               onPressed: () {
                 if (_isChatSearching) {
                   _closeChatSearch();
@@ -4148,7 +4203,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
               padding: EdgeInsets.zero,
               icon: Icon(Icons.auto_awesome_mosaic_outlined, size: 19, color: textSecondary),
-              tooltip: '会话文档 (Artifacts)',
+              tooltip: context.l10n.chatMenuArtifacts,
               onPressed: _openSessionArtifacts,
             ),
           ],
@@ -4167,14 +4222,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               IconButton(
                 key: const ValueKey('split_pane_close_btn'),
                 visualDensity: VisualDensity.compact,
-                tooltip: '关闭分屏',
+                tooltip: context.l10n.hubCloseSplitTip,
                 icon: Icon(Icons.close_rounded, size: 19, color: textSecondary),
                 onPressed: () =>
                     ref.read(splitWorkspaceProvider.notifier).closeSplit(),
               )
             else if (isSplitPaneOpen)
               Tooltip(
-                message: '互换左右窗格位置',
+                message: context.l10n.hubSwapSplitTip,
                 child: InkWell(
                   key: const ValueKey('split_pane_swap_btn'),
                   borderRadius: BorderRadius.circular(8),
@@ -4201,7 +4256,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         ),
                         const SizedBox(width: 5),
                         Text(
-                          '分屏',
+                          context.l10n.workspaceSplitView,
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
@@ -4215,7 +4270,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               )
             else
               Tooltip(
-                message: '开启双栏分屏（跨节点 / 跨会话独立并行）',
+                message: context.l10n.hubOpenSplitTip,
                 child: InkWell(
                   key: const ValueKey('desktop_split_pane_toggle_btn'),
                   borderRadius: BorderRadius.circular(8),
@@ -4250,7 +4305,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         ),
                         const SizedBox(width: 5),
                         Text(
-                          '分屏',
+                          context.l10n.workspaceSplitView,
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w500,
@@ -4266,7 +4321,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           if (hasWorkspaceContent) ...[
             const SizedBox(width: 6),
             Tooltip(
-              message: _rightPanelOpen ? '收起右侧工作区' : '展开右侧工作区（文件与预览 / 评审 / 远程终端）',
+              message: _rightPanelOpen ? context.l10n.workspaceToggleCollapse : context.l10n.hubExpandWorkspaceTip,
               child: InkWell(
                 key: const ValueKey('desktop_workspace_toggle_btn'),
                 borderRadius: BorderRadius.circular(8),
@@ -4347,7 +4402,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        '工作区',
+                        context.l10n.workspacePanel,
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: _rightPanelOpen ? FontWeight.w600 : FontWeight.w500,
@@ -4362,7 +4417,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           ] else if (canUseTerminal) ...[
             IconButton(
               visualDensity: VisualDensity.compact,
-              tooltip: '远程终端 (PTY)',
+              tooltip: context.l10n.hubTerminalTabTip,
               icon: Icon(
                 Icons.terminal_rounded,
                 size: 19,
@@ -4381,8 +4436,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
               padding: EdgeInsets.zero,
               tooltip: _terminalMounted && _terminalLive
-                  ? '收起右侧栏（终端后台保持运行）'
-                  : '收起右侧工作区',
+                  ? context.l10n.hubCollapseRightKeepTermTip
+                  : context.l10n.workspaceToggleCollapse,
               icon: Icon(
                 Icons.keyboard_double_arrow_right_rounded,
                 size: 19,
@@ -4412,18 +4467,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     ref.listen<HubState>(hubControllerProvider, (prev, next) {
       if (prev != null && prev.selectedNodeId != next.selectedNodeId) {
         if (mounted) {
+          final switchedToOtherNode = next.selectedNodeId.isNotEmpty;
           setState(() {
             _sidePreviewReqId++;
-            _sidePreviewFile = null;
+            if (switchedToOtherNode) {
+              _sidePreviewFile = null;
+              _sidePreviewError = null;
+              _terminalMounted = false;
+              _terminalLive = false;
+              _mobileTerminalOpen = false;
+              _sideReviewMounted = false;
+              _showAutomationsView = false;
+            }
             _loadingSidePreview = false;
-            _sidePreviewError = null;
-            _terminalMounted = false;
-            _terminalLive = false;
-            _mobileTerminalOpen = false;
-            _sideReviewMounted = false;
-            _showAutomationsView = false;
             if (next.selectedNodeId.isEmpty) {
-              _rightPanelOpen = false;
               _enabledAutomationsCount = 0;
             }
           });
@@ -4488,7 +4545,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   id: targetSid,
                   title: (split.pendingTargetSessionTitle ?? '').trim().isNotEmpty
                       ? split.pendingTargetSessionTitle!.trim()
-                      : '会话',
+                      : context.l10n.hubSessionFallbackTitle,
                   rootId: (split.pendingTargetRootId ?? '').trim().isNotEmpty
                       ? split.pendingTargetRootId!.trim()
                       : 'scratch',
@@ -4620,7 +4677,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         if (_lastBackPressAt == null ||
             now.difference(_lastBackPressAt!) > const Duration(seconds: 2)) {
           _lastBackPressAt = now;
-          _showSnack('再按一次返回键退出应用');
+          _showSnack(context.l10n.hubBackTwiceExit);
           return;
         }
         SystemNavigator.pop();
@@ -4679,8 +4736,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       : (currentNode.engine == 'cli' ? 'CLI' : 'IDE');
                   final subLabel = !isConnected
                       ? (nodeTitle.isNotEmpty
-                          ? '$nodeTitle · ${isConnecting ? '事件流连接中...' : '未连接'}'
-                          : (isConnecting ? '事件流连接中...' : '未连接'))
+                          ? '$nodeTitle · ${isConnecting ? context.l10n.hubStreamConnecting : context.l10n.hubDisconnected}'
+                          : (isConnecting ? context.l10n.hubStreamConnecting : context.l10n.hubDisconnected))
                       : (nodeTitle.isNotEmpty
                           ? (engineLabel.isNotEmpty ? '$nodeTitle · $engineLabel' : nodeTitle)
                           : '');
@@ -4728,7 +4785,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     subtitleRow = canSwitchNodes
                         ? PopupMenuButton<String>(
                             key: const ValueKey('mobile_appbar_node_switch'),
-                            tooltip: '快速切换控制节点',
+                            tooltip: context.l10n.hubQuickSwitchNodeTip,
                             padding: EdgeInsets.zero,
                             offset: const Offset(0, 24),
                             color: isDark ? AppColors.darkCard : AppColors.lightBg,
@@ -4819,7 +4876,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     children: [
                       Text(
                         _showAutomationsView
-                            ? '自动化任务'
+                            ? context.l10n.hubAutomationTask
                             : hubState.activeSessionTitle,
                         style: TextStyle(
                           fontSize: 14.5,
@@ -4839,7 +4896,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     icon: Icon(_isChatSearching ? Icons.search_off_rounded : Icons.search_rounded, size: 20),
-                    tooltip: '搜索对话内容',
+                    tooltip: context.l10n.hubSearchInChatTip,
                     onPressed: () {
                       if (_isChatSearching) {
                         _closeChatSearch();
@@ -4851,7 +4908,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     icon: const Icon(Icons.auto_awesome_mosaic_outlined, size: 20),
-                    tooltip: '会话文档 (Artifacts)',
+                    tooltip: context.l10n.chatMenuArtifacts,
                     onPressed: _openSessionArtifacts,
                   ),
                 ],
@@ -4894,10 +4951,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                           ],
                         ),
                         tooltip: terminalExpanded
-                            ? '收起终端（后台保持运行）'
+                            ? context.l10n.hubCollapseTermTip
                             : (terminalBgActive
-                                ? (_terminalLive ? '展开后台终端（运行中）' : '展开后台终端（已断开）')
-                                : '远程终端 (PTY)'),
+                                ? (_terminalLive ? context.l10n.hubExpandRunningTermTip : context.l10n.hubExpandClosedTermTip)
+                                : context.l10n.hubTerminalTabTip),
                         onPressed: () => _openTerminalPanel(hubState),
                       );
                     },
@@ -4906,7 +4963,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   IconButton(
                     key: const ValueKey('split_pane_close_btn'),
                     icon: const Icon(Icons.close_rounded, size: 20),
-                    tooltip: '关闭分屏',
+                    tooltip: context.l10n.hubCloseSplitTip,
                     onPressed: () =>
                         ref.read(splitWorkspaceProvider.notifier).closeSplit(),
                   )
@@ -5017,7 +5074,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                           style: TextStyle(fontSize: 13, color: isDark ? Colors.white : Colors.black87),
                           decoration: InputDecoration(
                             isDense: true,
-                            hintText: '在当前会话内搜索...',
+                            hintText: context.l10n.hubSearchInChatHint,
                             hintStyle: TextStyle(fontSize: 12, color: isDark ? Colors.white38 : Colors.black38),
                             border: InputBorder.none,
                           ),
@@ -5039,7 +5096,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
                             child: Text(
-                              _isSearchingEarlierInChat ? '检索中...' : '搜更早历史',
+                              _isSearchingEarlierInChat ? context.l10n.hubSearchingOlder : context.l10n.hubSearchOlder,
                               style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
                             ),
                           ),
@@ -5059,7 +5116,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                           ),
                         ),
                         IconButton(
-                          tooltip: '上一条匹配（更早）',
+                          tooltip: context.l10n.hubSearchPrevTip,
                           icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 20),
                           visualDensity: VisualDensity.compact,
                           padding: EdgeInsets.zero,
@@ -5075,7 +5132,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                   ),
                         ),
                         IconButton(
-                          tooltip: '下一条匹配（更新）',
+                          tooltip: context.l10n.hubSearchNextTip,
                           icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
                           visualDensity: VisualDensity.compact,
                           padding: EdgeInsets.zero,
@@ -5092,7 +5149,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         ),
                       ],
                       IconButton(
-                        tooltip: '关闭搜索',
+                        tooltip: context.l10n.hubSearchCloseTip,
                         icon: const Icon(Icons.close_rounded, size: 18),
                         visualDensity: VisualDensity.compact,
                         onPressed: _closeChatSearch,
@@ -5119,7 +5176,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   ? ChatLoadingSkeleton(
                       isDark: isDark,
                       maxContentWidth: contentMaxWidth,
-                      statusText: hubState.isInitializing ? '正在连接节点并恢复最近对话...' : null,
+                      statusText: hubState.isInitializing ? context.l10n.hubRestoringSession : null,
                     )
                   : messages.isEmpty
                       ? Center(
@@ -5133,10 +5190,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                     hubState.activeSessionId.isNotEmpty) ...[
                                   Text(
                                     (_isChatSearching && query.isNotEmpty)
-                                        ? '未找到包含「$_chatSearchQuery」的消息'
+                                        ? context.l10n.hubChatSearchEmpty(_chatSearchQuery)
                                         : hubState.selectedNodeId.isEmpty
-                                            ? '尚未配置可用控制节点'
-                                            : '输入指令，开始远程协作',
+                                            ? context.l10n.hubNoConfiguredNodes
+                                            : context.l10n.hubEmptyPromptHint,
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       color: isDark
@@ -5147,12 +5204,74 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                       height: 1.4,
                                     ),
                                   ),
+                                ] else if (hubState.nodes.isEmpty && !hubState.isInitializing) ...[
+                                  Container(
+                                    key: const ValueKey('hub_no_nodes_card'),
+                                    padding: const EdgeInsets.all(18),
+                                    decoration: BoxDecoration(
+                                      color: isDark ? AppColors.darkCard : AppColors.lightCard,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                                      ),
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.devices_rounded,
+                                          size: 32,
+                                          color: Theme.of(context).colorScheme.primary,
+                                        ),
+                                        const SizedBox(height: 10),
+                                        Text(
+                                          context.l10n.hubNoNodesTitle,
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          context.l10n.hubNoNodesDesc,
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                                            fontSize: 13,
+                                            height: 1.45,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 14),
+                                        Wrap(
+                                          spacing: 10,
+                                          runSpacing: 8,
+                                          alignment: WrapAlignment.center,
+                                          children: [
+                                            FilledButton.icon(
+                                              onPressed: () => _showSettingsDialog(
+                                                initialCategory: SettingsCategory.node,
+                                              ),
+                                              icon: const Icon(Icons.qr_code_2_rounded, size: 16),
+                                              label: Text(context.l10n.hubNoNodesPairBtn),
+                                            ),
+                                            OutlinedButton.icon(
+                                              onPressed: () => showOnboardingWizardDialog(context),
+                                              icon: const Icon(Icons.explore_outlined, size: 16),
+                                              label: Text(context.l10n.onboardingSettingsAction),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ] else ...[
                                   AnimatedSwitcher(
                                     duration: const Duration(milliseconds: 220),
                                     child: Text(
-                                      _newChatGreeting,
-                                      key: ValueKey(_newChatGreeting),
+                                      _resolvedGreeting(context.l10n),
+                                      key: ValueKey(_greetingIndex),
                                       textAlign: TextAlign.center,
                                       style: TextStyle(
                                         color: isDark
@@ -5229,7 +5348,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                                   )
                                                 : const Icon(Icons.history_rounded, size: 16),
                                             label: Text(
-                                              hubState.isLoadingMore ? '加载中...' : '加载更早消息',
+                                              hubState.isLoadingMore ? context.l10n.hubLoadingText : context.l10n.hubLoadMoreMessages,
                                               style: const TextStyle(fontSize: 12),
                                             ),
                                           ),
@@ -5302,7 +5421,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                                         ),
                                                       );
                                                       if (ok && mounted) {
-                                                        _showSnack('已完成 ${pluginInfo.displayName} 远程授权');
+                                                        _showSnack(context.l10n.wsExtPluginAuthDoneToast(pluginInfo.displayName));
                                                       }
                                                       return ok;
                                                     }
@@ -5362,8 +5481,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                                           if (err == null && mounted) {
                                                             _showSnack(
                                                               conversationOnly
-                                                                  ? '已回退对话（保留当前代码）'
-                                                                  : '已回退对话并撤回代码修改',
+                                                                  ? context.l10n.hubRewoundChatOnly
+                                                                  : context.l10n.hubRewoundWithCode,
                                                             );
                                                           }
                                                           return err;
@@ -5386,7 +5505,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                                       if (prevUserMsg == null ||
                                                           prevUserMsg.stepIndex < 0 ||
                                                           prevUserMsg.content.trim().isEmpty) {
-                                                        _showSnack('未找到可重做的上一条用户提问');
+                                                        _showSnack(context.l10n.hubRetryNoUserMsg);
                                                         return;
                                                       }
                                                       _confirmAndRetryTurn(
@@ -5461,7 +5580,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                           child: LiveThinkingIndicator(
                                             isDark: isDark,
                                             focusText: hubState.isCreatingSession
-                                                ? '正在创建新对话并发送指令...'
+                                                ? context.l10n.hubCreatingAndSending
                                                 : activeFocus,
                                             startedAt: activeTurnStartedAt,
                                           ),
@@ -5527,7 +5646,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                       ? TactileScale(
                                           key: const ValueKey('chat_scroll_floating_visible'),
                                           child: Tooltip(
-                                            message: _hasUnreadNewMessages ? '有新消息，点击回到底部' : '回到底部',
+                                            message: _hasUnreadNewMessages ? context.l10n.hubScrollNewMsgTip : context.l10n.hubScrollBottomTip,
                                             child: InkWell(
                                               key: const ValueKey('chat_scroll_floating_btn'),
                                               onTap: () {
@@ -5783,7 +5902,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     if (err != null) {
                       _showSnack(err, isError: true);
                     } else {
-                      _showSnack('已发送 /compact 压缩指令');
+                      _showSnack(context.l10n.hubCompactSentToast);
                       _scrollToBottom(nextFrame: true);
                     }
                   }
@@ -5801,7 +5920,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               axis: Axis.vertical,
               isDark: isDark,
               hitThickness: 8.0,
-              tooltip: '拖动调节右侧面板宽度，双击复位默认宽度',
+              tooltip: context.l10n.hubResizeRightTip,
               onDragStateChanged: (v) {
                 if (mounted && _draggingRightPanel != v) {
                   setState(() => _draggingRightPanel = v);
@@ -5809,7 +5928,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               },
               onDoubleTap: () {
                 setState(() => _rightPanelWidth = 480.0);
-                _showSnack('右侧面板已复位默认宽度');
+                _showSnack(context.l10n.hubRightResetToast);
               },
               onDragUpdate: (details) {
                 final screenW = MediaQuery.sizeOf(context).width;
@@ -5912,9 +6031,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           },
           const SingleActivator(LogicalKeyboardKey.keyN, control: true): () {
             if (_showAutomationsView) {
-              setState(() {
-                _showAutomationsView = false;
-              });
+              setState(() => _showAutomationsView = false);
             }
             _rotateNewChatGreeting();
             hubNotifier.startNewSessionDraft();
@@ -5941,6 +6058,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   String _btwKey(HubState hubState) => '${hubState.selectedNodeId}:${hubState.activeSessionId}';
 
   void _openBtwPanel(HubState hubState, bool isDark) {
+    unawaited(_loadBtwBranchesForSession(hubState));
     if (mounted && ResponsiveLayout.useSideWorkspacePanel(context)) {
       setState(() {
         _rightPanelOpen = true;
@@ -5967,9 +6085,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
                   child: Row(
                     children: [
-                      const Text(
-                        '顺便问 (/btw)',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                      Text(
+                        context.l10n.btwTitle,
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                       ),
                       const Spacer(),
                       IconButton(
@@ -5988,22 +6106,214 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     );
   }
 
+  void _stopBtwPoll(String key) {
+    _btwPollTimersByKey.remove(key)?.cancel();
+    _btwPollInFlightKeys.remove(key);
+  }
+
+  Future<void> _loadBtwBranchesForSession(
+    HubState hubState, {
+    bool autoSelectLatest = true,
+  }) async {
+    final nodeId = hubState.selectedNodeId;
+    final sid = hubState.activeSessionId;
+    if (nodeId.isEmpty || sid.isEmpty || sid == '_none') return;
+    final key = _btwKey(hubState);
+    try {
+      final res = await ref.read(apiClientProvider).getBtwBranches(nodeId, sid);
+      if (!mounted) return;
+      final items = res.branches
+          .map(
+            (b) => BtwBranchItem(
+              branchId: b.branchId,
+              title: b.title,
+              updatedAt: b.updatedAt,
+              stepCount: b.stepCount,
+              isRunning: b.isRunning,
+            ),
+          )
+          .toList();
+      setState(() {
+        _btwSupportsNativeByKey[key] = res.supportsNativeBranches;
+        _btwBranchesByKey[key] = items;
+      });
+      if (res.supportsNativeBranches &&
+          autoSelectLatest &&
+          (_btwActiveBranchByKey[key] == null || _btwActiveBranchByKey[key]!.isEmpty) &&
+          items.isNotEmpty) {
+        await _selectBtwBranch(nodeId, sid, key, items.first.branchId);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _selectBtwBranch(
+    String nodeId,
+    String sid,
+    String key,
+    String branchId,
+  ) async {
+    _stopBtwPoll(key);
+    setState(() {
+      _btwActiveBranchByKey[key] = branchId;
+    });
+    try {
+      final res = await ref.read(apiClientProvider).getBtwBranchMessages(nodeId, sid, branchId);
+      if (!mounted || _btwActiveBranchByKey[key] != branchId) return;
+      final mapped = res.messages
+          .map(
+            (m) => BtwMessageItem(
+              role: m.role,
+              content: m.content,
+              thinking: m.thinking,
+              isStreaming: res.isRunning && m.role != 'user',
+            ),
+          )
+          .toList();
+      setState(() {
+        _btwHistoryByKey[key] = mapped;
+        if (res.isRunning) {
+          _btwBusyKeys.add(key);
+        } else {
+          _btwBusyKeys.remove(key);
+        }
+      });
+      if (res.isRunning) {
+        _startBtwPoll(key, nodeId, sid, branchId);
+      }
+    } catch (_) {}
+  }
+
+  void _startBtwPoll(
+    String key,
+    String nodeId,
+    String sid,
+    String branchId, {
+    int minExpectedMessages = 0,
+  }) {
+    _stopBtwPoll(key);
+    final pollStartedAt = DateTime.now();
+    _btwPollTimersByKey[key] = Timer.periodic(const Duration(milliseconds: 1200), (_) async {
+      if (!mounted) {
+        _stopBtwPoll(key);
+        return;
+      }
+      if (_btwPollInFlightKeys.contains(key)) return;
+      _btwPollInFlightKeys.add(key);
+      try {
+        final res = await ref.read(apiClientProvider).getBtwBranchMessages(nodeId, sid, branchId);
+        if (!mounted || _btwActiveBranchByKey[key] != branchId) {
+          _stopBtwPoll(key);
+          return;
+        }
+        final mapped = res.messages
+            .map(
+              (m) => BtwMessageItem(
+                role: m.role,
+                content: m.content,
+                thinking: m.thinking,
+                isStreaming: res.isRunning && m.role != 'user',
+              ),
+            )
+            .toList();
+        final hasExpectedReply = mapped.length >= minExpectedMessages &&
+            mapped.isNotEmpty &&
+            mapped.last.role == 'assistant' &&
+            mapped.last.content.trim().isNotEmpty;
+        final withinGrace = DateTime.now().difference(pollStartedAt) < const Duration(seconds: 6);
+        final shouldStop = !res.isRunning && (hasExpectedReply || !withinGrace);
+
+        setState(() {
+          if (mapped.isNotEmpty) {
+            _btwHistoryByKey[key] = mapped;
+          }
+          if (shouldStop) {
+            _btwBusyKeys.remove(key);
+          }
+        });
+        if (shouldStop) {
+          _stopBtwPoll(key);
+          unawaited(_loadBtwBranchesForSession(ref.read(hubControllerProvider), autoSelectLatest: false));
+        }
+      } catch (_) {
+      } finally {
+        _btwPollInFlightKeys.remove(key);
+      }
+    });
+  }
+
+  Future<void> _stopBtwQuestion() async {
+    final hubState = ref.read(hubControllerProvider);
+    final nodeId = hubState.selectedNodeId;
+    final sid = hubState.activeSessionId;
+    final key = _btwKey(hubState);
+    _btwReqSeqByKey[key] = (_btwReqSeqByKey[key] ?? 0) + 1;
+    _stopBtwPoll(key);
+    final activeBranch = _btwActiveBranchByKey[key];
+
+    setState(() {
+      _btwBusyKeys.remove(key);
+    });
+
+    if (nodeId.isNotEmpty &&
+        sid.isNotEmpty &&
+        sid != '_none' &&
+        activeBranch != null &&
+        activeBranch.isNotEmpty) {
+      try {
+        await ref.read(apiClientProvider).stopBtwBranch(nodeId, sid, activeBranch);
+        if (mounted) {
+          await _selectBtwBranch(nodeId, sid, key, activeBranch);
+        }
+      } catch (_) {}
+    } else {
+      setState(() {
+        final cur = List<BtwMessageItem>.from(_btwHistoryByKey[key] ?? const []);
+        cur.add(BtwMessageItem(role: 'assistant', content: context.l10n.hubBtwStoppedMsg));
+        _btwHistoryByKey[key] = cur;
+      });
+    }
+  }
+
+  Future<void> _deleteBtwBranch(String branchId) async {
+    final hubState = ref.read(hubControllerProvider);
+    final nodeId = hubState.selectedNodeId;
+    final sid = hubState.activeSessionId;
+    final key = _btwKey(hubState);
+    if (nodeId.isEmpty || sid.isEmpty || branchId.isEmpty) return;
+    _stopBtwPoll(key);
+    try {
+      await ref.read(apiClientProvider).deleteBtwBranch(nodeId, sid, branchId);
+      if (!mounted) return;
+      setState(() {
+        if (_btwActiveBranchByKey[key] == branchId) {
+          _btwActiveBranchByKey[key] = null;
+          _btwHistoryByKey.remove(key);
+        }
+        _btwBranchesByKey[key] =
+            (_btwBranchesByKey[key] ?? const []).where((b) => b.branchId != branchId).toList();
+      });
+    } catch (_) {}
+  }
+
   Future<void> _submitBtwQuestion(String rawQuestion) async {
     final question = rawQuestion.trim();
     if (question.isEmpty) return;
     final hubState = ref.read(hubControllerProvider);
     final nodeId = hubState.selectedNodeId;
     if (nodeId.isEmpty) {
-      _showSnack('请先选择节点', isError: true);
+      _showSnack(context.l10n.hubSelectNodeFirst, isError: true);
       return;
     }
     if (!hubState.canWrite) {
-      _showSnack('当前节点为只读权限', isError: true);
+      _showSnack(context.l10n.chatInputReadOnlyHint, isError: true);
       return;
     }
     final key = _btwKey(hubState);
     if (_btwBusyKeys.contains(key)) return;
 
+    final reqSeq = (_btwReqSeqByKey[key] ?? 0) + 1;
+    _btwReqSeqByKey[key] = reqSeq;
+    final activeBranch = _btwActiveBranchByKey[key];
     final prevList = List<BtwMessageItem>.from(_btwHistoryByKey[key] ?? const []);
     final historyForApi = prevList
         .where((e) => !e.isError)
@@ -6018,48 +6328,74 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       _btwBusyKeys.add(key);
     });
 
+    final useAsyncNative = hubState.activeSessionId.isNotEmpty &&
+        hubState.activeSessionId != '_none' &&
+        (_btwSupportsNativeByKey[key] ?? true);
+
     try {
       final res = await ref.read(apiClientProvider).askBtw(
             nodeId,
             hubState.activeSessionId,
             question: question,
             model: hubState.effectiveSessionModel,
-            history: historyForApi,
+            history: (activeBranch != null && activeBranch.isNotEmpty) ? const [] : historyForApi,
+            branchId: activeBranch,
+            asyncMode: useAsyncNative,
           );
-      if (!mounted) return;
+      if (!mounted || (_btwReqSeqByKey[key] ?? 0) != reqSeq) return;
+
+      if (res.isNativeBranch && res.branchId.isNotEmpty) {
+        setState(() {
+          _btwSupportsNativeByKey[key] = true;
+          _btwActiveBranchByKey[key] = res.branchId;
+        });
+        unawaited(_loadBtwBranchesForSession(hubState, autoSelectLatest: false));
+        if (res.isRunning) {
+          _startBtwPoll(
+            key,
+            nodeId,
+            hubState.activeSessionId,
+            res.branchId,
+            minExpectedMessages: prevList.length + 2,
+          );
+          return;
+        }
+        await _selectBtwBranch(nodeId, hubState.activeSessionId, key, res.branchId);
+        return;
+      }
+
       setState(() {
+        if (hubState.activeSessionId.isNotEmpty && hubState.activeSessionId != '_none') {
+          _btwSupportsNativeByKey[key] = false;
+        }
         final cur = List<BtwMessageItem>.from(_btwHistoryByKey[key] ?? const []);
         cur.add(
           BtwMessageItem(
             role: 'assistant',
             content: res.ok
                 ? res.answer
-                : (res.message.isNotEmpty ? res.message : '旁路提问未返回有效结果'),
+                : (res.message.isNotEmpty ? res.message : context.l10n.hubBtwEmptyResponse),
             model: res.model,
             isError: !res.ok,
           ),
         );
         _btwHistoryByKey[key] = cur;
+        _btwBusyKeys.remove(key);
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || (_btwReqSeqByKey[key] ?? 0) != reqSeq) return;
       setState(() {
         final cur = List<BtwMessageItem>.from(_btwHistoryByKey[key] ?? const []);
         cur.add(
           BtwMessageItem(
             role: 'assistant',
-            content: '旁路提问失败: $e',
+            content: context.l10n.hubBtwFailed('$e'),
             isError: true,
           ),
         );
         _btwHistoryByKey[key] = cur;
+        _btwBusyKeys.remove(key);
       });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _btwBusyKeys.remove(key);
-        });
-      }
     }
   }
 
@@ -6067,11 +6403,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final key = _btwKey(hubState);
     final items = _btwHistoryByKey[key] ?? const <BtwMessageItem>[];
     final isBusy = _btwBusyKeys.contains(key);
+    final supportsNative = _btwSupportsNativeByKey[key] ?? false;
+    final branches = _btwBranchesByKey[key] ?? const <BtwBranchItem>[];
+    final activeBranchId = _btwActiveBranchByKey[key];
     return BtwPanel(
       isDark: isDark,
       canWrite: hubState.canWrite && hubState.selectedNodeId.isNotEmpty,
       isBusy: isBusy,
       items: items,
+      supportsNativeBranches: supportsNative,
+      branches: branches,
+      activeBranchId: activeBranchId,
+      onNewBranch: () {
+        _stopBtwPoll(key);
+        setState(() {
+          _btwActiveBranchByKey[key] = null;
+          _btwHistoryByKey.remove(key);
+          _btwBusyKeys.remove(key);
+        });
+      },
+      onSelectBranch: (bid) {
+        if (hubState.selectedNodeId.isEmpty || hubState.activeSessionId.isEmpty) return;
+        unawaited(_selectBtwBranch(hubState.selectedNodeId, hubState.activeSessionId, key, bid));
+      },
+      onDeleteBranch: (bid) => unawaited(_deleteBtwBranch(bid)),
+      onStop: () => unawaited(_stopBtwQuestion()),
+      onAddQuote: _addDraftQuote,
       onSendQuestion: _submitBtwQuestion,
       onClear: () {
         setState(() {
@@ -6114,80 +6471,89 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       required int tabIndex,
       required IconData icon,
       required String label,
+      bool showLabel = true,
       bool showStatusDot = false,
       bool statusLive = false,
       Color? customDotColor,
       int badgeCount = 0,
     }) {
       final active = effectiveTab == tabIndex;
-      return InkWell(
-        key: ValueKey('workspace_tab_$tabIndex'),
-        onTap: () {
-          setState(() {
-            _rightPanelTab = tabIndex;
-            if (tabIndex == 1) {
-              _sideReviewMounted = true;
-            } else if (tabIndex == 2 && canUseTerminal) {
-              _terminalMounted = true;
+      return Tooltip(
+        message: label,
+        child: InkWell(
+          key: ValueKey('workspace_tab_$tabIndex'),
+          onTap: () {
+            setState(() {
+              _rightPanelTab = tabIndex;
+              if (tabIndex == 1) {
+                _sideReviewMounted = true;
+              } else if (tabIndex == 2 && canUseTerminal) {
+                _terminalMounted = true;
+              }
+            });
+            if (tabIndex == 3) {
+              unawaited(_loadBtwBranchesForSession(hubState));
             }
-          });
-        },
-        borderRadius: BorderRadius.circular(6),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: active
-                ? (isDark ? Colors.white.withValues(alpha: 0.09) : AppColors.lightCard)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: 14,
-                color: active
-                    ? (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary)
-                    : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
-              ),
-              const SizedBox(width: 5),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+          },
+          borderRadius: BorderRadius.circular(6),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            height: 28,
+            padding: EdgeInsets.symmetric(horizontal: showLabel ? 9 : 7),
+            decoration: BoxDecoration(
+              color: active
+                  ? (isDark ? Colors.white.withValues(alpha: 0.09) : AppColors.lightCard)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 14,
                   color: active
                       ? (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary)
                       : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
                 ),
-              ),
-              if (badgeCount > 0) ...[
-                const SizedBox(width: 4),
-                Text(
-                  '$badgeCount',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: primary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                if (showLabel) ...[
+                  const SizedBox(width: 5),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                      color: active
+                          ? (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary)
+                          : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                    ),
                   ),
-                ),
-              ] else if (showStatusDot) ...[
-                const SizedBox(width: 5),
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: customDotColor ??
-                        (statusLive ? AppColors.statusGreen(isDark) : AppColors.statusAmber(isDark)),
+                ],
+                if (badgeCount > 0) ...[
+                  const SizedBox(width: 4),
+                  Text(
+                    '$badgeCount',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: primary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
-                ),
+                ] else if (showStatusDot) ...[
+                  const SizedBox(width: 4),
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: customDotColor ??
+                          (statusLive ? AppColors.statusGreen(isDark) : AppColors.statusAmber(isDark)),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       );
@@ -6221,53 +6587,63 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         : null,
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Container(
-                          padding: const EdgeInsets.all(2),
-                          decoration: BoxDecoration(
-                            color: isDark ? AppColors.darkBg : AppColors.lightBg,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: borderColor, width: 0.8),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              buildTabChip(
-                                tabIndex: 0,
-                                icon: Icons.description_outlined,
-                                label: '文件与预览',
-                              ),
-                              const SizedBox(width: 2),
-                              buildTabChip(
-                                tabIndex: 1,
-                                icon: Icons.rate_review_outlined,
-                                label: '评审',
-                                badgeCount: commentCount > 0 ? commentCount : 0,
-                                showStatusDot: commentCount == 0 && hasPendingDiffs,
-                                customDotColor: primary,
-                              ),
-                              if (canUseTerminal) ...[
+                      child: LayoutBuilder(
+                        builder: (_, tabConstraints) {
+                          final w = tabConstraints.maxWidth;
+                          final showAllLabels = w >= 290;
+                          final showActiveLabelOnly = w >= 195 && !showAllLabels;
+                          bool labelVisible(int idx) =>
+                              showAllLabels || (showActiveLabelOnly && effectiveTab == idx);
+                          return Container(
+                            padding: const EdgeInsets.all(2),
+                            decoration: BoxDecoration(
+                              color: isDark ? AppColors.darkBg : AppColors.lightBg,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: borderColor, width: 0.8),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                buildTabChip(
+                                  tabIndex: 0,
+                                  icon: Icons.description_outlined,
+                                  label: context.l10n.workspaceTabFiles,
+                                  showLabel: labelVisible(0),
+                                ),
                                 const SizedBox(width: 2),
                                 buildTabChip(
-                                  tabIndex: 2,
-                                  icon: Icons.terminal_rounded,
-                                  label: '远程终端',
-                                  showStatusDot: _terminalMounted,
-                                  statusLive: _terminalLive,
+                                  tabIndex: 1,
+                                  icon: Icons.rate_review_outlined,
+                                  label: context.l10n.workspaceTabReview,
+                                  showLabel: labelVisible(1),
+                                  badgeCount: commentCount > 0 ? commentCount : 0,
+                                  showStatusDot: commentCount == 0 && hasPendingDiffs,
+                                  customDotColor: primary,
+                                ),
+                                if (canUseTerminal) ...[
+                                  const SizedBox(width: 2),
+                                  buildTabChip(
+                                    tabIndex: 2,
+                                    icon: Icons.terminal_rounded,
+                                    label: context.l10n.workspaceTabTerminal,
+                                    showLabel: labelVisible(2),
+                                    showStatusDot: _terminalMounted,
+                                    statusLive: _terminalLive,
+                                  ),
+                                ],
+                                const SizedBox(width: 2),
+                                buildTabChip(
+                                  tabIndex: 3,
+                                  icon: Icons.bolt_rounded,
+                                  label: context.l10n.workspaceTabBtw,
+                                  showLabel: labelVisible(3),
+                                  showStatusDot: _btwBusyKeys.contains(_btwKey(hubState)),
+                                  statusLive: true,
                                 ),
                               ],
-                              const SizedBox(width: 2),
-                              buildTabChip(
-                                tabIndex: 3,
-                                icon: Icons.bolt_rounded,
-                                label: '顺便问',
-                                showStatusDot: _btwBusyKeys.contains(_btwKey(hubState)),
-                                statusLive: true,
-                              ),
-                            ],
-                          ),
-                        ),
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -6278,7 +6654,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     visualDensity: VisualDensity.compact,
                     constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                     padding: EdgeInsets.zero,
-                    tooltip: '结束终端会话并释放',
+                    tooltip: context.l10n.hubTermReleaseTip,
                     icon: Icon(
                       Icons.power_settings_new_rounded,
                       size: 17,
@@ -6376,11 +6752,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final hubState = ref.read(hubControllerProvider);
     final hubNotifier = ref.read(hubControllerProvider.notifier);
     if (hubState.selectedNodeId.isEmpty) {
-      _showSnack('请先连接节点', isError: true);
+      _showSnack(context.l10n.wsExplorerConnectFirst, isError: true);
       return;
     }
     if (!hubState.canWrite) {
-      _showSnack('当前节点为只读权限，无法打开或新建项目工作区', isError: true);
+      _showSnack(context.l10n.hubOpenWorkspaceReadOnly, isError: true);
       return;
     }
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -6414,7 +6790,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       });
     }
     _showSnack(
-      result.created ? '已创建并打开项目：${result.name}' : '已打开项目工作区：${result.name}',
+      result.created ? context.l10n.hubProjectCreatedToast(result.name) : context.l10n.hubProjectOpenedToast(result.name),
     );
   }
 
@@ -6424,46 +6800,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     bool isDark,
   ) {
     Widget? previewWidget;
-    if (_loadingSidePreview) {
-      previewWidget = const Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2.2),
-            ),
-            SizedBox(height: 10),
-            Text('正在读取文件内容...', style: TextStyle(fontSize: 12.5, color: Colors.grey)),
-          ],
-        ),
-      );
-    } else if (_sidePreviewError != null) {
-      previewWidget = Center(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.error_outline_rounded, size: 32, color: Colors.orangeAccent),
-              const SizedBox(height: 8),
-              Text(
-                _sidePreviewError!,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: isDark ? Colors.white70 : Colors.black87,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    } else if (_sidePreviewFile != null) {
+    if (_sidePreviewFile != null) {
       final preview = _sidePreviewFile!;
       final data = preview.data;
-      previewWidget = FileViewerSheet(
+      final viewer = FileViewerSheet(
         key: ValueKey(
           'side-file-${data.rootId}:${data.path}:${preview.isOfficePreview}:${preview.pdfEmbedUrl}:${preview.startLine}:${preview.endLine}',
         ),
@@ -6483,6 +6823,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         highlightEndLine: preview.endLine,
         onOpenExternal: preview.onOpenExternal,
         onDownload: () => _downloadFile(data.path, rootId: data.rootId, filename: data.name),
+        onRevealInExplorer: (DesktopWindowService.isWindowsDesktop &&
+                DesktopWindowService.instance.localAgentNodeId != null &&
+                DesktopWindowService.instance.localAgentNodeId == hubState.selectedNodeId &&
+                FileViewerSheet.isWindowsAbsolutePath(data.path))
+            ? () => DesktopWindowService.instance.revealInExplorer(data.path)
+            : null,
         onSave: (preview.isOfficePreview ||
                 (preview.pdfEmbedUrl != null && preview.pdfEmbedUrl!.isNotEmpty))
             ? null
@@ -6519,6 +6865,80 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               },
         onInsertReference: _insertText,
         onAddQuote: _addDraftQuote,
+      );
+      if (_loadingSidePreview || _sidePreviewError != null) {
+        previewWidget = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_loadingSidePreview)
+              const LinearProgressIndicator(minHeight: 2),
+            if (_sidePreviewError != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                color: Colors.orangeAccent.withValues(alpha: 0.14),
+                child: Row(
+                  children: [
+                    const Icon(Icons.warning_amber_rounded, size: 15, color: Colors.orangeAccent),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _sidePreviewError!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: isDark ? Colors.white70 : Colors.black87,
+                        ),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: () => setState(() => _sidePreviewError = null),
+                      child: const Icon(Icons.close_rounded, size: 15),
+                    ),
+                  ],
+                ),
+              ),
+            Expanded(child: viewer),
+          ],
+        );
+      } else {
+        previewWidget = viewer;
+      }
+    } else if (_loadingSidePreview) {
+      previewWidget = Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2.2),
+            ),
+            const SizedBox(height: 10),
+            Text(context.l10n.hubReadingFile, style: const TextStyle(fontSize: 12.5, color: Colors.grey)),
+          ],
+        ),
+      );
+    } else if (_sidePreviewError != null) {
+      previewWidget = Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.error_outline_rounded, size: 32, color: Colors.orangeAccent),
+              const SizedBox(height: 8),
+              Text(
+                _sidePreviewError!,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: isDark ? Colors.white70 : Colors.black87,
+                ),
+              ),
+            ],
+          ),
+        ),
       );
     }
 
@@ -6578,7 +6998,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         .where((n) => n.id != hubState.selectedNodeId && n.isOnline && n.canWrite)
         .toList();
     if (targets.isEmpty) {
-      _showSnack('当前没有其他在线且有写权限的目标节点', isError: true);
+      _showSnack(context.l10n.wsTransferNoTarget, isError: true);
       return;
     }
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -6605,7 +7025,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       ),
     );
     if (!mounted || res == null) return;
-    _showSnack('已发送 ${res.filename} → ${res.targetNodeId} (${res.targetPath})');
+    _showSnack(context.l10n.hubTransferSentToast(res.filename, res.targetNodeId, res.targetPath));
   }
 
   Widget _buildSideTerminalPane(HubState hubState, HubController hubNotifier) {
@@ -6737,7 +7157,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         isDark: isDark,
                         hitThickness: 24.0,
                         showHairline: false,
-                        tooltip: '上下拖动调节终端高度，双击切换半屏/全屏',
+                        tooltip: context.l10n.hubResizeTermTip,
                         onDragStateChanged: (v) {
                           if (mounted && _draggingMobileTerminal != v) {
                             setState(() => _draggingMobileTerminal = v);
@@ -6809,13 +7229,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       builder: (dCtx) => StatefulBuilder(
         builder: (_, setDialogState) => AlertDialog(
           backgroundColor: isDark ? AppColors.darkCard : Colors.white,
-          title: const Text('重做此轮回复', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+          title: Text(context.l10n.hubRegenerateTitle, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '将回退至用户提问（第 #${userMsg.stepIndex} 步）并重新发送指令生成回复。',
+                context.l10n.hubRegenerateBody(userMsg.stepIndex),
                 style: TextStyle(
                   fontSize: 13,
                   color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
@@ -6828,18 +7248,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 controlAffinity: ListTileControlAffinity.leading,
                 value: !conversationOnly,
                 onChanged: (v) => setDialogState(() => conversationOnly = !(v ?? false)),
-                title: const Text('同时撤回本轮代码修改', style: TextStyle(fontSize: 13)),
+                title: Text(context.l10n.hubRegenerateRevertCode, style: const TextStyle(fontSize: 13)),
               ),
             ],
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dCtx).pop(false),
-              child: const Text('取消'),
+              child: Text(context.l10n.commonCancel),
             ),
             FilledButton(
               onPressed: () => Navigator.of(dCtx).pop(true),
-              child: const Text('确认重做'),
+              child: Text(context.l10n.hubRegenerateConfirm),
             ),
           ],
         ),

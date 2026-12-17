@@ -1186,6 +1186,8 @@ class DeckEngineProvider(BaseEngineProvider):
         *,
         model: str | None = None,
         history: list[BtwHistoryItem] | None = None,
+        branch_id: str | None = None,
+        async_mode: bool = False,
         timeout_seconds: float = 90.0,
     ) -> BtwQuestionResponse:
         if not self._agy_bin.exists():

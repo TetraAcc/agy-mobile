@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/network/api_client.dart';
 import '../../core/platform/desktop_window_service.dart';
 import '../../core/theme/app_colors.dart';
@@ -121,7 +122,7 @@ class _NodePairingSectionState extends State<NodePairingSection> {
         internalSecret: res.internalSecret,
       );
       if (!okWrite) {
-        throw Exception('写入本机 %APPDATA%\\TetraSync\\agent_config.json 失败');
+        throw Exception(context.l10n.pairingConfigWriteErr);
       }
       if (!_localOnline) {
         await DesktopWindowService.instance.launchTrayAgentDaemon();
@@ -130,12 +131,12 @@ class _NodePairingSectionState extends State<NodePairingSection> {
       await _refreshLocalHostState();
       if (!mounted) return;
       widget.onNodePaired?.call();
-      AppTopToast.show(context, '本机节点 ${res.name} 已完成一键配对并拉起');
+      AppTopToast.show(context, context.l10n.pairingSelfDoneToast(res.name));
     } catch (e) {
       if (mounted) {
         AppTopToast.show(
           context,
-          '本机配对失败: ${e.toString().replaceFirst('Exception: ', '')}',
+          context.l10n.pairingSelfFailedToast(e.toString().replaceFirst('Exception: ', '')),
           isError: true,
         );
       }
@@ -157,7 +158,7 @@ class _NodePairingSectionState extends State<NodePairingSection> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _generatingCode = false);
-      AppTopToast.show(context, '生成配对码失败: $e', isError: true);
+      AppTopToast.show(context, context.l10n.pairingCodeGenFailed('$e'), isError: true);
     }
   }
 
@@ -176,7 +177,7 @@ class _NodePairingSectionState extends State<NodePairingSection> {
           Row(
             children: [
               Text(
-                '本机节点一体化托管',
+                context.l10n.pairingHostTitle,
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
               ),
               const SizedBox(width: 8),
@@ -189,8 +190,8 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                   ),
                   child: Text(
                     _localOnline
-                        ? '本机在线 ${_localAgentVersion.isNotEmpty ? "v$_localAgentVersion" : ""}'
-                        : (_hostInfo?.hasConfig == true ? '已配对(未运行)' : '未配对'),
+                        ? context.l10n.pairingStatusOnline(_localAgentVersion.isNotEmpty ? 'v$_localAgentVersion' : '')
+                        : (_hostInfo?.hasConfig == true ? context.l10n.pairingStatusStopped : context.l10n.pairingStatusUnpaired),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -202,7 +203,7 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                 ),
               ),
               IconButton(
-                tooltip: '刷新本机探测',
+                tooltip: context.l10n.pairingRefreshTip,
                 onPressed: _loadingHost ? null : _refreshLocalHostState,
                 icon: const Icon(Icons.refresh_rounded, size: 16),
                 visualDensity: VisualDensity.compact,
@@ -226,10 +227,10 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                       child: TextField(
                         controller: _nodeIdCtrl,
                         style: const TextStyle(fontSize: 12),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
-                          labelText: '节点 ID',
-                          border: OutlineInputBorder(),
+                          labelText: context.l10n.pairingNodeIdLabel,
+                          border: const OutlineInputBorder(),
                         ),
                       ),
                     ),
@@ -238,10 +239,10 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                       child: TextField(
                         controller: _nodeNameCtrl,
                         style: const TextStyle(fontSize: 12),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
-                          labelText: '显示名称',
-                          border: OutlineInputBorder(),
+                          labelText: context.l10n.pairingDisplayNameLabel,
+                          border: const OutlineInputBorder(),
                         ),
                       ),
                     ),
@@ -255,10 +256,10 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                       child: TextField(
                         controller: _ipCtrl,
                         style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
-                          labelText: 'Tailscale / 内网 IP',
-                          border: OutlineInputBorder(),
+                          labelText: context.l10n.pairingIpLabel,
+                          border: const OutlineInputBorder(),
                         ),
                       ),
                     ),
@@ -269,10 +270,10 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                         controller: _portCtrl,
                         keyboardType: TextInputType.number,
                         style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
-                          labelText: '端口',
-                          border: OutlineInputBorder(),
+                          labelText: context.l10n.pairingPortLabel,
+                          border: const OutlineInputBorder(),
                         ),
                       ),
                     ),
@@ -288,7 +289,7 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                       onPressed: _pairingSelf ? null : _pairSelfAndStart,
                       icon: const Icon(Icons.link_rounded, size: 15),
                       label: Text(
-                        _pairingSelf ? '配对并启动中...' : '一键配对并启动本机节点',
+                        _pairingSelf ? context.l10n.pairingSelfBtnBusy : context.l10n.pairingSelfBtn,
                         style: const TextStyle(fontSize: 12),
                       ),
                     ),
@@ -299,10 +300,10 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                           await Future<void>.delayed(const Duration(milliseconds: 1200));
                           await _refreshLocalHostState();
                           if (context.mounted) {
-                            AppTopToast.show(context, ok ? '已拉起托盘守护' : '未找到守护程序', isError: !ok);
+                            AppTopToast.show(context, ok ? context.l10n.pairingTrayStartedToast : context.l10n.pairingTrayNotFoundToast, isError: !ok);
                           }
                         },
-                        child: const Text('拉起托盘', style: TextStyle(fontSize: 12)),
+                        child: Text(context.l10n.pairingLaunchTrayBtn, style: const TextStyle(fontSize: 12)),
                       ),
                   ],
                 ),
@@ -311,7 +312,7 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
-                    title: const Text('开机自动启动托盘守护', style: TextStyle(fontSize: 12)),
+                    title: Text(context.l10n.pairingAutoStartTitle, style: const TextStyle(fontSize: 12)),
                     value: _autostart,
                     onChanged: (v) async {
                       final ok = await DesktopWindowService.instance.setTrayAutostartEnabled(v);
@@ -319,7 +320,7 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                       if (ok) {
                         setState(() => _autostart = v);
                       } else {
-                        AppTopToast.show(context, '修改自启注册表失败', isError: true);
+                        AppTopToast.show(context, context.l10n.pairingAutoStartErr, isError: true);
                       }
                     },
                   ),
@@ -333,7 +334,7 @@ class _NodePairingSectionState extends State<NodePairingSection> {
           children: [
             Expanded(
               child: Text(
-                '生成配对码',
+                context.l10n.pairingGenCodeTitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
@@ -344,7 +345,7 @@ class _NodePairingSectionState extends State<NodePairingSection> {
               onPressed: _generatingCode ? null : _generateCode,
               icon: const Icon(Icons.key_rounded, size: 14),
               label: Text(
-                _generatingCode ? '生成中...' : (_pairCode == null ? '生成' : '重新生成'),
+                _generatingCode ? context.l10n.pairingGenerating : (_pairCode == null ? context.l10n.pairingGenerateBtn : context.l10n.pairingRegenerateBtn),
                 style: const TextStyle(fontSize: 11.5),
               ),
               style: OutlinedButton.styleFrom(
@@ -382,7 +383,7 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        '5 分钟有效',
+                        context.l10n.pairingCodeValid5Min,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 11, color: muted),
@@ -393,9 +394,9 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                         final cmd =
                             'python -m agy_hub.agent.pair_cli --gateway ${widget.gatewayBaseUrl} --code ${_pairCode!.code}';
                         Clipboard.setData(ClipboardData(text: cmd));
-                        AppTopToast.show(context, '已复制配对命令');
+                        AppTopToast.show(context, context.l10n.pairingCopiedCmdToast);
                       },
-                      child: const Text('复制命令', style: TextStyle(fontSize: 11.5)),
+                      child: Text(context.l10n.pairingCopyCmdBtn, style: const TextStyle(fontSize: 11.5)),
                     ),
                   ],
                 ),

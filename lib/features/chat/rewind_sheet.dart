@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/config/responsive_layout.dart';
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../models/models.dart';
 
@@ -131,14 +132,15 @@ class _RewindSheetBodyState extends State<_RewindSheetBody> {
     return '${parts[parts.length - 2]}/${parts.last}';
   }
 
-  (String label, Color color) _actionBadge(String action, bool isDark) {
+  (String label, Color color) _actionBadge(BuildContext context, String action, bool isDark) {
+    final l10n = context.l10n;
     switch (action) {
       case 'delete':
-        return ('删除新建', isDark ? const Color(0xFFEF4444) : const Color(0xFFDC2626));
+        return (l10n.chatRewindDeleteNew, isDark ? const Color(0xFFEF4444) : const Color(0xFFDC2626));
       case 'create':
-        return ('恢复删除', isDark ? const Color(0xFF34D399) : const Color(0xFF059669));
+        return (l10n.chatRewindRestoreDel, isDark ? const Color(0xFF34D399) : const Color(0xFF059669));
       default:
-        return ('还原修改', isDark ? const Color(0xFFF59E0B) : const Color(0xFFD97706));
+        return (l10n.chatRewindRevertMod, isDark ? const Color(0xFFF59E0B) : const Color(0xFFD97706));
     }
   }
 
@@ -199,7 +201,7 @@ class _RewindSheetBodyState extends State<_RewindSheetBody> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '回退到此处（/rewind）',
+                      context.l10n.chatRewindTitle,
                       style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w600,
@@ -208,8 +210,8 @@ class _RewindSheetBodyState extends State<_RewindSheetBody> {
                     ),
                     Text(
                       widget.trailingCount > 0
-                          ? '将撤回此步骤之后的 ${widget.trailingCount} 条消息'
-                          : '将回退到步骤 #${widget.stepIndex}',
+                          ? context.l10n.chatRewindSubtitleCount(widget.trailingCount)
+                          : context.l10n.chatRewindSubtitleStep(widget.stepIndex),
                       style: TextStyle(fontSize: 12, color: textSecondary),
                     ),
                   ],
@@ -251,13 +253,13 @@ class _RewindSheetBodyState extends State<_RewindSheetBody> {
                     child: CircularProgressIndicator(strokeWidth: 2, color: primary),
                   ),
                   const SizedBox(width: 8),
-                  Text('正在检查受影响的代码文件...', style: TextStyle(fontSize: 12, color: textSecondary)),
+                  Text(context.l10n.chatRewindCheckingFiles, style: TextStyle(fontSize: 12, color: textSecondary)),
                 ],
               ),
             )
           else if (files.isNotEmpty) ...[
             Text(
-              '涉及的代码修改（${files.length} 个文件）',
+              context.l10n.chatRewindAffectedFiles(files.length),
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textPrimary),
             ),
             const SizedBox(height: 6),
@@ -275,7 +277,7 @@ class _RewindSheetBodyState extends State<_RewindSheetBody> {
                   separatorBuilder: (_, __) => Divider(height: 1, color: hairline),
                   itemBuilder: (_, idx) {
                     final f = files[idx];
-                    final (badge, badgeColor) = _actionBadge(f.action, isDark);
+                    final (badge, badgeColor) = _actionBadge(context, f.action, isDark);
                     return Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                       child: Row(
@@ -311,15 +313,15 @@ class _RewindSheetBodyState extends State<_RewindSheetBody> {
             const SizedBox(height: 12),
           ] else ...[
             Text(
-              '此步骤之后没有需要撤回的工作区代码修改。',
+              context.l10n.chatRewindNoFiles,
               style: TextStyle(fontSize: 12, color: textTertiary),
             ),
             const SizedBox(height: 10),
           ],
           _buildOptionTile(
             selected: _conversationOnly,
-            title: '仅回退对话（保留当前代码）',
-            subtitle: '安全默认：只截断对话历史，不动工作区文件',
+            title: context.l10n.chatRewindConvOnlyTitle,
+            subtitle: context.l10n.chatRewindConvOnlySub,
             primary: primary,
             bg: bg,
             border: border,
@@ -331,8 +333,8 @@ class _RewindSheetBodyState extends State<_RewindSheetBody> {
             const SizedBox(height: 8),
             _buildOptionTile(
               selected: !_conversationOnly,
-              title: '回退对话并撤回代码修改',
-              subtitle: '同步将上述 ${files.length} 个文件还原到此步骤前的状态',
+              title: context.l10n.chatRewindWithCodeTitle,
+              subtitle: context.l10n.chatRewindWithCodeSub(files.length),
               primary: warnColor,
               bg: bg,
               border: border,
@@ -363,7 +365,7 @@ class _RewindSheetBodyState extends State<_RewindSheetBody> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     padding: const EdgeInsets.symmetric(vertical: 10),
                   ),
-                  child: const Text('取消'),
+                  child: Text(context.l10n.commonCancel),
                 ),
               ),
               const SizedBox(width: 10),
@@ -387,7 +389,7 @@ class _RewindSheetBodyState extends State<_RewindSheetBody> {
                           child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black54),
                         )
                       : Text(
-                          _conversationOnly ? '确认回退对话' : '回退并撤回代码',
+                          _conversationOnly ? context.l10n.chatRewindConfirmConv : context.l10n.chatRewindConfirmBoth,
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                 ),

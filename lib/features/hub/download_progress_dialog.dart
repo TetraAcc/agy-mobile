@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
+
 Future<T> runWithDownloadProgressDialog<T>({
   required BuildContext context,
   required bool autoOpen,
@@ -66,13 +68,13 @@ Future<T> runWithDownloadProgressDialog<T>({
                     total > 0 ? (received / total).clamp(0.0, 1.0) : null;
                 final subtitle = total > 0
                     ? '${(pct! * 100).toStringAsFixed(0)}%  (${formatBytes(received)} / ${formatBytes(total)})'
-                    : (received > 0 ? '已下载 ${formatBytes(received)}...' : '正在建立安全下载连接...');
+                    : (received > 0 ? context.l10n.dlDownloadedBytes(formatBytes(received)) : context.l10n.dlConnecting);
                 return Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      titleOverride ?? (autoOpen ? '正在获取文件预览...' : '正在下载文件...'),
+                      titleOverride ?? (autoOpen ? context.l10n.dlFetchingPreview : context.l10n.dlDownloadingFile),
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
@@ -96,7 +98,7 @@ Future<T> runWithDownloadProgressDialog<T>({
             actions: [
               TextButton(
                 onPressed: cancelDownload,
-                child: const Text('取消'),
+                child: Text(context.l10n.commonCancel),
               ),
             ],
           ),

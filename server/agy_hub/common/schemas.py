@@ -880,12 +880,47 @@ class BtwQuestionRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=16000)
     model: str | None = None
     history: list[BtwHistoryItem] = Field(default_factory=list)
+    branch_id: str | None = None
+    async_mode: bool = False
 
 
 class BtwQuestionResponse(BaseModel):
     ok: bool
     answer: str = ""
     model: str = ""
+    message: str = ""
+    branch_id: str = ""
+    is_native_branch: bool = False
+    is_running: bool = False
+
+
+class BtwBranchSummary(BaseModel):
+    branch_id: str
+    parent_session_id: str
+    title: str = ""
+    updated_at: float = 0.0
+    step_count: int = 0
+    is_running: bool = False
+
+
+class BtwBranchListResponse(BaseModel):
+    supports_native_branches: bool = False
+    branches: list[BtwBranchSummary] = Field(default_factory=list)
+
+
+class BtwBranchMessage(BaseModel):
+    role: str
+    content: str
+    thinking: str = ""
+    status: str = ""
+    step_index: int = 0
+
+
+class BtwBranchMessagesResponse(BaseModel):
+    ok: bool = True
+    branch_id: str = ""
+    is_running: bool = False
+    messages: list[BtwBranchMessage] = Field(default_factory=list)
     message: str = ""
 
 

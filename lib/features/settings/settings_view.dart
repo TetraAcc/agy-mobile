@@ -9,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/config/app_update_service.dart';
 import '../../core/config/composer_prefs.dart';
 import '../../core/config/widget_prefs.dart';
+import '../../core/l10n/l10n_ext.dart';
+import '../../core/l10n/locale_provider.dart';
 import '../../core/network/api_client.dart';
 import '../../core/platform/android_native_bridge.dart';
 import '../../core/platform/desktop_window_service.dart';
@@ -21,6 +23,7 @@ import '../../core/theme/theme_provider.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
 import '../auth/auth_controller.dart' show apiClientProvider, authControllerProvider;
+import '../onboarding/onboarding_wizard_dialog.dart';
 import '../hub/download_progress_dialog.dart';
 import '../hub/hub_controller.dart';
 import 'node_pairing_section.dart';
@@ -328,7 +331,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     if (_savingPortalConfig) return;
     final nodeId = _resolveLocalPortalNodeId();
     if (nodeId.isEmpty) {
-      AppTopToast.show(context, '请先连接本机节点后再修改目录', isError: true);
+      AppTopToast.show(context, context.l10n.settingsConnectLocalForDirErr, isError: true);
       return;
     }
     setState(() => _savingPortalConfig = true);
@@ -348,12 +351,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       });
       AppTopToast.show(
         context,
-        newDir.trim().isEmpty ? '已恢复默认文件接收目录' : '默认接收目录已更新并即时生效',
+        newDir.trim().isEmpty ? context.l10n.settingsInboxResetToast : context.l10n.settingsInboxUpdatedToast,
       );
     } catch (e) {
       if (!mounted) return;
       setState(() => _savingPortalConfig = false);
-      AppTopToast.show(context, '更新接收目录失败: $e', isError: true);
+      AppTopToast.show(context, context.l10n.settingsInboxUpdateErr('$e'), isError: true);
     }
   }
 
@@ -403,7 +406,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         _appUpdateChecked = true;
         _checkingAppUpdate = false;
         if (info.error.isNotEmpty && info.source == 'gateway_fallback') {
-          _appUpdateError = '暂未连接到 GitHub Releases：${info.error}';
+          _appUpdateError = context.l10n.settingsGithubUnreachable(info.error);
         }
       });
       widget.onUpdateBadgeChanged?.call(hasNew ? info : null);
@@ -412,7 +415,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       setState(() {
         _checkingAppUpdate = false;
         _appUpdateChecked = true;
-        _appUpdateError = '检查版本失败: $e';
+        _appUpdateError = context.l10n.settingsCheckUpdateErr('$e');
       });
     }
   }
@@ -481,7 +484,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         return runWithDownloadProgressDialog<({String? path, String? error, bool cancelled})>(
           context: context,
           autoOpen: false,
-          titleOverride: isWin ? '正在下载 Windows 更新包...' : '正在下载新版安装包...',
+          titleOverride: isWin ? context.l10n.settingsDownloadingWinUpdate : context.l10n.settingsDownloadingAppUpdate,
           formatBytes: _formatApkSize,
           task: (onProgress, cancelToken) => isWin
               ? AppUpdateService.downloadWindowsZipToTemp(
@@ -524,7 +527,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
       if (dl.error != null || dl.path == null) {
         setState(() {
-          _appUpdateError = dl.error ?? '下载安装包失败，可尝试使用浏览器下载';
+          _appUpdateError = dl.error ?? context.l10n.settingsDownloadAppErr;
         });
         return;
       }
@@ -545,11 +548,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final res = await WindowsUpdater.applyZipUpdateAndRestart(zipPath);
     if (!mounted) return;
     if (res.ok) {
-      AppTopToast.show(context, '已启动自动更新，应用将关闭并在替换完成后自动重启');
+      AppTopToast.show(context, context.l10n.settingsAutoUpdateStarted);
       return;
     }
     setState(() {
-      _appUpdateError = res.error ?? '启动自动更新失败，可点击「浏览器下载」手动覆盖';
+      _appUpdateError = res.error ?? context.l10n.settingsAutoUpdateErr;
     });
   }
 
@@ -557,16 +560,16 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final res = await AndroidNativeBridge.installApk(apkPath);
     if (!mounted) return;
     if (res.ok) {
-      AppTopToast.show(context, '已拉起系统安装界面，请按提示完成覆盖升级');
+      AppTopToast.show(context, context.l10n.settingsInstallerLaunched);
       return;
     }
     setState(() {
-      _appUpdateError = res.error ?? '拉起安装器失败，可点击「浏览器下载」手动安装';
+      _appUpdateError = res.error ?? context.l10n.settingsInstallerErr;
     });
     if (res.needsPermission) {
       AppTopToast.show(
         context,
-        '请先开启「允许安装未知应用」权限，返回后再次点击「立即安装」',
+        context.l10n.settingsUnknownSourcesHint,
         duration: const Duration(seconds: 4),
       );
     } else if (release.htmlUrl.isNotEmpty) {
@@ -574,7 +577,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         context,
         _appUpdateError!,
         isError: true,
-        actionLabel: '浏览器下载',
+        actionLabel: context.l10n.settingsBrowserDownloadBtn,
         onAction: () => PlatformBridge.openExternalUrl(release.htmlUrl),
       );
     }
@@ -686,10 +689,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       });
       await ref.read(hubControllerProvider.notifier).refreshNodes();
       if (!mounted) return;
-      AppTopToast.show(context, '已保存 $username 的节点权限');
+      AppTopToast.show(context, context.l10n.settingsUserPermsSaved(username));
     } catch (e) {
       if (!mounted) return;
-      AppTopToast.show(context, '保存失败: $e', isError: true);
+      AppTopToast.show(context, context.l10n.pluginSaveErrToast('$e'), isError: true);
     } finally {
       if (mounted) setState(() => _savingUsernames.remove(username));
     }
@@ -699,10 +702,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     try {
       final count = await ref.read(apiClientProvider).revokeAdminUserSessions(username);
       if (!mounted) return;
-      AppTopToast.show(context, '已踢下线 $username（撤销 $count 个会话）');
+      AppTopToast.show(context, context.l10n.settingsUserKicked(username, count));
     } catch (e) {
       if (!mounted) return;
-      AppTopToast.show(context, '操作失败: $e', isError: true);
+      AppTopToast.show(context, context.l10n.settingsOpFailed('$e'), isError: true);
     }
   }
 
@@ -715,32 +718,32 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('新建网关用户'),
+          title: Text(context.l10n.settingsCreateUserTitle),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
                 controller: userCtrl,
-                decoration: const InputDecoration(labelText: '用户名（如 guest）'),
+                decoration: InputDecoration(labelText: context.l10n.settingsCreateUserUsername),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: nameCtrl,
-                decoration: const InputDecoration(labelText: '显示名称（可选）'),
+                decoration: InputDecoration(labelText: context.l10n.settingsCreateUserDisplay),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: pwdCtrl,
                 obscureText: true,
-                decoration: const InputDecoration(labelText: '初始密码（至少 8 位）'),
+                decoration: InputDecoration(labelText: context.l10n.settingsCreateUserPass),
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: role,
-                decoration: const InputDecoration(labelText: '角色'),
-                items: const [
-                  DropdownMenuItem(value: 'member', child: Text('member（普通用户）')),
-                  DropdownMenuItem(value: 'admin', child: Text('admin（管理员）')),
+                decoration: InputDecoration(labelText: context.l10n.settingsCreateUserRole),
+                items: [
+                  DropdownMenuItem(value: 'member', child: Text(context.l10n.settingsRoleMember)),
+                  DropdownMenuItem(value: 'admin', child: Text(context.l10n.settingsRoleAdmin)),
                 ],
                 onChanged: (v) {
                   if (v != null) setDialogState(() => role = v);
@@ -749,13 +752,13 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(ctx.l10n.commonCancel)),
             FilledButton(
               onPressed: () async {
                 final u = userCtrl.text.trim();
                 final p = pwdCtrl.text;
                 if (u.isEmpty || p.length < 8) {
-                  AppTopToast.show(ctx, '请填写用户名且密码至少 8 位', isError: true);
+                  AppTopToast.show(ctx, ctx.l10n.settingsCreateUserValidation, isError: true);
                   return;
                 }
                 try {
@@ -768,11 +771,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   if (ctx.mounted) Navigator.of(ctx).pop(true);
                 } catch (e) {
                   if (ctx.mounted) {
-                    AppTopToast.show(ctx, '创建失败: $e', isError: true);
+                    AppTopToast.show(ctx, ctx.l10n.settingsCreateUserErr('$e'), isError: true);
                   }
                 }
               },
-              child: const Text('创建'),
+              child: Text(ctx.l10n.settingsCreateBtn),
             ),
           ],
         ),
@@ -803,13 +806,13 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       if (!mounted) return;
       setState(() {
         _nodeUpdateErrors[node.id] = e.statusCode == 404
-            ? '该节点版本过旧，尚未支持远程更新（请先在该电脑运行一次 update_windows_agent.ps1）'
+            ? context.l10n.settingsNodeTooOldCheck
             : e.message;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _nodeUpdateErrors[node.id] = '检查失败: $e';
+        _nodeUpdateErrors[node.id] = context.l10n.settingsCheckFailed('$e');
       });
     } finally {
       if (mounted) {
@@ -833,12 +836,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       if (!mounted) return;
       if (res.ok) {
         setState(() {
-          _nodeUpdateErrors[node.id] = res.message.isNotEmpty ? res.message : '节点更新指令已发送';
+          _nodeUpdateErrors[node.id] = res.message.isNotEmpty ? res.message : context.l10n.settingsNodeUpdateSent;
           _nodeUpdateStatuses.remove(node.id);
         });
         AppTopToast.show(
           context,
-          res.message.isNotEmpty ? res.message : '${node.name} 正在重启升级...',
+          res.message.isNotEmpty ? res.message : context.l10n.settingsNodeRestartingUpdate(node.name),
         );
         if (res.restarting) {
           Future.delayed(const Duration(seconds: 7), () {
@@ -849,20 +852,20 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         }
       } else {
         setState(() {
-          _nodeUpdateErrors[node.id] = res.message.isNotEmpty ? res.message : '更新未执行';
+          _nodeUpdateErrors[node.id] = res.message.isNotEmpty ? res.message : context.l10n.settingsNodeUpdateNotRun;
         });
       }
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
         _nodeUpdateErrors[node.id] = e.statusCode == 404
-            ? '该节点版本过旧，请先手动更新一次'
+            ? context.l10n.settingsNodeTooOldUpdate
             : e.message;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _nodeUpdateErrors[node.id] = '更新失败: $e';
+        _nodeUpdateErrors[node.id] = context.l10n.settingsNodeUpdateErr('$e');
       });
     } finally {
       if (mounted) {
@@ -899,11 +902,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final minRun = double.tryParse(_minRunController.text.trim());
     final askDelay = double.tryParse(_askDelayController.text.trim());
     if (minRun == null || minRun < 0 || minRun > 3600) {
-      AppTopToast.show(context, '完成提醒阈值需在 0–3600 秒之间', isError: true);
+      AppTopToast.show(context, context.l10n.settingsNotifyMinRunErr, isError: true);
       return;
     }
     if (askDelay == null || askDelay < 1 || askDelay > 600) {
-      AppTopToast.show(context, '交互选项延迟阈值需在 1–600 秒之间', isError: true);
+      AppTopToast.show(context, context.l10n.settingsNotifyAskDelayErr, isError: true);
       return;
     }
 
@@ -925,13 +928,13 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       });
       AppTopToast.show(
         context,
-        res.persisted ? '通知配置已保存并热生效' : '通知配置已在内存生效',
+        res.persisted ? context.l10n.settingsNotifySavedPersisted : context.l10n.settingsNotifySavedMem,
       );
     } catch (e) {
       if (!mounted) return;
       AppTopToast.show(
         context,
-        '保存通知配置失败: ${e.toString().replaceFirst("Exception: ", "")}',
+        context.l10n.settingsNotifySaveErr(e.toString().replaceFirst('Exception: ', '')),
         isError: true,
       );
     } finally {
@@ -966,7 +969,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       if (!mounted) return;
       AppTopToast.show(
         context,
-        '切换通知通道失败: ${e.toString().replaceFirst("Exception: ", "")}',
+        context.l10n.settingsNotifyChannelErr(e.toString().replaceFirst('Exception: ', '')),
         isError: true,
       );
     } finally {
@@ -987,12 +990,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       if (!mounted) return;
       AppTopToast.show(
         context,
-        msg.isNotEmpty ? msg : (ok ? '测试通知已发送' : '测试通知发送失败'),
+        msg.isNotEmpty ? msg : (ok ? context.l10n.settingsTestNotifySent : context.l10n.settingsTestNotifyFail),
         isError: !ok,
       );
     } catch (e) {
       if (!mounted) return;
-      AppTopToast.show(context, '测试通知失败: $e', isError: true);
+      AppTopToast.show(context, context.l10n.settingsTestNotifyErr('$e'), isError: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -1025,6 +1028,17 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     }
   }
 
+  String _categoryTitle(BuildContext context, SettingsCategory category) {
+    final l10n = context.l10n;
+    return switch (category) {
+      SettingsCategory.general => l10n.settingsCatGeneral,
+      SettingsCategory.desktop => l10n.settingsCatDesktop,
+      SettingsCategory.node => l10n.settingsCatNode,
+      SettingsCategory.network => l10n.settingsCatNetwork,
+      SettingsCategory.account => l10n.settingsCatAccount,
+    };
+  }
+
   String _categorySummary(
     SettingsCategory category, {
     required bool isDark,
@@ -1034,28 +1048,29 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   }) {
     switch (category) {
       case SettingsCategory.general:
-        final modeLabel = isDark ? '夜间' : '日间';
-        final accentLabel = themeState.accent.name.split(' ').first;
-        final queueLabel = prefs.queueMode == ComposerPrefs.queueModeImmediate ? '立即发送' : '排队入列';
+        final l10n = context.l10n;
+        final modeLabel = isDark ? l10n.settingsThemeDark : l10n.settingsThemeLight;
+        final accentLabel = _localizedAccentName(l10n, themeState.accent);
+        final queueLabel = prefs.queueMode == ComposerPrefs.queueModeImmediate ? context.l10n.chatSteerTooltip : context.l10n.chatQueueTooltip;
         return '$modeLabel · $accentLabel · $queueLabel';
       case SettingsCategory.desktop:
         return DesktopWindowService.instance.closeActionNotifier.value == DesktopCloseAction.capsule
-            ? '传送门小胶囊 · 接收目录'
-            : '托盘守护 · 接收目录';
+            ? context.l10n.settingsSummaryDesktopCapsule
+            : context.l10n.settingsSummaryDesktopTray;
       case SettingsCategory.node:
         final node = hubState.currentNode;
         final power = hubState.nodePowerStatus;
         final nodeName = node?.name ?? hubState.selectedNodeId;
         if (power != null && power.enabled) {
-          return '$nodeName · 已预约${power.actionLabel}';
+          return context.l10n.settingsSummaryNodePowerArmed(nodeName, power.action == 'reboot' ? context.l10n.hubPowerActionReboot : context.l10n.hubPowerActionShutdown);
         }
-        return nodeName.isNotEmpty ? nodeName : '电源与节点';
+        return nodeName.isNotEmpty ? nodeName : context.l10n.settingsSummaryNodePowerFallback;
       case SettingsCategory.network:
         final anyActive = (_discordConfigured && _discordWebhookEnabled) ||
             (_ntfyConfigured && _ntfyEnabled) ||
             _externalChannels.isNotEmpty;
         final notifyLabel = _loadingNotifyStatus
-            ? '通知检查中'
+            ? context.l10n.settingsSummaryNotifyChecking
             : (anyActive
                 ? [
                     if (_externalChannels.contains('qq')) 'QQ',
@@ -1063,7 +1078,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     if (_discordConfigured && _discordWebhookEnabled) 'Discord Webhook',
                     if (_ntfyConfigured && _ntfyEnabled) 'ntfy',
                   ].join(' · ')
-                : '未开启通知');
+                : context.l10n.settingsSummaryNotifyOff);
         return '$_savedUrl · $notifyLabel';
       case SettingsCategory.account:
         final release = _latestRelease;
@@ -1071,7 +1086,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         final name = widget.user.displayName.trim().isNotEmpty
             ? widget.user.displayName.trim()
             : widget.user.username;
-        return '$name · v$_appVersion${hasNew ? " · 有新版本" : ""}';
+        return context.l10n.settingsSummaryAbout(name, _appVersion, hasNew ? context.l10n.settingsHasNewVersionBadge : '');
     }
   }
 
@@ -1229,7 +1244,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 12, 12),
                   child: Text(
-                    '设置',
+                    context.l10n.settingsTitle,
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
@@ -1273,7 +1288,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                                 const SizedBox(width: 9),
                                 Expanded(
                                   child: Text(
-                                    meta.title,
+                                    _categoryTitle(context, meta.category),
                                     style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: active ? FontWeight.w600 : FontWeight.w500,
@@ -1318,7 +1333,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          activeMeta.title,
+                          _categoryTitle(context, activeMeta.category),
                           style: TextStyle(
                             fontSize: 15.5,
                             fontWeight: FontWeight.w700,
@@ -1327,7 +1342,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                         ),
                       ),
                       IconButton(
-                        tooltip: '关闭设置',
+                        tooltip: context.l10n.settingsCloseTip,
                         visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.close_rounded, size: 20),
                         onPressed: () => Navigator.of(context).pop(),
@@ -1380,7 +1395,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           elevation: 0,
           scrolledUnderElevation: 0,
           leading: IconButton(
-            tooltip: _showMobileDetail ? '返回分类列表' : '返回',
+            tooltip: _showMobileDetail ? context.l10n.settingsBackCatTip : context.l10n.settingsBackTip,
             icon: const Icon(Icons.arrow_back_rounded),
             onPressed: () {
               if (_showMobileDetail) {
@@ -1391,7 +1406,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             },
           ),
           title: Text(
-            _showMobileDetail ? activeMeta.title : '设置',
+            _showMobileDetail ? _categoryTitle(context, activeMeta.category) : context.l10n.settingsTitle,
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w700,
@@ -1466,7 +1481,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          meta.title,
+                                          _categoryTitle(context, meta.category),
                                           style: TextStyle(
                                             fontSize: 14,
                                             fontWeight: FontWeight.w600,
@@ -1548,6 +1563,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   }
 
   Widget _buildAppearanceSection(bool isDark, Color primary) {
+    final l10n = context.l10n;
+    final appLang = ref.watch(localeProvider);
     final themeState = ref.watch(themeProvider);
     final themeNotifier = ref.read(themeProvider.notifier);
 
@@ -1555,11 +1572,28 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildSegmented(
-          title: '主题模式',
-          options: const [
-            (id: 'system', label: '跟随系统'),
-            (id: 'light', label: '日间'),
-            (id: 'dark', label: '夜间'),
+          title: l10n.settingsLanguageTitle,
+          options: [
+            (id: AppLanguageOption.system.name, label: l10n.langFollowSystem),
+            (id: AppLanguageOption.zh.name, label: l10n.langZh),
+            (id: AppLanguageOption.ja.name, label: l10n.langJa),
+            (id: AppLanguageOption.en.name, label: l10n.langEn),
+          ],
+          selectedId: appLang.name,
+          onSelected: (id) {
+            final next = AppLanguageOption.fromStorage(id);
+            unawaited(ref.read(localeProvider.notifier).setLanguage(next));
+          },
+          isDark: isDark,
+          primary: primary,
+        ),
+        const SizedBox(height: 14),
+        _buildSegmented(
+          title: l10n.settingsThemeTitle,
+          options: [
+            (id: 'system', label: l10n.settingsThemeSystem),
+            (id: 'light', label: l10n.settingsThemeLight),
+            (id: 'dark', label: l10n.settingsThemeDark),
           ],
           selectedId: themeState.themeMode.name,
           onSelected: (id) {
@@ -1587,7 +1621,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             children: [
               Expanded(
                 child: Text(
-                  '启动开屏动画',
+                  context.l10n.settingsSplashAnimTitle,
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -1611,7 +1645,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           children: [
             Flexible(
               child: Text(
-                '护眼强调色',
+                l10n.settingsAccentLabel,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
               ),
@@ -1619,7 +1653,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             const SizedBox(width: 8),
             Flexible(
               child: Text(
-                themeState.accent.name.split(' ').first,
+                _localizedAccentName(l10n, themeState.accent),
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: primary),
               ),
@@ -1674,34 +1708,93 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         const SizedBox(height: 18),
         Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
         const SizedBox(height: 14),
-        Text(
-          '主语言字体（中文 / 日文）',
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
-        ),
-        const SizedBox(height: 8),
-        _buildFontGrid(
-          context: context,
-          options: AppFonts.cjkOptions,
-          selectedId: themeState.cjkFont.id,
-          loadingFontId: themeState.loadingFontId,
-          isDark: isDark,
-          primary: primary,
-          onSelect: (opt) => themeNotifier.setCjkFont(opt, baseUrl: widget.currentUrl),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          '次语言字体（英文 / 数字）',
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
-        ),
-        const SizedBox(height: 8),
-        _buildFontGrid(
-          context: context,
-          options: AppFonts.latinOptions,
-          selectedId: themeState.latinFont.id,
-          loadingFontId: themeState.loadingFontId,
-          isDark: isDark,
-          primary: primary,
-          onSelect: (opt) => themeNotifier.setLatinFont(opt, baseUrl: widget.currentUrl),
+        Builder(
+          builder: (ctx) {
+            final langCode = Localizations.localeOf(ctx).languageCode;
+            if (langCode == 'en') {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l10n.settingsFontSingleLabel,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
+                  ),
+                  const SizedBox(height: 8),
+                  _buildFontGrid(
+                    context: ctx,
+                    options: AppFonts.enOptions,
+                    selectedId: themeState.latinFont.id,
+                    loadingFontId: themeState.loadingFontId,
+                    isDark: isDark,
+                    primary: primary,
+                    onSelect: (opt) => themeNotifier.setLatinFont(opt, baseUrl: widget.currentUrl),
+                  ),
+                ],
+              );
+            }
+            final primaryOptions = AppFonts.primaryOptionsForLocale(langCode);
+            final effectivePrimaryId = primaryOptions.any((o) => o.id == themeState.cjkFont.id)
+                ? themeState.cjkFont.id
+                : AppFonts.system.id;
+            final effectiveLatinId =
+                AppFonts.latinOptions.any((o) => o.id == themeState.latinFont.id)
+                    ? themeState.latinFont.id
+                    : AppFonts.inter.id;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildSegmented(
+                  title: l10n.settingsFontModeTitle,
+                  options: [
+                    (id: 'unified', label: l10n.settingsFontModeUnified),
+                    (id: 'mix', label: l10n.settingsFontModeMix),
+                  ],
+                  selectedId: themeState.fontMode.name,
+                  onSelected: (id) {
+                    final nextMode =
+                        id == FontPairMode.mix.name ? FontPairMode.mix : FontPairMode.unified;
+                    unawaited(themeNotifier.setFontMode(nextMode, baseUrl: widget.currentUrl));
+                  },
+                  isDark: isDark,
+                  primary: primary,
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  themeState.fontMode == FontPairMode.unified
+                      ? l10n.settingsFontGlobalLabel
+                      : l10n.settingsFontPrimaryLabel,
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
+                ),
+                const SizedBox(height: 8),
+                _buildFontGrid(
+                  context: ctx,
+                  options: primaryOptions,
+                  selectedId: effectivePrimaryId,
+                  loadingFontId: themeState.loadingFontId,
+                  isDark: isDark,
+                  primary: primary,
+                  onSelect: (opt) => themeNotifier.setCjkFont(opt, baseUrl: widget.currentUrl),
+                ),
+                if (themeState.fontMode == FontPairMode.mix) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    l10n.settingsFontLatinLabel,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
+                  ),
+                  const SizedBox(height: 8),
+                  _buildFontGrid(
+                    context: ctx,
+                    options: AppFonts.latinOptions,
+                    selectedId: effectiveLatinId,
+                    loadingFontId: themeState.loadingFontId,
+                    isDark: isDark,
+                    primary: primary,
+                    onSelect: (opt) => themeNotifier.setLatinFont(opt, baseUrl: widget.currentUrl),
+                  ),
+                ],
+              ],
+            );
+          },
         ),
         const SizedBox(height: 18),
         Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
@@ -1710,7 +1803,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           children: [
             Flexible(
               child: Text(
-                '界面字号',
+                l10n.settingsFontScaleLabel,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
               ),
@@ -1736,7 +1829,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   minimumSize: Size.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                child: const Text('恢复默认', style: TextStyle(fontSize: 11.5)),
+                child: Text(l10n.settingsRestoreDefault, style: const TextStyle(fontSize: 11.5)),
               ),
           ],
         ),
@@ -1744,7 +1837,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Row(
           children: [
             IconButton(
-              tooltip: '减小字号',
+              tooltip: l10n.settingsFontDecreaseTooltip,
               icon: const Icon(Icons.text_decrease_rounded, size: 18),
               visualDensity: VisualDensity.compact,
               onPressed: themeState.fontScale <= ThemeState.minFontScale + 0.001
@@ -1762,7 +1855,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               ),
             ),
             IconButton(
-              tooltip: '增大字号',
+              tooltip: l10n.settingsFontIncreaseTooltip,
               icon: const Icon(Icons.text_increase_rounded, size: 18),
               visualDensity: VisualDensity.compact,
               onPressed: themeState.fontScale >= ThemeState.maxFontScale - 0.001
@@ -1775,11 +1868,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Wrap(
           spacing: 6,
           runSpacing: 6,
-          children: const [
-            (label: '紧凑 85%', scale: 0.85),
-            (label: '标准 100%', scale: 1.00),
-            (label: '舒适 115%', scale: 1.15),
-            (label: '大号 130%', scale: 1.30),
+          children: [
+            (label: context.l10n.settingsScaleCompact, scale: 0.85),
+            (label: context.l10n.settingsScaleStandard, scale: 1.00),
+            (label: context.l10n.settingsScaleComfort, scale: 1.15),
+            (label: context.l10n.settingsScaleLarge, scale: 1.30),
           ].map((preset) {
             final selected = (themeState.fontScale - preset.scale).abs() < 0.015;
             return InkWell(
@@ -1814,7 +1907,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         if (kIsWeb) ...[
           const SizedBox(height: 8),
           Text(
-            'Web 端支持 Ctrl + 滚轮、Ctrl + / - 快捷缩放，Ctrl + 0 恢复默认',
+            context.l10n.settingsWebZoomHint,
             style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black45),
           ),
         ],
@@ -1852,7 +1945,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           children: [
             Flexible(
               child: Text(
-                'Android 桌面小组件',
+                context.l10n.settingsAndroidWidgetTitle,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 12,
@@ -1868,12 +1961,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   if (!context.mounted) return;
                   AppTopToast.show(
                     context,
-                    '已触发桌面小组件刷新',
+                    context.l10n.settingsWidgetRefreshedToast,
                     duration: const Duration(milliseconds: 1600),
                   );
                 },
                 icon: const Icon(Icons.refresh_rounded, size: 15),
-                label: const Text('立即刷新', style: TextStyle(fontSize: 11.5)),
+                label: Text(context.l10n.settingsWidgetRefreshBtn, style: const TextStyle(fontSize: 11.5)),
                 style: TextButton.styleFrom(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   minimumSize: Size.zero,
@@ -1884,7 +1977,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         ),
         const SizedBox(height: 6),
         Text(
-          '桌面时钟字体',
+          context.l10n.settingsWidgetClockFont,
           style: TextStyle(fontSize: 11.5, color: textSecondary),
         ),
         const SizedBox(height: 8),
@@ -1895,39 +1988,20 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             final selected = widgetPrefs.clockFont == fontOpt;
             final loaded = WidgetFontPreviewLoader.isLoaded(fontOpt);
             final labelColor = selected ? primary : textPrimary;
+            final isPixel = fontOpt == WidgetClockFont.pixel;
             return ChoiceChip(
-              label: fontOpt == WidgetClockFont.pixel
-                  ? Text(
-                      fontOpt.label,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontFamily: loaded ? fontOpt.previewFontFamily : null,
-                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                        color: labelColor,
-                      ),
-                    )
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          fontOpt.label,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                            color: labelColor,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '15:48',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontFamily: loaded ? fontOpt.previewFontFamily : null,
-                            color: labelColor.withValues(alpha: 0.9),
-                          ),
-                        ),
-                      ],
-                    ),
+              label: Text(
+                '15:48',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontFamily: loaded
+                      ? fontOpt.previewFontFamily
+                      : (isPixel ? AppFonts.pixel.fontFamily : null),
+                  fontFamilyFallback: !loaded && isPixel ? AppFonts.pixel.fallbacks : null,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: labelColor.withValues(alpha: 0.92),
+                ),
+              ),
               selected: selected,
               selectedColor: primary.withValues(alpha: isDark ? 0.20 : 0.12),
               backgroundColor: cardBg,
@@ -1940,7 +2014,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         ),
         const SizedBox(height: 14),
         Text(
-          '已关注的桌面会话 (${widgetPrefs.pinnedSessions.length}/${WidgetPrefsState.maxPinnedSessions})',
+          context.l10n.settingsWidgetPinnedCount(widgetPrefs.pinnedSessions.length, WidgetPrefsState.maxPinnedSessions),
           style: TextStyle(
             fontSize: 12.5,
             fontWeight: FontWeight.w600,
@@ -1958,7 +2032,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               border: Border.all(color: borderColor),
             ),
             child: Text(
-              '暂未固定会话',
+              context.l10n.settingsWidgetEmpty,
               style: TextStyle(fontSize: 11.5, color: textSecondary, height: 1.4),
             ),
           )
@@ -1996,13 +2070,13 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
-                          tooltip: '上移',
+                          tooltip: context.l10n.settingsMoveUpTip,
                           icon: const Icon(Icons.arrow_upward_rounded, size: 16),
                           visualDensity: VisualDensity.compact,
                           onPressed: i == 0 ? null : () => widgetCtrl.movePin(i, i - 1),
                         ),
                         IconButton(
-                          tooltip: '下移',
+                          tooltip: context.l10n.settingsMoveDownTip,
                           icon: const Icon(Icons.arrow_downward_rounded, size: 16),
                           visualDensity: VisualDensity.compact,
                           onPressed: i == widgetPrefs.pinnedSessions.length - 1
@@ -2010,7 +2084,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                               : () => widgetCtrl.movePin(i, i + 1),
                         ),
                         IconButton(
-                          tooltip: '移除关注',
+                          tooltip: context.l10n.settingsUnpinTip,
                           icon: const Icon(Icons.close_rounded, size: 16, color: Colors.redAccent),
                           visualDensity: VisualDensity.compact,
                           onPressed: () => widgetCtrl.removePin(
@@ -2038,7 +2112,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               children: [
                 Expanded(
                   child: Text(
-                    '后台保活 / 忽略电池优化',
+                    context.l10n.settingsBatteryOptTitle,
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
@@ -2059,7 +2133,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   ),
                   child: Text(
-                    _ignoringBatteryOpt == true ? '已放行' : '去设置',
+                    _ignoringBatteryOpt == true ? context.l10n.settingsBatteryAllowed : context.l10n.settingsBatteryGoSet,
                     style: const TextStyle(fontSize: 11.5),
                   ),
                 ),
@@ -2071,6 +2145,69 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     );
   }
 
+  String _localizedFontName(AppLocalizations l10n, AppFontOption opt) {
+    return switch (opt.id) {
+      'system' => l10n.fontNameSystem,
+      'wenkai' => l10n.fontNameWenkai,
+      'pixel' || 'latin_pixel' => l10n.fontNamePixel,
+      'serif' => l10n.fontNameSerif,
+      'biz_udp_gothic' => l10n.fontNameBizUdpGothic,
+      'shippori_mincho' => l10n.fontNameShipporiMincho,
+      'inter' => l10n.fontNameInter,
+      'mono' => l10n.fontNameMono,
+      'latin_system' => l10n.fontNameLatinSystem,
+      _ => opt.name,
+    };
+  }
+
+  String _localizedAccentName(AppLocalizations l10n, AccentThemeOption opt) {
+    return switch (opt.id) {
+      'emerald' => l10n.accentNameEmerald,
+      'amber' => l10n.accentNameAmber,
+      'nord_amber' => l10n.accentNameNordAmber,
+      'teal' => l10n.accentNameTeal,
+      'violet' => l10n.accentNameViolet,
+      'blue' => l10n.accentNameBlue,
+      'sky' => l10n.accentNameSky,
+      'rose' => l10n.accentNameRose,
+      _ => opt.name.split(' ').first,
+    };
+  }
+
+  String _localizedNodeUpdateNote(BuildContext context, NodeUpdateStatus st) {
+    final l10n = context.l10n;
+    if (l10n.localeName.startsWith('zh') && st.message.isNotEmpty) {
+      return st.message;
+    }
+    if (st.dirty) return l10n.settingsNodeUpdateDirty;
+    if (!st.gitAvailable) {
+      if (st.branch == 'portable') {
+        if (st.localCommit.isEmpty && !st.updateAvailable) {
+          if (st.message.contains('失败')) return st.message;
+          return l10n.settingsNodeUpdatePortableIdle(st.currentVersion);
+        }
+        if (!st.updateAvailable) {
+          return l10n.settingsNodeUpdatePortableUpToDate(st.currentVersion);
+        }
+        if (!st.canUpdate) {
+          return l10n.settingsNodeUpdatePortableNoAsset(st.remoteCommit);
+        }
+        return l10n.settingsNodeUpdatePortableAvailable(st.remoteCommit);
+      }
+      return l10n.settingsNodeUpdateNotGit;
+    }
+    if (!st.updateAvailable) {
+      if (st.message.contains('失败') || st.message.contains('エラー')) {
+        return st.message;
+      }
+      return l10n.settingsNodeUpdateUpToDate;
+    }
+    if (st.runningSessions > 0) {
+      return l10n.settingsNodeUpdateBehindRunning(st.behindCount, st.runningSessions);
+    }
+    return l10n.settingsNodeUpdateBehindReady(st.behindCount);
+  }
+
   Widget _buildFontGrid({
     required BuildContext context,
     required List<AppFontOption> options,
@@ -2080,6 +2217,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     required Color primary,
     required Future<bool> Function(AppFontOption option) onSelect,
   }) {
+    final l10n = context.l10n;
     return LayoutBuilder(
       builder: (context, constraints) {
         const spacing = 8.0;
@@ -2091,6 +2229,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           children: options.map((opt) {
             final isSelected = selectedId == opt.id;
             final isLoading = loadingFontId == opt.id;
+            final fontLabel = _localizedFontName(l10n, opt);
             return InkWell(
               borderRadius: BorderRadius.circular(10),
               onTap: loadingFontId != null
@@ -2099,11 +2238,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                       final ok = await onSelect(opt);
                       if (!ok && context.mounted) {
                         final msg = switch (FontLoaderService.lastFailure) {
-                          FontLoadFailure.networkError =>
-                            '当前无网络或无法连接网关，无法下载字体 (${opt.name})，已暂用系统相近字体',
-                          FontLoadFailure.serverUnavailable =>
-                            '服务端暂未提供该字体文件 (${opt.name})，已切换为系统相近字体',
-                          _ => '字体加载失败，已切换为系统相近字体 (${opt.name})',
+                          FontLoadFailure.networkError => l10n.settingsFontLoadNetworkError(fontLabel),
+                          FontLoadFailure.serverUnavailable => l10n.settingsFontLoadServerUnavailable(fontLabel),
+                          _ => l10n.settingsFontLoadFailed(fontLabel),
                         };
                         AppTopToast.show(
                           context,
@@ -2132,9 +2269,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   children: [
                     Expanded(
                       child: Text(
-                        opt.name,
+                        fontLabel,
                         style: TextStyle(
-                          fontSize: 12.5,
+                          fontSize: 13,
+                          fontFamily: opt.fontFamily,
+                          fontFamilyFallback: opt.fallbacks,
                           fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
                           color: isSelected
                               ? primary
@@ -2169,11 +2308,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         ValueListenableBuilder<DesktopCloseAction>(
           valueListenable: DesktopWindowService.instance.closeActionNotifier,
           builder: (_, closeAction, __) => _buildSegmented(
-            title: '关闭主窗口时',
-            options: const [
-              (id: 'capsule', label: '传送门小胶囊'),
-              (id: 'trayExit', label: '仅留托盘'),
-              (id: 'ask', label: '每次询问'),
+            title: context.l10n.desktopCloseTitle,
+            options: [
+              (id: 'capsule', label: context.l10n.desktopCloseCapsule),
+              (id: 'trayExit', label: context.l10n.settingsCloseWindowTray),
+              (id: 'ask', label: context.l10n.settingsCloseWindowAsk),
             ],
             selectedId: closeAction.name,
             onSelected: (id) {
@@ -2202,15 +2341,15 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '消息与输入',
+          context.l10n.settingsComposerSection,
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
         ),
         const SizedBox(height: 12),
         _buildSegmented(
-          title: '运行中发送策略',
-          options: const [
-            (id: ComposerPrefs.queueModeQueue, label: '排队入列'),
-            (id: ComposerPrefs.queueModeImmediate, label: '立即发送'),
+          title: context.l10n.settingsRunningSendPolicy,
+          options: [
+            (id: ComposerPrefs.queueModeQueue, label: context.l10n.chatQueueTooltip),
+            (id: ComposerPrefs.queueModeImmediate, label: context.l10n.chatSteerTooltip),
           ],
           selectedId: prefs.queueMode,
           onSelected: prefsNotifier.setQueueMode,
@@ -2219,8 +2358,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         ),
         const SizedBox(height: 16),
         _buildSegmented(
-          title: '发送快捷键',
-          subtitle: prefs.isCtrlEnterToSend ? 'Ctrl+Enter 发送 / Enter 换行' : 'Enter 发送 / Shift+Enter 换行',
+          title: context.l10n.settingsSendShortcutTitle,
+          subtitle: prefs.isCtrlEnterToSend ? context.l10n.settingsShortcutCtrlEnter : context.l10n.settingsShortcutEnter,
           options: const [
             (id: ComposerPrefs.sendKeyEnter, label: 'Enter'),
             (id: ComposerPrefs.sendKeyCtrlEnter, label: 'Ctrl+Enter'),
@@ -2259,7 +2398,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Row(
           children: [
             Text(
-              '节点版本与远程自更新',
+              context.l10n.settingsNodeUpdateSection,
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
             ),
             const Spacer(),
@@ -2281,7 +2420,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                       Icon(Icons.refresh_rounded, size: 13, color: isDark ? Colors.white54 : Colors.black54),
                       const SizedBox(width: 3),
                       Text(
-                        '刷新',
+                        context.l10n.commonRefresh,
                         style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black54),
                       ),
                     ],
@@ -2293,18 +2432,18 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         const SizedBox(height: 8),
         if (_adminNodes.isEmpty && !_loadingAdminNodes)
           Text(
-            '暂无已注册节点',
+            context.l10n.settingsNoRegisteredNodes,
             style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white38 : Colors.black45),
           )
         else
           ..._adminNodes.map((node) {
             final st = _nodeUpdateStatuses[node.id];
-            final note = _nodeUpdateErrors[node.id] ?? st?.message ?? '';
+            final note = _nodeUpdateErrors[node.id] ?? (st != null ? _localizedNodeUpdateNote(context, st) : '');
             final isChecking = _checkingNodeIds.contains(node.id);
             final isUpdating = _updatingNodeIds.contains(node.id);
             final canApplyUpdate = _isAdmin || (node.canWrite && !node.isLocal);
             final canTriggerUpdate = canApplyUpdate && st != null && st.updateAvailable && st.canUpdate;
-            final versionLabel = node.version.isNotEmpty ? 'v${node.version}' : '旧版 / 未知';
+            final versionLabel = node.version.isNotEmpty ? 'v${node.version}' : context.l10n.settingsNodeVersionUnknown;
             return Container(
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -2351,7 +2490,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
                           child: Text(
-                            isChecking ? '检查中...' : '检查更新',
+                            isChecking ? context.l10n.settingsCheckingBtn : context.l10n.settingsCheckUpdateBtn,
                             style: const TextStyle(fontSize: 11.5),
                           ),
                         ),
@@ -2371,15 +2510,15 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                             ),
                             child: Text(
                               isUpdating
-                                  ? '更新中...'
-                                  : (st.runningSessions > 0 ? '强制更新' : '一键更新'),
+                                  ? context.l10n.settingsUpdatingBtn
+                                  : (st.runningSessions > 0 ? context.l10n.settingsForceUpdateBtn : context.l10n.settingsOneClickUpdateBtn),
                               style: const TextStyle(fontSize: 11.5),
                             ),
                           ),
                         ],
                       ] else
                         Text(
-                          '离线',
+                          context.l10n.hubStatusOffline,
                           style: TextStyle(
                             fontSize: 11,
                             color: isDark ? Colors.white38 : Colors.black38,
@@ -2424,7 +2563,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           children: [
             Expanded(
               child: Text(
-                '用户与权限管理',
+                context.l10n.settingsUserMgmtSection,
                 style: TextStyle(
                   fontSize: 13.5,
                   fontWeight: FontWeight.w700,
@@ -2433,7 +2572,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               ),
             ),
             IconButton(
-              tooltip: '刷新用户列表',
+              tooltip: context.l10n.settingsRefreshUsersTip,
               visualDensity: VisualDensity.compact,
               onPressed: _loadingAdminUsers ? null : _loadAdminUsers,
               icon: _loadingAdminUsers
@@ -2453,7 +2592,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               icon: const Icon(Icons.person_add_alt_1_rounded, size: 14),
-              label: const Text('新建用户', style: TextStyle(fontSize: 11.5)),
+              label: Text(context.l10n.settingsNewUserBtn, style: const TextStyle(fontSize: 11.5)),
             ),
           ],
         ),
@@ -2467,7 +2606,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         const SizedBox(height: 8),
         if (_adminUsers.isEmpty && !_loadingAdminUsers)
           Text(
-            '暂无可管理用户',
+            context.l10n.settingsNoManageableUsers,
             style: TextStyle(fontSize: 12, color: textSecondary),
           )
         else
@@ -2523,7 +2662,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                             ),
                             if (user.defaultNode.isNotEmpty)
                               Text(
-                                '默认: ${user.defaultNode}',
+                                context.l10n.settingsDefaultNodePrefix(user.defaultNode),
                                 style: TextStyle(fontSize: 11, color: textSecondary),
                               ),
                           ],
@@ -2544,7 +2683,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                           minimumSize: Size.zero,
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
-                        child: Text(expanded ? '收起' : '编辑权限', style: const TextStyle(fontSize: 11.5)),
+                        child: Text(expanded ? context.l10n.settingsCollapseBtn : context.l10n.settingsEditPermsBtn, style: const TextStyle(fontSize: 11.5)),
                       ),
                     ],
                   ),
@@ -2595,14 +2734,14 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                            permChip('读', hasRead, () => _toggleUserDraftGrant(user.username, node.id, 'read')),
+                            permChip(context.l10n.settingsPermRead, hasRead, () => _toggleUserDraftGrant(user.username, node.id, 'read')),
                             const SizedBox(width: 4),
-                            permChip('写', hasWrite, () => _toggleUserDraftGrant(user.username, node.id, 'write')),
+                            permChip(context.l10n.settingsPermWrite, hasWrite, () => _toggleUserDraftGrant(user.username, node.id, 'write')),
                             const SizedBox(width: 4),
-                            permChip('删', hasDelete, () => _toggleUserDraftGrant(user.username, node.id, 'delete')),
+                            permChip(context.l10n.settingsPermDelete, hasDelete, () => _toggleUserDraftGrant(user.username, node.id, 'delete')),
                             const SizedBox(width: 4),
                             permChip(
-                              '默认',
+                              context.l10n.settingsDefaultBadge,
                               isDefault,
                               () => setState(() => _userDraftDefaultNodes[user.username] = isDefault ? '' : node.id),
                             ),
@@ -2623,7 +2762,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                             minimumSize: Size.zero,
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
-                          child: const Text('强制踢下线', style: TextStyle(fontSize: 11.5)),
+                          child: Text(context.l10n.settingsKickBtn, style: const TextStyle(fontSize: 11.5)),
                         ),
                         FilledButton(
                           onPressed: saving ? null : () => _saveUserPermissions(user.username),
@@ -2632,7 +2771,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                             minimumSize: Size.zero,
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
-                          child: Text(saving ? '保存中...' : '保存权限', style: const TextStyle(fontSize: 11.5)),
+                          child: Text(saving ? context.l10n.sidebarSaving : context.l10n.settingsSavePermsBtn, style: const TextStyle(fontSize: 11.5)),
                         ),
                       ],
                     ),
@@ -2650,7 +2789,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '网关连接',
+          context.l10n.settingsGatewaySection,
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
         ),
         const SizedBox(height: 8),
@@ -2684,7 +2823,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               const SizedBox(width: 8),
               FilledButton(
                 onPressed: _savingUrl ? null : _saveGatewayUrl,
-                child: Text(_savingUrl ? '保存中' : '保存地址', style: const TextStyle(fontSize: 12)),
+                child: Text(_savingUrl ? context.l10n.sidebarSaving : context.l10n.settingsSaveUrlBtn, style: const TextStyle(fontSize: 12)),
               ),
             ],
           ),
@@ -2694,7 +2833,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             keyboardType: TextInputType.url,
             style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontSize: 13),
             decoration: InputDecoration(
-              hintText: 'http://192.168.1.10:8768 或 Tailscale 直连地址（可选）',
+              hintText: context.l10n.settingsDirectUrlHint,
               hintStyle: TextStyle(color: isDark ? Colors.white24 : Colors.black26, fontSize: 12),
               filled: true,
               fillColor: isDark ? const Color(0xFF111113) : const Color(0xFFF4F4F5),
@@ -2709,7 +2848,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Row(
           children: [
             Text(
-              '任务通知',
+              context.l10n.settingsNotifySection,
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
             ),
             const Spacer(),
@@ -2767,7 +2906,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       ),
                       child: Text(
-                        (_sendingTestNotify && _testingChannel == ch) ? '发送中...' : '测试',
+                        (_sendingTestNotify && _testingChannel == ch) ? context.l10n.settingsSendingBtn : context.l10n.settingsTestBtn,
                         style: const TextStyle(fontSize: 11.5),
                       ),
                     ),
@@ -2817,7 +2956,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     ),
                     child: Text(
-                      (_sendingTestNotify && _testingChannel == 'ntfy') ? '发送中...' : '测试',
+                      (_sendingTestNotify && _testingChannel == 'ntfy') ? context.l10n.settingsSendingBtn : context.l10n.settingsTestBtn,
                       style: const TextStyle(fontSize: 11.5),
                     ),
                   ),
@@ -2857,7 +2996,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     ),
                     child: Text(
-                      (_sendingTestNotify && _testingChannel == 'discord_webhook') ? '发送中...' : '测试',
+                      (_sendingTestNotify && _testingChannel == 'discord_webhook') ? context.l10n.settingsSendingBtn : context.l10n.settingsTestBtn,
                       style: const TextStyle(fontSize: 11.5),
                     ),
                   ),
@@ -2877,7 +3016,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         if (!_isAdmin) ...[
           const SizedBox(height: 6),
           Text(
-            '完成 ≥ ${_notifyMinRunSeconds.toInt()}s / 确认超时 ≥ ${_notifyAskDelaySeconds.toInt()}s',
+            context.l10n.settingsNotifyThresholdSummary(_notifyMinRunSeconds.toInt(), _notifyAskDelaySeconds.toInt()),
             style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black54),
           ),
         ],
@@ -2894,7 +3033,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     color: isDark ? Colors.white : Colors.black87,
                   ),
                   decoration: InputDecoration(
-                    labelText: '完成提醒阈值 (秒)',
+                    labelText: context.l10n.settingsNotifyMinRunLabel,
                     isDense: true,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   ),
@@ -2910,7 +3049,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     color: isDark ? Colors.white : Colors.black87,
                   ),
                   decoration: InputDecoration(
-                    labelText: '选项等待延迟 (秒)',
+                    labelText: context.l10n.settingsNotifyAskDelayLabel,
                     isDense: true,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   ),
@@ -2930,7 +3069,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   )
                 : const Icon(Icons.save_outlined, size: 15),
             label: Text(
-              _savingNotifyConfig ? '保存中...' : '保存通知配置',
+              _savingNotifyConfig ? context.l10n.sidebarSaving : context.l10n.settingsSaveNotifyBtn,
               style: const TextStyle(fontSize: 12),
             ),
             style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
@@ -2971,13 +3110,13 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final displayName = widget.user.displayName.trim().isNotEmpty
         ? widget.user.displayName.trim()
         : widget.user.username;
-    final roleLabel = widget.user.role == 'admin' ? '管理员' : '成员';
+    final roleLabel = widget.user.role == 'admin' ? context.l10n.settingsRoleAdminLabel : context.l10n.settingsRoleMemberLabel;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '当前账号',
+          context.l10n.settingsCurrentAccountSection,
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
         ),
         const SizedBox(height: 8),
@@ -3053,7 +3192,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 },
                 icon: Icon(Icons.logout_rounded, size: 15, color: Colors.redAccent.shade200),
                 label: Text(
-                  '退出登录',
+                  context.l10n.hubLogoutTitle,
                   style: TextStyle(fontSize: 12, color: Colors.redAccent.shade200),
                 ),
                 style: OutlinedButton.styleFrom(
@@ -3068,6 +3207,78 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
         const SizedBox(height: 14),
         _buildAppUpdateSection(isDark, primary),
+        const SizedBox(height: 16),
+        Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    context.l10n.onboardingSettingsTitle,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    context.l10n.onboardingSettingsSubtitle,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDark ? Colors.white54 : Colors.black54,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            OutlinedButton.icon(
+              key: const ValueKey('settings_onboarding_btn'),
+              onPressed: () {
+                final hubState = ref.read(hubControllerProvider);
+                final onlineWritable = hubState.nodes.where((n) => n.isOnline && n.canWrite).toList();
+                final target = onlineWritable.isEmpty
+                    ? null
+                    : onlineWritable.firstWhere(
+                        (n) => n.id == hubState.selectedNodeId,
+                        orElse: () => onlineWritable.first,
+                      );
+                showOnboardingWizardDialog(
+                  context,
+                  onLaunchCliInstallSession: target == null
+                      ? null
+                      : (prompt) async {
+                          final hubNotifier = ref.read(hubControllerProvider.notifier);
+                          if (context.mounted) {
+                            Navigator.of(context).pop();
+                          }
+                          if (target.id != hubState.selectedNodeId) {
+                            await hubNotifier.switchNode(target.id);
+                          }
+                          hubNotifier.startNewSessionDraft();
+                          final err = await hubNotifier.sendMessage(prompt);
+                          if (err != null && err.isNotEmpty && context.mounted) {
+                            AppTopToast.show(context, err, isError: true);
+                          }
+                        },
+                );
+              },
+              icon: const Icon(Icons.explore_outlined, size: 15),
+              label: Text(
+                context.l10n.onboardingSettingsAction,
+                style: const TextStyle(fontSize: 12),
+              ),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -3091,7 +3302,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Row(
           children: [
             Text(
-              '应用版本与更新',
+              context.l10n.settingsAppUpdateSection,
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
             ),
             const Spacer(),
@@ -3104,7 +3315,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 child: Text(
-                  _checkingAppUpdate ? '检查中...' : '检查更新',
+                  _checkingAppUpdate ? context.l10n.settingsCheckingBtn : context.l10n.settingsCheckUpdateBtn,
                   style: const TextStyle(fontSize: 11.5),
                 ),
               ),
@@ -3114,7 +3325,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Row(
           children: [
             Text(
-              '当前版本 v$_appVersion',
+              context.l10n.settingsCurrentVersionLabel(_appVersion),
               style: TextStyle(
                 fontSize: 12.5,
                 fontFamily: 'monospace',
@@ -3133,7 +3344,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
-                  '已是最新',
+                  context.l10n.settingsUpToDate,
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
@@ -3163,7 +3374,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        '发现新版本 v${release.latestVersion}${sizeText.isNotEmpty ? ' ($sizeText)' : ''}',
+                        context.l10n.settingsNewVersionFound(release.latestVersion, sizeText.isNotEmpty ? ' ($sizeText)' : ''),
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,
@@ -3201,8 +3412,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                       ),
                       label: Text(
                         isWin
-                            ? (_downloadedApkPath != null ? '立即更新并重启' : '下载并更新')
-                            : (_downloadedApkPath != null ? '立即安装' : '下载并安装'),
+                            ? (_downloadedApkPath != null ? context.l10n.settingsUpdateNowRestart : context.l10n.settingsDownloadAndUpdate)
+                            : (_downloadedApkPath != null ? context.l10n.settingsInstallNow : context.l10n.settingsDownloadAndInstall),
                         style: const TextStyle(fontSize: 11.5),
                       ),
                       style: FilledButton.styleFrom(
@@ -3219,7 +3430,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                           minimumSize: Size.zero,
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
-                        child: const Text('浏览器下载', style: TextStyle(fontSize: 11.5)),
+                        child: Text(context.l10n.settingsBrowserDownloadBtn, style: const TextStyle(fontSize: 11.5)),
                       ),
                     TextButton(
                       onPressed: () async {
@@ -3234,7 +3445,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
                       child: Text(
-                        '忽略此版本',
+                        context.l10n.settingsIgnoreVersion,
                         style: TextStyle(
                           fontSize: 11.5,
                           color: isDark ? Colors.white54 : Colors.black54,
@@ -3269,7 +3480,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   }) async {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isReboot = action == 'reboot';
-    final label = isReboot ? '重启' : '关机';
+    final label = isReboot ? context.l10n.hubPowerActionReboot : context.l10n.hubPowerActionShutdown;
     final power = hubState.nodePowerStatus;
     final runningCount = hubState.runningSessionIds.length > (power?.runningSessions ?? 0)
         ? hubState.runningSessionIds.length
@@ -3282,15 +3493,15 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         : (power?.queuedMessages ?? 0);
 
     final busyParts = <String>[];
-    if (runningCount > 0) busyParts.add('$runningCount 个运行中会话');
-    if (pendingApprovals > 0) busyParts.add('$pendingApprovals 个待审批');
-    if (queuedCount > 0) busyParts.add('$queuedCount 条排队消息');
+    if (runningCount > 0) busyParts.add(context.l10n.settingsPowerBusyRunning(runningCount));
+    if (pendingApprovals > 0) busyParts.add(context.l10n.settingsPowerBusyApprovals(pendingApprovals));
+    if (queuedCount > 0) busyParts.add(context.l10n.settingsPowerBusyQueued(queuedCount));
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(
-          '立即$label ${node.name}？',
+          context.l10n.settingsPowerConfirmTitle(label, node.name),
           style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
         ),
         content: Column(
@@ -3310,7 +3521,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   ),
                 ),
                 child: Text(
-                  '警告：检测到 ${busyParts.join('、')}，立即执行将中断任务。',
+                  context.l10n.settingsPowerBusyWarning(busyParts.join(', ')),
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -3321,8 +3532,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             ],
             Text(
               isReboot
-                  ? '确认后将在约 5 秒后重启 ${node.name}。'
-                  : '确认后将在约 5 秒后关闭 ${node.name}。',
+                  ? context.l10n.settingsPowerConfirmRebootDesc(node.name)
+                  : context.l10n.settingsPowerConfirmShutdownDesc(node.name),
               style: const TextStyle(fontSize: 13),
             ),
           ],
@@ -3330,7 +3541,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: Text(context.l10n.commonCancel),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -3340,7 +3551,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text('确认立即$label'),
+            child: Text(context.l10n.settingsPowerConfirmBtn(label)),
           ),
         ],
       ),
@@ -3351,7 +3562,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     if (err != null) {
       AppTopToast.show(context, err, isError: true);
     } else {
-      AppTopToast.show(context, '已向 ${node.name} 下发立即$label指令（约 5 秒后执行）');
+      AppTopToast.show(context, context.l10n.settingsPowerSentToast(node.name, label));
     }
   }
 
@@ -3367,9 +3578,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     final cardBg = isDark ? const Color(0xFF111113) : const Color(0xFFF8F8F9);
 
     String actionWord(String act) => switch (act) {
-          'sleep' => '睡眠',
-          'reboot' => '重启',
-          _ => '关机',
+          'sleep' => context.l10n.settingsPowerActionSleep,
+          'reboot' => context.l10n.hubPowerActionReboot,
+          _ => context.l10n.hubPowerActionShutdown,
         };
 
     return Column(
@@ -3378,7 +3589,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         Row(
           children: [
             Text(
-              '节点电源控制',
+              context.l10n.settingsPowerSection,
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
             ),
             const Spacer(),
@@ -3390,7 +3601,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  armed ? '$nodeName · 已预约${power.actionLabel}' : nodeName,
+                  armed ? context.l10n.settingsSummaryNodePowerArmed(nodeName, actionWord(power.action)) : nodeName,
                   style: TextStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w600,
@@ -3403,22 +3614,22 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         const SizedBox(height: 8),
         if (node == null)
           Text(
-            '请先选择可用节点',
+            context.l10n.settingsPowerNoNode,
             style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white54 : Colors.black54),
           )
         else if (node.isLocal)
           Text(
-            '网关宿主机（${node.name}）不支持远程电源控制',
+            context.l10n.settingsPowerGatewayUnsupported(node.name),
             style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white54 : Colors.black54),
           )
         else if (!node.canWrite)
           Text(
-            '当前账号对 ${node.name} 为只读权限',
+            context.l10n.settingsPowerReadOnly(node.name),
             style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white54 : Colors.black54),
           )
         else if (power != null && !power.supported)
           Text(
-            power.message.isNotEmpty ? power.message : '该节点未开启远程电源控制',
+            power.message.isNotEmpty ? power.message : context.l10n.settingsPowerNotEnabled,
             style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white54 : Colors.black54),
           )
         else ...[
@@ -3442,10 +3653,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 padding: const EdgeInsets.all(3),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
-                  children: const [
-                    (id: 'shutdown', label: '关机'),
-                    (id: 'reboot', label: '重启'),
-                    (id: 'sleep', label: '睡眠'),
+                  children: [
+                    (id: 'shutdown', label: context.l10n.hubPowerActionShutdown),
+                    (id: 'reboot', label: context.l10n.hubPowerActionReboot),
+                    (id: 'sleep', label: context.l10n.settingsPowerActionSleep),
                   ].map((opt) {
                     final selected = activeAction == opt.id;
                     return InkWell(
@@ -3495,7 +3706,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                         },
                   icon: Icon(Icons.close_rounded, size: 15, color: AppColors.statusRed(isDark)),
                   label: Text(
-                    '取消预约',
+                    context.l10n.settingsPowerCancelArm,
                     style: TextStyle(fontSize: 11.5, color: AppColors.statusRed(isDark)),
                   ),
                   style: OutlinedButton.styleFrom(
@@ -3523,8 +3734,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   ),
                   label: Text(
                     hubState.isUpdatingNodePower
-                        ? '提交中...'
-                        : '开启完成后${actionWord(_selectedPowerAction)}',
+                        ? context.l10n.settingsPowerSubmitting
+                        : context.l10n.settingsPowerEnableAfter(actionWord(_selectedPowerAction)),
                     style: const TextStyle(fontSize: 11.5),
                   ),
                   style: FilledButton.styleFrom(
@@ -3546,7 +3757,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               children: [
                 Expanded(
                   child: Text(
-                    '立即电源操作',
+                    context.l10n.settingsPowerImmediateTitle,
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -3568,7 +3779,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                           ),
                   icon: Icon(Icons.restart_alt_rounded, size: 15, color: AppColors.statusAmber(isDark)),
                   label: Text(
-                    '立即重启',
+                    context.l10n.settingsPowerImmediateReboot,
                     style: TextStyle(fontSize: 11.5, color: AppColors.statusAmber(isDark)),
                   ),
                   style: OutlinedButton.styleFrom(
@@ -3593,7 +3804,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                           ),
                   icon: Icon(Icons.power_settings_new_rounded, size: 15, color: AppColors.statusRed(isDark)),
                   label: Text(
-                    '立即关机',
+                    context.l10n.settingsPowerImmediateShutdown,
                     style: TextStyle(fontSize: 11.5, color: AppColors.statusRed(isDark)),
                   ),
                   style: OutlinedButton.styleFrom(
@@ -3647,46 +3858,53 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ),
         ),
         const SizedBox(width: 10),
-        Container(
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: options.map((opt) {
-              final active = opt.id == selectedId;
-              return InkWell(
-                onTap: () => onSelected(opt.id),
-                borderRadius: BorderRadius.circular(14),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: active ? (isDark ? AppColors.darkCard : AppColors.lightBg) : Colors.transparent,
+        Flexible(
+          fit: FlexFit.loose,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: options.map((opt) {
+                  final active = opt.id == selectedId;
+                  return InkWell(
+                    onTap: () => onSelected(opt.id),
                     borderRadius: BorderRadius.circular(14),
-                    boxShadow: active && !isDark
-                        ? [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.06),
-                              blurRadius: 3,
-                              offset: const Offset(0, 1),
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Text(
-                    opt.label,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: active ? FontWeight.bold : FontWeight.normal,
-                      color: active ? primary : (isDark ? Colors.white60 : Colors.black54),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: active ? (isDark ? AppColors.darkCard : AppColors.lightBg) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(14),
+                        boxShadow: active && !isDark
+                            ? [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.06),
+                                  blurRadius: 3,
+                                  offset: const Offset(0, 1),
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: Text(
+                        opt.label,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: active ? FontWeight.bold : FontWeight.normal,
+                          color: active ? primary : (isDark ? Colors.white60 : Colors.black54),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              );
-            }).toList(),
+                  );
+                }).toList(),
+              ),
+            ),
           ),
         ),
       ],
@@ -3720,7 +3938,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  '传送门与跨节点文件接收',
+                  context.l10n.settingsPortalSection,
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
@@ -3736,7 +3954,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                  _transferInboxIsCustom ? '已自定义' : '默认目录',
+                  _transferInboxIsCustom ? context.l10n.settingsPortalInboxCustom : context.l10n.settingsPortalInboxDefault,
                   style: TextStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w600,
@@ -3752,7 +3970,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 ? null
                 : () {
                     unawaited(Clipboard.setData(ClipboardData(text: displayDir)));
-                    AppTopToast.show(context, '已复制接收目录路径');
+                    AppTopToast.show(context, context.l10n.settingsPortalCopiedDir);
                   },
             borderRadius: BorderRadius.circular(8),
             child: Container(
@@ -3767,7 +3985,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 children: [
                   Expanded(
                     child: Text(
-                      displayDir.isNotEmpty ? displayDir : '未检测到本地目录',
+                      displayDir.isNotEmpty ? displayDir : context.l10n.settingsPortalNoLocalDir,
                       style: TextStyle(
                         fontSize: 12,
                         fontFamily: AppFonts.codeFontFamily,
@@ -3797,7 +4015,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                 ),
                 icon: const Icon(Icons.folder_open_rounded, size: 15),
-                label: const Text('打开文件夹', style: TextStyle(fontSize: 12)),
+                label: Text(context.l10n.settingsPortalOpenFolder, style: const TextStyle(fontSize: 12)),
               ),
               OutlinedButton.icon(
                 key: const ValueKey('settings_change_transfer_dir_btn'),
@@ -3822,7 +4040,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                         child: CircularProgressIndicator(strokeWidth: 1.8),
                       )
                     : const Icon(Icons.drive_file_move_outlined, size: 15),
-                label: const Text('更改目录', style: TextStyle(fontSize: 12)),
+                label: Text(context.l10n.settingsPortalChangeDir, style: const TextStyle(fontSize: 12)),
               ),
               if (_transferInboxIsCustom)
                 TextButton(
@@ -3832,7 +4050,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                   ),
-                  child: const Text('恢复默认', style: TextStyle(fontSize: 12)),
+                  child: Text(context.l10n.settingsRestoreDefault, style: const TextStyle(fontSize: 12)),
                 ),
             ],
           ),
@@ -3843,7 +4061,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             children: [
               Expanded(
                 child: Text(
-                  '收到跨节点文字自动写入剪贴板',
+                  context.l10n.portalMenuAutoCopyText,
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: textPrimary),
                 ),
               ),
@@ -3864,12 +4082,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '跨节点传送日志',
+                      context.l10n.settingsPortalLogTitle,
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: textPrimary),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '共 $_portalLogCount 条记录',
+                      context.l10n.settingsPortalLogCount(_portalLogCount),
                       style: TextStyle(fontSize: 11, color: textSecondary),
                     ),
                   ],
@@ -3883,7 +4101,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 ),
                 icon: const Icon(Icons.history_rounded, size: 15),
-                label: const Text('查看传送日志', style: TextStyle(fontSize: 12)),
+                label: Text(context.l10n.settingsPortalViewLogsBtn, style: const TextStyle(fontSize: 12)),
               ),
             ],
           ),
@@ -3912,7 +4130,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   Future<void> _showPortalTransferLogDialog(bool isDark, Color primary) async {
     final nodeId = _resolveLocalPortalNodeId();
     if (nodeId.isEmpty) {
-      AppTopToast.show(context, '请先连接本机节点后再查看日志', isError: true);
+      AppTopToast.show(context, context.l10n.settingsPortalConnectForLogs, isError: true);
       return;
     }
 
@@ -3950,7 +4168,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       } catch (e) {
         setLocalState(() {
           loading = false;
-          error = '加载日志失败: $e';
+          error = context.l10n.settingsPortalLoadLogsErr('$e');
         });
       }
     }
@@ -3984,7 +4202,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            '跨节点传送日志',
+                            context.l10n.settingsPortalLogTitle,
                             style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w700,
@@ -3997,15 +4215,15 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                               ? null
                               : () => unawaited(DesktopWindowService.instance.openFolderInExplorer(inboxDir)),
                           icon: const Icon(Icons.folder_open_rounded, size: 15),
-                          label: const Text('打开接收目录', style: TextStyle(fontSize: 12)),
+                          label: Text(context.l10n.portalOpenInboxBtn, style: const TextStyle(fontSize: 12)),
                         ),
                         IconButton(
-                          tooltip: '刷新',
+                          tooltip: context.l10n.commonRefresh,
                           icon: const Icon(Icons.refresh_rounded, size: 18),
                           onPressed: loading ? null : () => unawaited(reload(setLocalState)),
                         ),
                         IconButton(
-                          tooltip: '清空历史记录',
+                          tooltip: context.l10n.settingsPortalClearLogsTip,
                           icon: Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.statusRed(isDark)),
                           onPressed: items.isEmpty
                               ? null
@@ -4013,16 +4231,16 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                                   final confirmed = await showDialog<bool>(
                                     context: ctx,
                                     builder: (confirmCtx) => AlertDialog(
-                                      title: const Text('清空传送日志？', style: TextStyle(fontSize: 15)),
-                                      content: const Text('仅清空历史记录，不会删除已接收的本地文件。'),
+                                      title: Text(context.l10n.settingsPortalClearLogsTitle, style: const TextStyle(fontSize: 15)),
+                                      content: Text(context.l10n.settingsPortalClearLogsBody),
                                       actions: [
                                         TextButton(
                                           onPressed: () => Navigator.of(confirmCtx).pop(false),
-                                          child: const Text('取消'),
+                                          child: Text(context.l10n.commonCancel),
                                         ),
                                         FilledButton(
                                           onPressed: () => Navigator.of(confirmCtx).pop(true),
-                                          child: const Text('清空'),
+                                          child: Text(context.l10n.chatQueueClear),
                                         ),
                                       ],
                                     ),
@@ -4044,10 +4262,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                     child: Row(
                       children: [
-                        for (final opt in const [
-                          (id: '', label: '全部'),
-                          (id: 'received', label: '收到'),
-                          (id: 'sent', label: '发出'),
+                        for (final opt in [
+                          (id: '', label: context.l10n.settingsPortalFilterAll),
+                          (id: 'received', label: context.l10n.settingsPortalFilterReceived),
+                          (id: 'sent', label: context.l10n.settingsPortalFilterSent),
                         ]) ...[
                           ChoiceChip(
                             label: Text(opt.label, style: const TextStyle(fontSize: 11.5)),
@@ -4077,7 +4295,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                             : items.isEmpty
                                 ? Center(
                                     child: Text(
-                                      '暂无跨节点传送记录',
+                                      context.l10n.settingsPortalNoLogs,
                                       style: TextStyle(fontSize: 13, color: textSecondary),
                                     ),
                                   )
@@ -4134,7 +4352,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                                                 borderRadius: BorderRadius.circular(6),
                                               ),
                                               child: Text(
-                                                isErr ? '✕ 失败' : (isSent ? '↑ 发出' : '↓ 收到'),
+                                                isErr ? context.l10n.settingsPortalBadgeFail : (isSent ? context.l10n.settingsPortalBadgeSent : context.l10n.settingsPortalBadgeRecv),
                                                 style: TextStyle(
                                                   fontSize: 10.5,
                                                   fontWeight: FontWeight.w700,
@@ -4190,7 +4408,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                                                   if (isErr && errMsg.isNotEmpty) ...[
                                                     const SizedBox(height: 3),
                                                     Text(
-                                                      '原因: $errMsg',
+                                                      context.l10n.settingsPortalErrReason(errMsg),
                                                       maxLines: 2,
                                                       overflow: TextOverflow.ellipsis,
                                                       style: TextStyle(
@@ -4213,14 +4431,14 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                                                   }
                                                 } else {
                                                   unawaited(Clipboard.setData(ClipboardData(text: content)));
-                                                  AppTopToast.show(context, '已复制文字内容');
+                                                  AppTopToast.show(context, context.l10n.settingsPortalCopiedText);
                                                 }
                                               },
                                               style: OutlinedButton.styleFrom(
                                                 visualDensity: VisualDensity.compact,
                                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                               ),
-                                              child: Text(isFile ? '定位文件' : '复制文字', style: const TextStyle(fontSize: 11)),
+                                              child: Text(isFile ? context.l10n.settingsPortalLocateFile : context.l10n.settingsPortalCopyText, style: const TextStyle(fontSize: 11)),
                                             ),
                                           ],
                                         ),

@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/utils/duration_utils.dart';
 import '../../core/utils/file_utils.dart';
 import '../../core/utils/search_highlight_utils.dart';
+import '../../core/utils/text_utils.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../core/widgets/context_menu_region.dart';
 import '../../core/widgets/selection_quote_area.dart';
@@ -92,7 +94,7 @@ class MessageCard extends StatelessWidget {
     HapticFeedback.lightImpact();
     AppTopToast.show(
       context,
-      '已复制原文到剪贴板',
+      context.l10n.chatMsgCopiedRaw,
       duration: const Duration(milliseconds: 1600),
     );
   }
@@ -116,14 +118,14 @@ class MessageCard extends StatelessWidget {
         buildAppContextMenuItem<String>(
           value: 'copy',
           icon: Icons.copy_rounded,
-          label: isUserBubble ? '复制消息原文' : '复制 Markdown 原文',
+          label: isUserBubble ? context.l10n.chatMsgCopyUserRaw : context.l10n.chatMsgCopyAiRaw,
           isDark: isDark,
         ),
       if (hasReview)
         buildAppContextMenuItem<String>(
           value: 'review',
           icon: Icons.difference_outlined,
-          label: '审查本轮代码变更',
+          label: context.l10n.chatMsgReviewChanges,
           isDark: isDark,
           iconColor: primary,
         ),
@@ -131,14 +133,14 @@ class MessageCard extends StatelessWidget {
         buildAppContextMenuItem<String>(
           value: 'rewind',
           icon: Icons.undo_rounded,
-          label: '回退到此步',
+          label: context.l10n.chatMsgRewindToHere,
           isDark: isDark,
         ),
       if (!isUserBubble && onRetryHere != null)
         buildAppContextMenuItem<String>(
           value: 'retry',
           icon: Icons.refresh_rounded,
-          label: '重做此轮回复',
+          label: context.l10n.chatMsgRegenerate,
           isDark: isDark,
         ),
       if (!isUserBubble && cleanModel.isNotEmpty) ...[
@@ -147,7 +149,7 @@ class MessageCard extends StatelessWidget {
         buildAppContextMenuItem<String>(
           value: 'copy_model',
           icon: Icons.auto_awesome_outlined,
-          label: '复制模型名 ($cleanModel)',
+          label: context.l10n.chatMsgCopyModel(cleanModel),
           isDark: isDark,
         ),
       ],
@@ -178,7 +180,7 @@ class MessageCard extends StatelessWidget {
         Clipboard.setData(ClipboardData(text: cleanModel));
         AppTopToast.show(
           context,
-          '已复制模型名: $cleanModel',
+          context.l10n.chatMsgCopiedModel(cleanModel),
           duration: const Duration(milliseconds: 1600),
         );
         break;
@@ -211,7 +213,7 @@ class MessageCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               SelectionQuoteArea(
-                sourceLabel: '用户消息',
+                sourceLabel: context.l10n.chatMsgSourceUser,
                 isDark: isDark,
                 onAddQuote: onAddQuote,
                 child: AppContextMenuRegion(
@@ -288,7 +290,7 @@ class MessageCard extends StatelessWidget {
                         _miniActionButton(
                           key: const ValueKey('user_rewind_btn'),
                           icon: Icons.undo_rounded,
-                          label: '回退',
+                          label: context.l10n.chatMsgRewindShort,
                           color: mutedColor,
                           onTap: onRewindHere!,
                         ),
@@ -330,6 +332,7 @@ class MessageCard extends StatelessWidget {
       msg.content,
       hasPluginCards: pluginCards.isNotEmpty,
       nodeName: nodeName,
+      l10n: context.l10n,
     );
     final hasTurnChanges = turnChanges != null && turnChanges!.totalFiles > 0 && turnChanges!.files.isNotEmpty;
     if (displayMarkdown.trim().isEmpty &&
@@ -420,7 +423,7 @@ class MessageCard extends StatelessWidget {
               child: SessionChangesBar(
                 changes: turnChanges!.toChangesData(),
                 isDark: isDark,
-                badgeText: '本轮修改',
+                badgeText: context.l10n.chatMsgTurnEditedBadge,
                 onOpenReview: () => onOpenTurnReview?.call(),
                 onOpenFile: (f) => onOpenTurnFile?.call(f),
               ),
@@ -444,7 +447,7 @@ class MessageCard extends StatelessWidget {
                       Icon(Icons.schedule_rounded, size: 12, color: mutedColor),
                       const SizedBox(width: 4),
                       Text(
-                        '耗时 $durationLabel',
+                        context.l10n.chatMsgDuration(durationLabel),
                         style: TextStyle(
                           fontSize: 11.5,
                           color: mutedColor,
@@ -492,13 +495,13 @@ class MessageCard extends StatelessWidget {
                 Widget leftMeta = buildMetaContent();
                 if (cleanModel.isNotEmpty) {
                   leftMeta = Tooltip(
-                    message: '使用模型: $cleanModel',
+                    message: context.l10n.chatMsgModelTooltip(cleanModel),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(4),
                       onTap: () {
                         AppTopToast.show(
                           context,
-                          '使用模型: $cleanModel',
+                          context.l10n.chatMsgModelTooltip(cleanModel),
                           duration: const Duration(milliseconds: 1800),
                         );
                       },
@@ -528,7 +531,7 @@ class MessageCard extends StatelessWidget {
                             _miniActionButton(
                               key: const ValueKey('assistant_retry_btn'),
                               icon: Icons.refresh_rounded,
-                              label: '重做',
+                              label: context.l10n.chatMsgRegenerateShort,
                               color: mutedColor,
                               onTap: onRetryHere!,
                             ),
@@ -536,7 +539,7 @@ class MessageCard extends StatelessWidget {
                           ],
                           _miniActionButton(
                             icon: Icons.copy_rounded,
-                            label: '复制 Markdown',
+                            label: context.l10n.chatMsgCopyMarkdownShort,
                             color: mutedColor,
                             onTap: () => _copyMessage(context, msg.content),
                           ),
@@ -554,7 +557,7 @@ class MessageCard extends StatelessWidget {
     final bottomSpacing = isProcessStep ? 10.0 : 22.0;
 
     final wrappedBody = SelectionQuoteArea(
-      sourceLabel: 'AI 回复',
+      sourceLabel: context.l10n.chatMsgSourceAi,
       isDark: isDark,
       onAddQuote: onAddQuote,
       child: AppContextMenuRegion(
@@ -646,7 +649,7 @@ class MessageCard extends StatelessWidget {
                   const SizedBox(width: 6),
                   Flexible(
                     child: Text(
-                      '图片已上传: $filename',
+                      context.l10n.chatMsgImageUploaded(filename),
                       style: const TextStyle(fontSize: 10, color: Colors.white70),
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -703,7 +706,7 @@ class MessageCard extends StatelessWidget {
         children: toolCalls.map((tool) {
           final name = tool.name;
           final args = tool.args;
-          final presentation = RichPresenceParser.describeToolCall(tool);
+          final presentation = RichPresenceParser.describeToolCall(tool, context.l10n);
           final label = presentation.label;
           final icon = presentation.icon;
           final editTargetPath = presentation.editTargetPath;
@@ -806,28 +809,29 @@ class MessageCard extends StatelessWidget {
     );
   }
 
-  (String, IconData) _resolveErrorPresentation(String text) {
+  (String, IconData) _resolveErrorPresentation(BuildContext context, String text) {
+    final l10n = context.l10n;
     final lower = text.toLowerCase();
     if (lower.contains('429') ||
         lower.contains('resource_exhausted') ||
         lower.contains('quota') ||
         lower.contains('额度')) {
-      return ('模型额度已用尽', Icons.hourglass_disabled_rounded);
+      return (l10n.chatMsgErrQuotaExhausted, Icons.hourglass_disabled_rounded);
     }
     if (lower.contains('503') ||
         lower.contains('unavailable') ||
         lower.contains('no capacity')) {
-      return ('模型服务暂不可用', Icons.cloud_off_rounded);
+      return (l10n.chatMsgErrServiceUnavailable, Icons.cloud_off_rounded);
     }
     if (lower.contains('timeout') || lower.contains('deadline exceeded')) {
-      return ('请求超时', Icons.timer_off_rounded);
+      return (l10n.chatMsgErrTimeout, Icons.timer_off_rounded);
     }
-    return ('执行出错', Icons.error_outline_rounded);
+    return (l10n.chatMsgErrFailed, Icons.error_outline_rounded);
   }
 
   Widget _buildErrorCard(BuildContext context) {
     final errorText = msg.content.trim();
-    final (title, icon) = _resolveErrorPresentation(errorText);
+    final (title, icon) = _resolveErrorPresentation(context, errorText);
     final bgColor = isDark ? const Color(0xFF2B181A) : const Color(0xFFFEF2F2);
     final borderColor = isDark ? const Color(0xFF6E2930) : const Color(0xFFFECACA);
     final accentColor = isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C);
@@ -867,7 +871,7 @@ class MessageCard extends StatelessWidget {
               ),
               if (durationLabel.isNotEmpty || timeLabel.isNotEmpty)
                 Tooltip(
-                  message: cleanModel.isNotEmpty ? '使用模型: $cleanModel' : '',
+                  message: cleanModel.isNotEmpty ? context.l10n.chatMsgModelTooltip(cleanModel) : '',
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -875,7 +879,7 @@ class MessageCard extends StatelessWidget {
                         Icon(Icons.schedule_rounded, size: 11, color: mutedColor),
                         const SizedBox(width: 3),
                         Text(
-                          '耗时 $durationLabel',
+                          context.l10n.chatMsgDuration(durationLabel),
                           style: TextStyle(
                             fontSize: 10.5,
                             color: mutedColor,
@@ -937,7 +941,7 @@ class MessageCard extends StatelessWidget {
                       errorText.contains('额度'))) ...[
                 _miniActionButton(
                   icon: Icons.swap_horiz_rounded,
-                  label: '切换模型',
+                  label: context.l10n.chatModelSwitchLabel,
                   color: accentColor,
                   onTap: onSwitchModel!,
                 ),
@@ -945,7 +949,7 @@ class MessageCard extends StatelessWidget {
               ],
               _miniActionButton(
                 icon: Icons.copy_rounded,
-                label: '复制错误',
+                label: context.l10n.chatMsgCopyError,
                 color: mutedColor,
                 onTap: () => _copyMessage(context, errorText),
               ),
@@ -958,7 +962,7 @@ class MessageCard extends StatelessWidget {
 
   Widget _buildThinkingFold(BuildContext context, String thinkingText) {
     final preview = thinkingText.trim().split('\n').first;
-    final cleanPreview = preview.length > 36 ? '${preview.substring(0, 36)}...' : preview;
+    final cleanPreview = TextUtils.truncateSafe(preview, 36, ellipsis: '...');
     final muted = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final trimmedQuery = searchQuery.trim();
     final thinkingMatches = trimmedQuery.isNotEmpty &&
@@ -993,7 +997,7 @@ class MessageCard extends StatelessWidget {
           childrenPadding: const EdgeInsets.only(left: 10, right: 10, bottom: 10),
           leading: Icon(Icons.auto_awesome_outlined, color: muted, size: 16),
           title: Text(
-            thinkingMatches ? '思考过程（命中搜索）· $cleanPreview' : '思考过程 · $cleanPreview',
+            thinkingMatches ? context.l10n.chatMsgThinkingSearchHit(cleanPreview) : context.l10n.chatMsgThinkingPreview(cleanPreview),
             style: TextStyle(
               color: thinkingMatches ? SearchHighlightColors.cardBorder(isDark: isDark) : muted,
               fontSize: 12,
@@ -1097,7 +1101,7 @@ class MessageCard extends StatelessWidget {
                         Icon(Icons.visibility_outlined, size: 13.5, color: primary),
                         const SizedBox(width: 4),
                         Text(
-                          '预览',
+                          context.l10n.chatMsgPreview,
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -1110,7 +1114,7 @@ class MessageCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 4),
                 IconButton(
-                  tooltip: '下载文件',
+                  tooltip: context.l10n.chatMsgDownloadFileTooltip,
                   visualDensity: VisualDensity.compact,
                   constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                   padding: EdgeInsets.zero,
@@ -1132,7 +1136,7 @@ class MessageCard extends StatelessWidget {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
                   ),
                   icon: const Icon(Icons.download_rounded, size: 13.5),
-                  label: const Text('下载', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                  label: Text(context.l10n.chatMsgDownload, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                 ),
             ],
           ),
@@ -1234,7 +1238,7 @@ class _AskQuestionCardState extends State<_AskQuestionCard> {
               Icon(Icons.quiz_outlined, size: 16, color: primary),
               const SizedBox(width: 6),
               Text(
-                '请确认选项',
+                context.l10n.chatMsgConfirmOptionsTitle,
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.bold,
@@ -1244,7 +1248,7 @@ class _AskQuestionCardState extends State<_AskQuestionCard> {
               const Spacer(),
               if (_submitted)
                 Text(
-                  '已发送',
+                  context.l10n.chatMsgSentBadge,
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.greenAccent.shade400),
                 ),
             ],
@@ -1319,7 +1323,7 @@ class _AskQuestionCardState extends State<_AskQuestionCard> {
               style: TextStyle(fontSize: 12, color: isDark ? Colors.white : Colors.black87),
               decoration: InputDecoration(
                 isDense: true,
-                hintText: '可选补充说明或自定义方案...',
+                hintText: context.l10n.chatMsgOptionsExtraHint,
                 hintStyle: TextStyle(fontSize: 11.5, color: isDark ? Colors.white30 : Colors.black26),
                 filled: true,
                 fillColor: isDark ? const Color(0xFF161F30) : Colors.white,
@@ -1338,7 +1342,7 @@ class _AskQuestionCardState extends State<_AskQuestionCard> {
                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                       )
                     : const Icon(Icons.send_rounded, size: 14),
-                label: Text(_submitting ? '提交中' : '提交选择', style: const TextStyle(fontSize: 12)),
+                label: Text(_submitting ? context.l10n.chatMsgSubmitting : context.l10n.chatMsgSubmitOptions, style: const TextStyle(fontSize: 12)),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: primary,
                   foregroundColor: Colors.white,
@@ -1438,9 +1442,12 @@ class _TurnProcessFoldCardState extends State<TurnProcessFoldCard>
     final textPrimary = widget.isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
     final textTertiary = widget.isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
 
-    final titleParts = <String>['执行过程', '${widget.stepCount} 步'];
+    final titleParts = <String>[
+      context.l10n.chatMsgExecutionProcess,
+      context.l10n.chatMsgStepsCount(widget.stepCount),
+    ];
     if (widget.toolCount > 0) {
-      titleParts.add('${widget.toolCount} 个工具');
+      titleParts.add(context.l10n.chatMsgToolsCount(widget.toolCount));
     }
     final titleText = titleParts.join(' · ');
 

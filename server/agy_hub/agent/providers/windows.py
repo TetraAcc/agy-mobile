@@ -12,6 +12,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,13 +22,21 @@ import httpx
 
 from agy_hub.agent.approvals import build_user_interaction_payload, extract_pending_approvals
 from agy_hub.agent.config import AgentConfig
-from agy_hub.agent.providers.base import BaseEngineProvider, mask_account_email
+from agy_hub.agent.providers.base import (
+    BaseEngineProvider,
+    BtwBranchNotFoundError,
+    mask_account_email,
+)
 from agy_hub.common.sandbox import RootRegistry
 from agy_hub.common.transcript import parse_all_workspace_paths
 from agy_hub.common.schemas import (
     ActionAckResponse,
     ApprovalDecisionRequest,
     ApprovalDecisionResponse,
+    BtwBranchListResponse,
+    BtwBranchMessage,
+    BtwBranchMessagesResponse,
+    BtwBranchSummary,
     BtwHistoryItem,
     BtwQuestionResponse,
     ContextLastTurnUsage,
@@ -163,6 +172,9 @@ class WindowsEngineProvider(BaseEngineProvider):
         self._model_catalog_cache: ModelsResponse | None = None
         self._model_id_to_alias: dict[str, dict[str, Any]] = {}
         self._enum_num_to_model_id: dict[int, str] = {}
+        self._btw_index_path = self._brain_dir.parent / "btw_branches.json"
+        self._btw_hidden_ids_cache: set[str] | None = None
+        self._btw_index_lock = threading.RLock()
         self._orchestrator_by_core: dict[str, str] = {}
         self._last_models_sync: float = 0.0
         self._context_gm_offsets: dict[str, int] = {}
@@ -415,6 +427,9 @@ class WindowsEngineProvider(BaseEngineProvider):
                 logger.warning("ConversationService DeleteConversation failed for %s: %s", sid, exc)
             await asyncio.to_thread(self._purge_session_files_sync, sid)
             await asyncio.to_thread(self._sync_app_storage_pinned_order_sync, sid, False)
+            orphan_branches = await asyncio.to_thread(self._pop_parent_btw_branches_sync, sid)
+            if orphan_branches:
+                await self._cleanup_btw_branch_trajectories(orphan_branches)
             return DeleteSessionResponse(
                 ok=True,
                 session_id=sid,
@@ -1447,6 +1462,168 @@ class WindowsEngineProvider(BaseEngineProvider):
             remaining_approvals=remaining,
         )
 
+    def _load_btw_index_sync(self) -> dict[str, Any]:
+        with self._btw_index_lock:
+            if not self._btw_index_path.is_file():
+                self._btw_hidden_ids_cache = set()
+                return {"parents": {}, "branch_to_parent": {}}
+            try:
+                raw = json.loads(self._btw_index_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    parents = raw.get("parents") if isinstance(raw.get("parents"), dict) else {}
+                    b2p = raw.get("branch_to_parent") if isinstance(raw.get("branch_to_parent"), dict) else {}
+                    self._btw_hidden_ids_cache = set(str(k) for k in b2p.keys())
+                    return {"parents": parents, "branch_to_parent": b2p}
+            except Exception:
+                pass
+            self._btw_hidden_ids_cache = set()
+            return {"parents": {}, "branch_to_parent": {}}
+
+    def _save_btw_index_sync(self, data: dict[str, Any]) -> None:
+        with self._btw_index_lock:
+            self._btw_index_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._btw_index_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(self._btw_index_path)
+            b2p = data.get("branch_to_parent") if isinstance(data.get("branch_to_parent"), dict) else {}
+            self._btw_hidden_ids_cache = set(str(k) for k in b2p.keys())
+
+    def _is_hidden_side_branch(self, session_id: str) -> bool:
+        with self._btw_index_lock:
+            if self._btw_hidden_ids_cache is None:
+                self._load_btw_index_sync()
+            return session_id in (self._btw_hidden_ids_cache or set())
+
+    def _assert_branch_belongs_to_parent_sync(
+        self,
+        parent_sid: str,
+        branch_id: str,
+    ) -> dict[str, Any]:
+        with self._btw_index_lock:
+            data = self._load_btw_index_sync()
+            b2p: dict[str, str] = data["branch_to_parent"]
+            if str(b2p.get(branch_id) or "") != parent_sid:
+                raise BtwBranchNotFoundError("旁路分支不存在或不属于当前会话")
+            for entry in data["parents"].get(parent_sid) or []:
+                if str(entry.get("branch_id") or "") == branch_id:
+                    return dict(entry)
+            raise BtwBranchNotFoundError("旁路分支不存在或不属于当前会话")
+
+    def _register_btw_branch_sync(
+        self,
+        parent_sid: str,
+        branch_id: str,
+        *,
+        title: str,
+        base_step_count: int,
+        step_count: int = 0,
+    ) -> list[str]:
+        with self._btw_index_lock:
+            data = self._load_btw_index_sync()
+            parents: dict[str, list[dict[str, Any]]] = data["parents"]
+            b2p: dict[str, str] = data["branch_to_parent"]
+            now = time.time()
+            items = list(parents.get(parent_sid) or [])
+            existing = next((x for x in items if str(x.get("branch_id")) == branch_id), None)
+            if existing is not None:
+                existing["updated_at"] = now
+                if step_count > 0:
+                    existing["step_count"] = step_count
+                items.sort(key=lambda x: float(x.get("updated_at") or x.get("created_at") or 0.0), reverse=True)
+            else:
+                clean_title = (title or "").strip().replace("\n", " ")[:48] or "顺便问"
+                items.insert(
+                    0,
+                    {
+                        "branch_id": branch_id,
+                        "title": clean_title,
+                        "base_step_count": max(0, int(base_step_count)),
+                        "created_at": now,
+                        "updated_at": now,
+                        "step_count": max(0, int(step_count)),
+                    },
+                )
+            evicted = [
+                str(x.get("branch_id"))
+                for x in items[40:]
+                if str(x.get("branch_id") or "").strip()
+            ]
+            for eid in evicted:
+                b2p.pop(eid, None)
+            parents[parent_sid] = items[:40]
+            b2p[branch_id] = parent_sid
+            self._save_btw_index_sync(data)
+            return evicted
+
+    def _remove_btw_branch_sync(self, branch_id: str) -> None:
+        with self._btw_index_lock:
+            data = self._load_btw_index_sync()
+            parents: dict[str, list[dict[str, Any]]] = data["parents"]
+            b2p: dict[str, str] = data["branch_to_parent"]
+            parent_sid = b2p.pop(branch_id, None)
+            if parent_sid and parent_sid in parents:
+                parents[parent_sid] = [
+                    x for x in parents[parent_sid] if str(x.get("branch_id")) != branch_id
+                ]
+            else:
+                for pid, plist in list(parents.items()):
+                    parents[pid] = [x for x in plist if str(x.get("branch_id")) != branch_id]
+            self._save_btw_index_sync(data)
+
+    def _pop_parent_btw_branches_sync(self, parent_sid: str) -> list[str]:
+        with self._btw_index_lock:
+            data = self._load_btw_index_sync()
+            parents: dict[str, list[dict[str, Any]]] = data["parents"]
+            b2p: dict[str, str] = data["branch_to_parent"]
+            entries = parents.pop(parent_sid, []) or []
+            removed_ids: list[str] = []
+            for entry in entries:
+                bid = str(entry.get("branch_id") or "").strip()
+                if bid:
+                    removed_ids.append(bid)
+                    b2p.pop(bid, None)
+            for bid, pid in list(b2p.items()):
+                if pid == parent_sid:
+                    b2p.pop(bid, None)
+                    if bid not in removed_ids:
+                        removed_ids.append(bid)
+            if removed_ids:
+                self._save_btw_index_sync(data)
+            return removed_ids
+
+    async def _cleanup_btw_branch_trajectories(self, branch_ids: list[str]) -> None:
+        for bid in branch_ids:
+            try:
+                await self._rpc_post("CancelCascadeInvocation", {"cascadeId": bid}, timeout=3.0)
+            except Exception:
+                pass
+            try:
+                await self._rpc_post("DeleteCascadeTrajectory", {"cascadeId": bid}, timeout=5.0)
+            except Exception:
+                pass
+            try:
+                await asyncio.to_thread(self._purge_session_files_sync, bid)
+            except Exception:
+                pass
+
+    @staticmethod
+    def _extract_btw_user_text(step: dict[str, Any]) -> str:
+        ui = step.get("userInput") or {}
+        raw = str(ui.get("userResponse") or "").strip()
+        if not raw:
+            items = ui.get("items") or []
+            if isinstance(items, list):
+                raw = "\n".join(
+                    str(it.get("text") or "").strip()
+                    for it in items
+                    if isinstance(it, dict) and str(it.get("text") or "").strip()
+                ).strip()
+        if raw.startswith("[SIDE QUESTION (/btw)"):
+            parts = raw.split("\n\n", 1)
+            if len(parts) == 2:
+                return parts[1].strip()
+        return raw
+
     async def ask_btw(
         self,
         session_id: str,
@@ -1454,6 +1631,8 @@ class WindowsEngineProvider(BaseEngineProvider):
         *,
         model: str | None = None,
         history: list[BtwHistoryItem] | None = None,
+        branch_id: str | None = None,
+        async_mode: bool = False,
         timeout_seconds: float = 90.0,
     ) -> BtwQuestionResponse:
         """Run a native Side Question trajectory branched from the parent session via Connect-RPC."""
@@ -1464,39 +1643,58 @@ class WindowsEngineProvider(BaseEngineProvider):
                 question,
                 model=model,
                 history=history,
+                branch_id=branch_id,
+                async_mode=async_mode,
                 timeout_seconds=timeout_seconds,
             )
 
         valid_sid = self.validate_session_id(clean_sid)
         chosen_model = (model or "").strip() or "gemini-3.8-flash-high"
+        clean_branch_id = (branch_id or "").strip()
+        is_new_branch = False
+        base_step_count = 0
 
-        try:
-            start_resp = await self._rpc_post(
-                "StartCascade",
-                {
-                    "baseTrajectoryIdentifier": {"cascadeId": valid_sid},
-                    "source": "CORTEX_TRAJECTORY_SOURCE_INTERACTIVE_CASCADE",
-                    "trajectoryType": "CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION",
-                },
-                timeout=8.0,
-            )
-        except Exception as exc:
-            logger.debug("Native StartCascade for /btw failed (%s), falling back to base ask_btw", exc)
-            start_resp = None
-
-        side_cid = str((start_resp or {}).get("cascadeId") or "").strip()
-        if not side_cid:
-            return await super().ask_btw(
+        if clean_branch_id:
+            side_cid = self.validate_session_id(clean_branch_id)
+            entry = await asyncio.to_thread(
+                self._assert_branch_belongs_to_parent_sync,
                 valid_sid,
-                question,
-                model=model,
-                history=history,
-                timeout_seconds=timeout_seconds,
+                side_cid,
             )
+            base_step_count = int(entry.get("base_step_count") or 0)
+        else:
+            side_cid = ""
 
-        completed = False
+        if not side_cid:
+            try:
+                start_resp = await self._rpc_post(
+                    "StartCascade",
+                    {
+                        "baseTrajectoryIdentifier": {"cascadeId": valid_sid},
+                        "source": "CORTEX_TRAJECTORY_SOURCE_INTERACTIVE_CASCADE",
+                        "trajectoryType": "CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION",
+                    },
+                    timeout=8.0,
+                )
+            except Exception as exc:
+                logger.debug("Native StartCascade for /btw failed (%s), falling back to base ask_btw", exc)
+                start_resp = None
+
+            side_cid = str((start_resp or {}).get("cascadeId") or "").strip()
+            if not side_cid:
+                return await super().ask_btw(
+                    valid_sid,
+                    question,
+                    model=model,
+                    history=history,
+                    branch_id=branch_id,
+                    async_mode=async_mode,
+                    timeout_seconds=timeout_seconds,
+                )
+            is_new_branch = True
+
         try:
-            init_len = 0
+            init_len = base_step_count
             try:
                 init_resp = await self._rpc_post(
                     "GetCascadeTrajectorySteps",
@@ -1505,23 +1703,31 @@ class WindowsEngineProvider(BaseEngineProvider):
                 )
                 if isinstance(init_resp, dict) and isinstance(init_resp.get("steps"), list):
                     init_len = len(init_resp["steps"])
+                    if is_new_branch:
+                        base_step_count = init_len
             except Exception:
-                init_len = 0
+                pass
 
-            prompt_parts = [
-                "[SIDE QUESTION (/btw) — READ-ONLY] 请仅基于当前父对话上下文直接、简明地回答用户的顺便提问，不要修改任何文件。"
-            ]
-            if history:
-                hist_lines: list[str] = []
-                for item in history[-6:]:
-                    role = "User" if item.role.strip().lower() == "user" else "Assistant"
-                    c = (item.content or "").strip()
-                    if c:
-                        hist_lines.append(f"[{role}] {c[:600]}")
-                if hist_lines:
-                    prompt_parts.append("[本次 /btw 历史追问]\n" + "\n".join(hist_lines))
-            prompt_parts.append(question.strip())
-            prompt_text = "\n\n".join(prompt_parts)
+            evicted_ids = await asyncio.to_thread(
+                self._register_btw_branch_sync,
+                valid_sid,
+                side_cid,
+                title=question.strip(),
+                base_step_count=base_step_count,
+            )
+            if evicted_ids:
+                await self._cleanup_btw_branch_trajectories(evicted_ids)
+            if is_new_branch:
+                prompt_text = (
+                    "[SIDE QUESTION (/btw) — READ-ONLY] "
+                    "请仅基于当前父对话上下文直接、简明地回答用户的顺便提问，不要修改任何文件。\n\n"
+                    f"{question.strip()}"
+                )
+            else:
+                prompt_text = (
+                    "[SIDE QUESTION (/btw) — READ-ONLY]\n\n"
+                    f"{question.strip()}"
+                )
 
             base_payload: dict[str, Any] = {
                 "cascadeId": side_cid,
@@ -1542,6 +1748,15 @@ class WindowsEngineProvider(BaseEngineProvider):
                     await self._rpc_post("SendUserCascadeMessage", base_payload, timeout=8.0)
                 else:
                     raise
+
+            if async_mode:
+                return BtwQuestionResponse(
+                    ok=True,
+                    model=chosen_model,
+                    branch_id=side_cid,
+                    is_native_branch=True,
+                    is_running=True,
+                )
 
             deadline = time.monotonic() + timeout_seconds
             last_partial = ""
@@ -1577,35 +1792,206 @@ class WindowsEngineProvider(BaseEngineProvider):
                         if ans:
                             last_partial = ans
                         if sstatus == "CORTEX_STEP_STATUS_DONE" and ans:
-                            completed = True
-                            return BtwQuestionResponse(ok=True, answer=ans, model=chosen_model)
+                            return BtwQuestionResponse(
+                                ok=True,
+                                answer=ans,
+                                model=chosen_model,
+                                branch_id=side_cid,
+                                is_native_branch=True,
+                                is_running=False,
+                            )
                         if sstatus == "CORTEX_STEP_STATUS_ERROR":
                             err_msg = str(pr.get("errorMessage") or "旁路提问执行失败").strip()
-                            completed = True
-                            return BtwQuestionResponse(ok=False, model=chosen_model, message=err_msg)
+                            return BtwQuestionResponse(
+                                ok=False,
+                                model=chosen_model,
+                                message=err_msg,
+                                branch_id=side_cid,
+                                is_native_branch=True,
+                                is_running=False,
+                            )
                         break
 
             if last_partial:
-                completed = True
-                return BtwQuestionResponse(ok=True, answer=last_partial, model=chosen_model)
-            return BtwQuestionResponse(ok=False, model=chosen_model, message="旁路提问超时，未获取到完整回答")
+                return BtwQuestionResponse(
+                    ok=True,
+                    answer=last_partial,
+                    model=chosen_model,
+                    branch_id=side_cid,
+                    is_native_branch=True,
+                    is_running=False,
+                )
+            return BtwQuestionResponse(
+                ok=False,
+                model=chosen_model,
+                message="旁路提问超时，未获取到完整回答",
+                branch_id=side_cid,
+                is_native_branch=True,
+                is_running=False,
+            )
         except Exception as exc:
             logger.warning("Native side-question ask_btw failed for %s: %s", valid_sid, exc)
-            return BtwQuestionResponse(ok=False, model=chosen_model, message=f"旁路提问失败: {exc}")
-        finally:
-            if not completed:
-                try:
-                    await self._rpc_post("CancelCascadeInvocation", {"cascadeId": side_cid}, timeout=3.0)
-                except Exception:
-                    pass
-            try:
-                await self._rpc_post("DeleteCascadeTrajectory", {"cascadeId": side_cid}, timeout=5.0)
-            except Exception:
-                pass
-            try:
-                await asyncio.to_thread(self._purge_session_files_sync, side_cid)
-            except Exception:
-                pass
+            return BtwQuestionResponse(
+                ok=False,
+                model=chosen_model,
+                message=f"旁路提问失败: {exc}",
+                branch_id=side_cid,
+                is_native_branch=bool(side_cid),
+                is_running=False,
+            )
+
+    async def list_btw_branches(self, session_id: str) -> BtwBranchListResponse:
+        valid_sid = self.validate_session_id(session_id)
+        data = await asyncio.to_thread(self._load_btw_index_sync)
+        entries = list(data["parents"].get(valid_sid) or [])
+        summaries_map: dict[str, Any] = {}
+        try:
+            res = await self._rpc_post("GetAllCascadeTrajectories", {}, timeout=5.0)
+            if isinstance(res, dict) and isinstance(res.get("trajectorySummaries"), dict):
+                summaries_map = res["trajectorySummaries"]
+        except Exception:
+            pass
+
+        out: list[BtwBranchSummary] = []
+        for entry in entries:
+            bid = str(entry.get("branch_id") or "").strip()
+            if not bid:
+                continue
+            meta = summaries_map.get(bid)
+            if summaries_map and not isinstance(meta, dict):
+                continue
+            status_str = str((meta or {}).get("status") or "")
+            is_running = status_str == "CASCADE_RUN_STATUS_RUNNING"
+            total_steps = int((meta or {}).get("stepCount") or 0)
+            base_count = int(entry.get("base_step_count") or 0)
+            branch_steps = max(0, total_steps - base_count) if total_steps > 0 else int(entry.get("step_count") or 0)
+            out.append(
+                BtwBranchSummary(
+                    branch_id=bid,
+                    parent_session_id=valid_sid,
+                    title=str(entry.get("title") or "顺便问"),
+                    updated_at=float(entry.get("updated_at") or entry.get("created_at") or 0.0),
+                    step_count=branch_steps,
+                    is_running=is_running,
+                )
+            )
+        out.sort(key=lambda x: x.updated_at, reverse=True)
+        return BtwBranchListResponse(supports_native_branches=True, branches=out)
+
+    async def get_btw_branch_messages(
+        self,
+        session_id: str,
+        branch_id: str,
+    ) -> BtwBranchMessagesResponse:
+        valid_sid = self.validate_session_id(session_id)
+        valid_bid = self.validate_session_id(branch_id)
+        entry = await asyncio.to_thread(
+            self._assert_branch_belongs_to_parent_sync,
+            valid_sid,
+            valid_bid,
+        )
+        base_step_count = int(entry.get("base_step_count") or 0)
+
+        is_running = False
+        try:
+            res = await self._rpc_post("GetAllCascadeTrajectories", {}, timeout=5.0)
+            summaries = (res or {}).get("trajectorySummaries") if isinstance(res, dict) else None
+            if isinstance(summaries, dict) and isinstance(summaries.get(valid_bid), dict):
+                is_running = str(summaries[valid_bid].get("status") or "") == "CASCADE_RUN_STATUS_RUNNING"
+        except Exception:
+            pass
+
+        try:
+            steps_resp = await self._rpc_post(
+                "GetCascadeTrajectorySteps",
+                {"cascadeId": valid_bid},
+                timeout=6.0,
+            )
+        except Exception as exc:
+            return BtwBranchMessagesResponse(
+                ok=False,
+                branch_id=valid_bid,
+                is_running=False,
+                message=f"读取分支对话失败: {exc}",
+            )
+
+        steps = steps_resp.get("steps") if isinstance(steps_resp, dict) else None
+        if not isinstance(steps, list):
+            return BtwBranchMessagesResponse(ok=True, branch_id=valid_bid, is_running=is_running, messages=[])
+
+        tail = steps[base_step_count:] if base_step_count <= len(steps) else steps
+        messages: list[BtwBranchMessage] = []
+        for idx, step in enumerate(tail):
+            if not isinstance(step, dict):
+                continue
+            stype = str(step.get("type") or "")
+            sstatus = str(step.get("status") or "")
+            if stype == "CORTEX_STEP_TYPE_USER_INPUT":
+                txt = self._extract_btw_user_text(step)
+                if txt:
+                    messages.append(
+                        BtwBranchMessage(
+                            role="user",
+                            content=txt,
+                            status=sstatus,
+                            step_index=base_step_count + idx,
+                        )
+                    )
+            elif stype == "CORTEX_STEP_TYPE_PLANNER_RESPONSE":
+                pr = step.get("plannerResponse") or {}
+                ans = str(pr.get("modifiedResponse") or pr.get("response") or "").strip()
+                think = str(pr.get("thinking") or "").strip()
+                if ans or think:
+                    messages.append(
+                        BtwBranchMessage(
+                            role="assistant",
+                            content=ans,
+                            thinking=think,
+                            status=sstatus,
+                            step_index=base_step_count + idx,
+                        )
+                    )
+
+        return BtwBranchMessagesResponse(
+            ok=True,
+            branch_id=valid_bid,
+            is_running=is_running,
+            messages=messages,
+        )
+
+    async def stop_btw_branch(
+        self,
+        session_id: str,
+        branch_id: str,
+    ) -> ActionAckResponse:
+        valid_sid = self.validate_session_id(session_id)
+        valid_bid = self.validate_session_id(branch_id)
+        await asyncio.to_thread(
+            self._assert_branch_belongs_to_parent_sync,
+            valid_sid,
+            valid_bid,
+        )
+        try:
+            await self._rpc_post("CancelCascadeInvocation", {"cascadeId": valid_bid}, timeout=5.0)
+            return ActionAckResponse(ok=True, message="已停止旁路生成")
+        except Exception as exc:
+            return ActionAckResponse(ok=False, message=f"停止旁路生成失败: {exc}")
+
+    async def delete_btw_branch(
+        self,
+        session_id: str,
+        branch_id: str,
+    ) -> ActionAckResponse:
+        valid_sid = self.validate_session_id(session_id)
+        valid_bid = self.validate_session_id(branch_id)
+        await asyncio.to_thread(
+            self._assert_branch_belongs_to_parent_sync,
+            valid_sid,
+            valid_bid,
+        )
+        await self._cleanup_btw_branch_trajectories([valid_bid])
+        await asyncio.to_thread(self._remove_btw_branch_sync, valid_bid)
+        return ActionAckResponse(ok=True, message="已删除旁路分支")
 
     @staticmethod
     def _safe_int(value: Any) -> int:

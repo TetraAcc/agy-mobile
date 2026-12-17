@@ -253,7 +253,7 @@ def create_gateway_app(
         if not force and isinstance(cached_data, AppReleaseResponse) and (now - float(_release_cache.get("ts", 0.0))) < _release_cache_ttl:
             return _decorate_release_for_request(request, cached_data, cached_apk_id, cached_win_id, gh_token)
 
-        repo = (config.github_repo or "TetraAcc/agy-mobile").strip().strip("/")
+        repo = (config.github_repo or "TetraAcc/TetraSync").strip().strip("/")
         api_url = f"https://api.github.com/repos/{repo}/releases/latest"
         headers = {
             "Accept": "application/vnd.github+json",
@@ -361,7 +361,7 @@ def create_gateway_app(
         if not gh_token:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="GitHub token not configured")
 
-        repo = (config.github_repo or "TetraAcc/agy-mobile").strip().strip("/")
+        repo = (config.github_repo or "TetraAcc/TetraSync").strip().strip("/")
         asset_api_url = f"https://api.github.com/repos/{repo}/releases/assets/{asset_id}"
         headers = {
             "Accept": "application/octet-stream",

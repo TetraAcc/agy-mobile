@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/l10n/l10n_ext.dart';
 import '../../core/network/api_client.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/theme/app_colors.dart';
@@ -90,7 +91,7 @@ class _WorkspaceBrowserSheetState extends State<WorkspaceBrowserSheet> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = '加载目录失败: $e';
+        _error = context.l10n.wsExplorerLoadDirFailed('$e');
       });
     }
   }
@@ -98,7 +99,7 @@ class _WorkspaceBrowserSheetState extends State<WorkspaceBrowserSheet> {
   Future<void> _handleDownload(String relPath) async {
     final name = _basename(relPath);
     setState(() {
-      _statusMessage = '正在准备下载: $name...';
+      _statusMessage = context.l10n.wsBrowserPreparingDl(name);
       _statusIsError = false;
       _statusIsBusy = true;
     });
@@ -107,10 +108,10 @@ class _WorkspaceBrowserSheetState extends State<WorkspaceBrowserSheet> {
     setState(() {
       _statusIsBusy = false;
       if (err != null) {
-        _statusMessage = '下载失败: $err';
+        _statusMessage = context.l10n.wsBrowserDlFailed('$err');
         _statusIsError = true;
       } else {
-        _statusMessage = '已发起下载: $name';
+        _statusMessage = context.l10n.wsBrowserDlStarted(name);
         _statusIsError = false;
       }
     });
@@ -138,7 +139,7 @@ class _WorkspaceBrowserSheetState extends State<WorkspaceBrowserSheet> {
       final directUrl = widget.buildDirectMediaUrl(_rootId, relPath);
       if (directUrl == null) {
         setState(() {
-          _statusMessage = '无法生成 PDF 预览链接（未选中有效工作区）';
+          _statusMessage = context.l10n.wsBrowserNoPdfLink;
           _statusIsError = true;
           _statusIsBusy = false;
         });
@@ -147,7 +148,7 @@ class _WorkspaceBrowserSheetState extends State<WorkspaceBrowserSheet> {
       // Synchronous call preserves browser user-gesture context so popup blocker stays happy.
       PlatformBridge.openExternalUrl(directUrl);
       setState(() {
-        _statusMessage = '已在新标签页打开 PDF 预览: $name（若被拦截请允许弹窗或点右侧下载）';
+        _statusMessage = context.l10n.wsBrowserPdfOpenedWeb(name);
         _statusIsError = false;
         _statusIsBusy = false;
       });
@@ -155,7 +156,7 @@ class _WorkspaceBrowserSheetState extends State<WorkspaceBrowserSheet> {
     }
 
     setState(() {
-      _statusMessage = '正在打开 PDF 预览: $name...';
+      _statusMessage = context.l10n.wsBrowserPdfOpening(name);
       _statusIsError = false;
       _statusIsBusy = true;
     });
@@ -167,7 +168,7 @@ class _WorkspaceBrowserSheetState extends State<WorkspaceBrowserSheet> {
         _statusMessage = err;
         _statusIsError = true;
       } else {
-        _statusMessage = '已调用外部应用打开 PDF: $name';
+        _statusMessage = context.l10n.wsBrowserPdfOpenedExt(name);
         _statusIsError = false;
       }
     });
@@ -178,7 +179,7 @@ class _WorkspaceBrowserSheetState extends State<WorkspaceBrowserSheet> {
     final imageUrl = widget.buildDirectMediaUrl(_rootId, relPath);
     if (imageUrl == null) {
       setState(() {
-        _statusMessage = '无法生成图片预览链接';
+        _statusMessage = context.l10n.wsBrowserNoImageLink;
         _statusIsError = true;
         _statusIsBusy = false;
       });
@@ -230,12 +231,12 @@ class _WorkspaceBrowserSheetState extends State<WorkspaceBrowserSheet> {
                       ),
                     ),
                     IconButton(
-                      tooltip: '下载到本地',
+                      tooltip: context.l10n.wsExplorerDownloadLocal,
                       icon: const Icon(Icons.download_rounded, size: 18),
                       onPressed: () => _handleDownload(relPath),
                     ),
                     IconButton(
-                      tooltip: kIsWeb ? '在新标签页打开原图' : '用系统相册打开',
+                      tooltip: kIsWeb ? context.l10n.chatLightboxOpenNewTab : context.l10n.wsBrowserOpenGallery,
                       icon: const Icon(Icons.open_in_new_rounded, size: 18),
                       onPressed: () {
                         if (kIsWeb) {
@@ -247,7 +248,7 @@ class _WorkspaceBrowserSheetState extends State<WorkspaceBrowserSheet> {
                       },
                     ),
                     IconButton(
-                      tooltip: '关闭',
+                      tooltip: context.l10n.commonClose,
                       icon: const Icon(Icons.close_rounded, size: 20),
                       onPressed: () => Navigator.of(ctx).pop(),
                     ),
@@ -272,12 +273,12 @@ class _WorkspaceBrowserSheetState extends State<WorkspaceBrowserSheet> {
                           children: [
                             const Icon(Icons.broken_image_rounded, size: 42, color: Colors.grey),
                             const SizedBox(height: 8),
-                            const Text('图片加载失败', style: TextStyle(fontSize: 13)),
+                            Text(context.l10n.wsBrowserImageFailed, style: const TextStyle(fontSize: 13)),
                             const SizedBox(height: 8),
                             TextButton.icon(
                               onPressed: () => _handleDownload(relPath),
                               icon: const Icon(Icons.download_rounded, size: 16),
-                              label: const Text('直接下载文件'),
+                              label: Text(context.l10n.wsBrowserDirectDownload),
                             ),
                           ],
                         ),

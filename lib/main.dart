@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/l10n/l10n_ext.dart';
+import 'core/l10n/locale_provider.dart';
 import 'core/platform/desktop_window_service.dart';
 import 'core/platform/platform_bridge.dart';
 import 'core/theme/app_colors.dart';
@@ -112,44 +114,50 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
     try {
       final chosen = await showDialog<DesktopCloseAction>(
         context: ctx,
-        builder: (dCtx) => StatefulBuilder(
-          builder: (_, setLocalState) => AlertDialog(
-            title: const Text('关闭主窗口时', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '托盘守护将继续在后台保持本机节点在线。你可以选择：',
-                  style: TextStyle(fontSize: 13),
+        builder: (dCtx) {
+          final l10n = dCtx.l10n;
+          return StatefulBuilder(
+            builder: (_, setLocalState) => AlertDialog(
+              title: Text(
+                l10n.desktopCloseTitle,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l10n.desktopCloseBody,
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  const SizedBox(height: 12),
+                  CheckboxListTile(
+                    value: rememberChoice,
+                    onChanged: (v) => setLocalState(() => rememberChoice = v == true),
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text(l10n.desktopCloseRemember, style: const TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dCtx).pop(),
+                  child: Text(l10n.commonCancel),
                 ),
-                const SizedBox(height: 12),
-                CheckboxListTile(
-                  value: rememberChoice,
-                  onChanged: (v) => setLocalState(() => rememberChoice = v == true),
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('记住我的选择（可在 设置 → 外观与显示 中修改）', style: TextStyle(fontSize: 12)),
+                OutlinedButton(
+                  onPressed: () => Navigator.of(dCtx).pop(DesktopCloseAction.trayExit),
+                  child: Text(l10n.desktopCloseTrayOnly),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(dCtx).pop(DesktopCloseAction.capsule),
+                  child: Text(l10n.desktopCloseCapsule),
                 ),
               ],
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dCtx).pop(),
-                child: const Text('取消'),
-              ),
-              OutlinedButton(
-                onPressed: () => Navigator.of(dCtx).pop(DesktopCloseAction.trayExit),
-                child: const Text('销毁前端仅留托盘'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(dCtx).pop(DesktopCloseAction.capsule),
-                child: const Text('收起为传送门小胶囊'),
-              ),
-            ],
-          ),
-        ),
+          );
+        },
       );
       if (chosen == null) return;
       if (rememberChoice) {
@@ -191,9 +199,12 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
       }
     });
     final themeState = ref.watch(themeProvider);
+    final appLang = ref.watch(localeProvider);
     final authState = ref.watch(authControllerProvider);
-    final resolvedFontFamily = themeState.resolvedFontFamily;
-    final resolvedFontFallback = themeState.resolvedFontFamilyFallback;
+    final activeLangCode = appLang.resolvedLocale?.languageCode ??
+        WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+    final resolvedFontFamily = themeState.resolvedFontFamilyForLocale(activeLangCode);
+    final resolvedFontFallback = themeState.resolvedFontFamilyFallbackForLocale(activeLangCode);
     final effectiveFallbacks = resolvedFontFallback.isEmpty ? null : resolvedFontFallback;
 
     final lightBase = ThemeData(useMaterial3: true, brightness: Brightness.light);
@@ -213,6 +224,9 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
       navigatorKey: _navKey,
       title: 'TetraSync',
       debugShowCheckedModeBanner: false,
+      locale: appLang.resolvedLocale,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       themeMode: themeState.themeMode,
       builder: (ctx, child) {
         final isDark = Theme.of(ctx).brightness == Brightness.dark;
@@ -273,7 +287,7 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                '字号 $_zoomBadgePercent%',
+                                ctx.l10n.zoomBadge(_zoomBadgePercent),
                                 style: const TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600,
