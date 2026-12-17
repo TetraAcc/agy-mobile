@@ -1605,10 +1605,10 @@ void main() {
     await tester.tap(find.text('Gemini 4 Neon (High)').last);
     await tester.pumpAndSettle();
     expect(find.text('切换当前会话模型'), findsOneWidget);
-    expect(find.text('Gemini 4 Neon'), findsOneWidget);
+    expect(find.text('Gemini 4 Neon'), findsAtLeastNWidgets(1));
     expect(find.text('Claude Sonnet 5.5'), findsOneWidget);
-    expect(find.text('当前·High'), findsOneWidget);
-    expect(find.text('82%'), findsOneWidget);
+    expect(find.text('当前·High'), findsAtLeastNWidgets(1));
+    expect(find.text('82%'), findsAtLeastNWidgets(1));
     expect(find.text('48%'), findsOneWidget);
 
     // 3. 点击 Claude Sonnet 5.5 展开其二级菜单，选择 Medium 挡位

@@ -8,7 +8,7 @@ import '../platform/android_native_bridge.dart';
 import '../platform/platform_bridge.dart';
 import '../platform/windows_updater.dart';
 
-const String kFallbackAppVersion = '2.9.6';
+const String kFallbackAppVersion = '2.9.7';
 const String kAppVersionDefine = String.fromEnvironment('APP_VERSION', defaultValue: '');
 
 class AppReleaseInfo {
@@ -96,6 +96,16 @@ class AppReleaseInfo {
     }
     return isApkUrlExpiredOrExpiring(now: now, bufferSeconds: bufferSeconds);
   }
+
+  bool get hasCurrentPlatformAsset {
+    if (WindowsUpdater.isWindowsNative) {
+      return windowsUrl.trim().isNotEmpty;
+    }
+    if (AndroidNativeBridge.isAndroidNative) {
+      return apkUrl.trim().isNotEmpty;
+    }
+    return apkUrl.trim().isNotEmpty || windowsUrl.trim().isNotEmpty || htmlUrl.trim().isNotEmpty;
+  }
 }
 
 String normalizeSemver(String raw) {
@@ -132,6 +142,21 @@ bool isAppUpdateAvailable(String currentVersion, String latestVersion) {
   final normLatest = normalizeSemver(latestVersion);
   if (normLatest.isEmpty) return false;
   return compareSemver(normLatest, currentVersion) > 0;
+}
+
+bool isPlatformAppUpdateAvailable(
+  String currentVersion,
+  AppReleaseInfo? release, {
+  bool? isAndroid,
+  bool? isWindows,
+}) {
+  if (release == null) return false;
+  if (!isAppUpdateAvailable(currentVersion, release.latestVersion)) return false;
+  final win = isWindows ?? WindowsUpdater.isWindowsNative;
+  final and = isAndroid ?? AndroidNativeBridge.isAndroidNative;
+  if (win) return release.windowsUrl.trim().isNotEmpty;
+  if (and) return release.apkUrl.trim().isNotEmpty;
+  return true;
 }
 
 class AppUpdateService {

@@ -29,6 +29,7 @@ from agy_hub.common.schemas import (
     ContextWindowUsage,
     CreateSessionResponse,
     DeleteSessionResponse,
+    ForkSessionResponse,
     ModelOption,
     ModelsResponse,
     NodeExtensionsResponse,
@@ -1305,6 +1306,14 @@ class BaseEngineProvider(ABC):
             message="当前节点运行模式暂不支持对话回退",
         )
 
+    async def fork_session(self, session_id: str) -> ForkSessionResponse:
+        sid = self.validate_session_id(session_id)
+        return ForkSessionResponse(
+            ok=False,
+            session_id=sid,
+            message="当前节点引擎不支持原生分叉 (Fork)",
+        )
+
     async def revert_to_step(
         self,
         session_id: str,
@@ -1474,6 +1483,7 @@ class BaseEngineProvider(ABC):
         workspace_path: str | None = None,
         mode: str | None = None,
         effort: str | None = None,
+        execution_model: str | None = None,
     ) -> ActionAckResponse:
         """Dispatch a user message to an existing session."""
 
@@ -1485,6 +1495,7 @@ class BaseEngineProvider(ABC):
         mode: str = "auto",
         workspace_path: str | None = None,
         effort: str | None = None,
+        execution_model: str | None = None,
     ) -> CreateSessionResponse:
         """Create and start a new session."""
 

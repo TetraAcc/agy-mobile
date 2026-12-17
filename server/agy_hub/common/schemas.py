@@ -356,6 +356,7 @@ class RevertSessionResponse(BaseModel):
 class CreateSessionRequest(BaseModel):
     content: str = Field(..., min_length=1)
     model: str | None = None
+    execution_model: str | None = None
     mode: Literal["auto", "accept-edits", "plan", "turbo"] = "auto"
     effort: Literal["default", "low", "medium", "high", "xhigh", "max"] | None = None
     workspace_path: str | None = None
@@ -371,6 +372,7 @@ class CreateSessionResponse(BaseModel):
 class SendMessageRequest(BaseModel):
     content: str = Field(..., min_length=1)
     model: str | None = None
+    execution_model: str | None = None
     mode: Literal["auto", "accept-edits", "plan", "turbo"] | None = None
     effort: Literal["default", "low", "medium", "high", "xhigh", "max"] | None = None
     delivery_mode: Literal["queue", "immediate"] = "immediate"
@@ -389,6 +391,7 @@ class QueuedMessageItem(BaseModel):
     id: str
     content: str
     model: str | None = None
+    execution_model: str | None = None
     mode: Literal["auto", "accept-edits", "plan", "turbo"] | None = None
     effort: Literal["default", "low", "medium", "high", "xhigh", "max"] | None = None
     created_at: float
@@ -413,6 +416,13 @@ class DeleteSessionResponse(BaseModel):
     ok: bool
     session_id: str
     archived: bool = True
+    message: str = ""
+
+
+class ForkSessionResponse(BaseModel):
+    ok: bool
+    session_id: str
+    new_session_id: str = ""
     message: str = ""
 
 

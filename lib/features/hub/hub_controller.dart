@@ -61,6 +61,7 @@ class HubState {
   final String selectedMode;
   final String selectedEffort;
   final String selectedModel;
+  final String selectedExecutionModel;
   final List<OfficialModelOption> availableModels;
   final String activeSessionModel;
   final String pendingSwitchModel;
@@ -105,6 +106,7 @@ class HubState {
     this.selectedMode = 'auto',
     this.selectedEffort = 'default',
     this.selectedModel = 'gemini-4-neon-high',
+    this.selectedExecutionModel = '',
     this.availableModels = kAllOfficialModels,
     this.activeSessionModel = '',
     this.pendingSwitchModel = '',
@@ -190,6 +192,7 @@ class HubState {
     String? selectedMode,
     String? selectedEffort,
     String? selectedModel,
+    String? selectedExecutionModel,
     List<OfficialModelOption>? availableModels,
     String? activeSessionModel,
     String? pendingSwitchModel,
@@ -241,6 +244,7 @@ class HubState {
       selectedMode: selectedMode ?? this.selectedMode,
       selectedEffort: selectedEffort ?? this.selectedEffort,
       selectedModel: selectedModel ?? this.selectedModel,
+      selectedExecutionModel: selectedExecutionModel ?? this.selectedExecutionModel,
       availableModels: availableModels ?? this.availableModels,
       activeSessionModel: activeSessionModel ?? this.activeSessionModel,
       pendingSwitchModel: clearPendingSwitchModel ? '' : (pendingSwitchModel ?? this.pendingSwitchModel),
@@ -1680,6 +1684,7 @@ class HubController extends Notifier<HubState> {
           sid,
           content: finalText,
           model: modelToSend,
+          executionModel: state.selectedExecutionModel.isNotEmpty ? state.selectedExecutionModel : null,
           mode: state.selectedMode,
           effort: state.selectedEffort,
           deliveryMode: 'queue',
@@ -1764,16 +1769,23 @@ class HubController extends Notifier<HubState> {
     }
 
     try {
-      final (bool ok, String msg) = (deliveryMode == 'immediate' || interrupt)
+      final execModelToSend = state.selectedExecutionModel.isNotEmpty
+          ? state.selectedExecutionModel
+          : null;
+      final (bool ok, String msg) = (deliveryMode == 'immediate' ||
+              interrupt ||
+              state.selectedMode != 'auto' ||
+              execModelToSend != null)
           ? await (() async {
               final res = await _api.sendMessageWithMode(
                 nodeId,
                 sid,
                 content: finalText,
                 model: modelToSend,
+                executionModel: execModelToSend,
                 mode: state.selectedMode,
                 effort: state.selectedEffort,
-                deliveryMode: 'immediate',
+                deliveryMode: deliveryMode == 'immediate' ? 'immediate' : 'queue',
                 interrupt: interrupt,
               );
               return (res.ok, res.message);
@@ -2261,6 +2273,7 @@ class HubController extends Notifier<HubState> {
         nodeId,
         content: content,
         model: model,
+        executionModel: state.selectedExecutionModel.isNotEmpty ? state.selectedExecutionModel : null,
         mode: mode,
         effort: state.selectedEffort,
         workspacePath: workspacePath,
@@ -2889,7 +2902,8 @@ class HubController extends Notifier<HubState> {
   }
 
   void setSelectedMode(String mode) {
-    final clean = mode.trim();
+    var clean = mode.trim();
+    if (clean == 'fast') clean = 'auto';
     if (clean.isNotEmpty) {
       state = state.copyWith(selectedMode: clean);
     }
@@ -2900,6 +2914,10 @@ class HubController extends Notifier<HubState> {
     if (clean.isNotEmpty) {
       state = state.copyWith(selectedEffort: clean);
     }
+  }
+
+  void setSelectedExecutionModel(String? modelId) {
+    state = state.copyWith(selectedExecutionModel: (modelId ?? '').trim());
   }
 
   Future<RevertPreviewData> getRevertPreview(int stepIndex) async {
@@ -2935,6 +2953,41 @@ class HubController extends Notifier<HubState> {
       return null;
     } catch (e) {
       return '回退失败: $e';
+    }
+  }
+
+  Future<String?> forkActiveSession() async {
+    final nodeId = state.selectedNodeId;
+    final sid = state.activeSessionId;
+    if (nodeId.isEmpty || sid.isEmpty) return '未选择有效会话';
+    try {
+      final (ok, newSid, msg) = await _api.forkSession(nodeId, sid);
+      if (!ok || newSid.isEmpty) {
+        return msg.isNotEmpty ? msg : '分叉失败';
+      }
+      await refreshSessionTree(autoSelectFirst: false);
+      SessionItem? forkedItem;
+      for (final s in state.generalSessions) {
+        if (s.id == newSid) {
+          forkedItem = s;
+          break;
+        }
+      }
+      if (forkedItem == null) {
+        for (final list in state.projects.values) {
+          for (final s in list) {
+            if (s.id == newSid) {
+              forkedItem = s;
+              break;
+            }
+          }
+          if (forkedItem != null) break;
+        }
+      }
+      await selectSession(forkedItem ?? SessionItem(id: newSid, title: 'Forked Session'));
+      return null;
+    } catch (e) {
+      return '分叉失败: $e';
     }
   }
 

@@ -258,8 +258,8 @@ def test_deck_cli_mode_flag_mapping(tmp_path: Path) -> None:
     assert provider._build_cli_flags("gemini-3.8-flash", "plan") == ["--mode=plan", "--model=gemini-3.8-flash"]
     assert provider._build_cli_flags(None, "accept-edits") == ["--mode=accept-edits"]
     assert provider._build_cli_flags(None, "auto") == ["--mode=auto"]
-    # Legacy "turbo" maps cleanly to "--mode=auto" instead of passing invalid CLI flags
-    assert provider._build_cli_flags(None, "turbo") == ["--mode=auto"]
+    # "turbo" passes --mode=auto with --dangerously-skip-permissions for eager execution
+    assert provider._build_cli_flags(None, "turbo") == ["--mode=auto", "--dangerously-skip-permissions"]
 
     cfg_skip = AgentConfig(
         node_id="deck",

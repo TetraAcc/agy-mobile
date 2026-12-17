@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -43,7 +45,10 @@ class MessageCard extends StatelessWidget {
   final bool isProcessStep;
 
   final VoidCallback? onRewindHere;
+  final VoidCallback? onForkHere;
   final VoidCallback? onRetryHere;
+  final List<FeedbackArtifactRequest> turnFeedbackArtifacts;
+  final bool canProceedFeedback;
   final Future<bool> Function(PluginCardInfo info)? onRemotePluginSignIn;
   final QuoteDraftCallback? onAddQuote;
 
@@ -73,7 +78,10 @@ class MessageCard extends StatelessWidget {
     this.showFooterMeta = true,
     this.isProcessStep = false,
     this.onRewindHere,
+    this.onForkHere,
     this.onRetryHere,
+    this.turnFeedbackArtifacts = const <FeedbackArtifactRequest>[],
+    this.canProceedFeedback = false,
     this.onRemotePluginSignIn,
     this.onAddQuote,
   });
@@ -83,6 +91,17 @@ class MessageCard extends StatelessWidget {
     for (final tool in msg.toolCalls) {
       if (tool.name == 'ask_question') {
         items.addAll(AskQuestionItem.parseFromTool(tool));
+      }
+    }
+    return items;
+  }
+
+  List<ToolCallItem> get _blockedNotifyCalls {
+    final items = <ToolCallItem>[];
+    for (final tool in msg.toolCalls) {
+      if (tool.name == 'notify_user' &&
+          (tool.args['BlockedOnUser'] == true || tool.args['blocked_on_user'] == true)) {
+        items.add(tool);
       }
     }
     return items;
@@ -321,6 +340,7 @@ class MessageCard extends StatelessWidget {
     }
 
     final askQuestions = _askQuestions;
+    final blockedNotifies = _blockedNotifyCalls;
     final pluginCards = RichPresenceParser.extractPluginCards(msg.content);
     final agentEmbeds = RichPresenceParser.extractAgentEmbeds(msg.content);
     var displayMarkdown =
@@ -342,6 +362,8 @@ class MessageCard extends StatelessWidget {
         agentEmbeds.isEmpty &&
         actionNotice == null &&
         askQuestions.isEmpty &&
+        blockedNotifies.isEmpty &&
+        turnFeedbackArtifacts.isEmpty &&
         !hasTurnChanges &&
         msg.status != 'WAITING_APPROVAL' &&
         msg.status != 'WAITING_INPUT') {
@@ -417,6 +439,27 @@ class MessageCard extends StatelessWidget {
               isDark: isDark,
               onSubmit: onSubmitQuickReply,
             ),
+          for (final notifyTool in blockedNotifies)
+            _PlanConfirmCard(
+              tool: notifyTool,
+              isDark: isDark,
+              onOpenFile: (path) => onOpenFile?.call(path),
+              onProceed: (canProceedFeedback && onSubmitQuickReply != null)
+                  ? () => onSubmitQuickReply!('Proceed')
+                  : null,
+            ),
+          if (!isProcessStep)
+            for (final artifact in turnFeedbackArtifacts)
+              _FeedbackArtifactCard(
+                artifact: artifact,
+                isDark: isDark,
+                onOpenFile: (onOpenFile != null && artifact.path.isNotEmpty)
+                    ? () => onOpenFile!(artifact.path)
+                    : null,
+                onProceed: (canProceedFeedback && onSubmitQuickReply != null)
+                    ? () => onSubmitQuickReply!('Proceed')
+                    : null,
+              ),
           if (hasTurnChanges)
             Padding(
               padding: const EdgeInsets.only(top: 10),
@@ -527,6 +570,16 @@ class MessageCard extends StatelessWidget {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (onForkHere != null) ...[
+                            _miniActionButton(
+                              key: const ValueKey('assistant_fork_btn'),
+                              icon: Icons.call_split_rounded,
+                              label: 'Fork',
+                              color: mutedColor,
+                              onTap: onForkHere!,
+                            ),
+                            const SizedBox(width: 6),
+                          ],
                           if (onRetryHere != null) ...[
                             _miniActionButton(
                               key: const ValueKey('assistant_retry_btn'),
@@ -1562,6 +1615,311 @@ class _TurnProcessFoldCardState extends State<TurnProcessFoldCard>
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+
+class _PlanConfirmCard extends StatefulWidget {
+  final ToolCallItem tool;
+  final bool isDark;
+  final ValueChanged<String>? onOpenFile;
+  final VoidCallback? onProceed;
+
+  const _PlanConfirmCard({
+    required this.tool,
+    required this.isDark,
+    this.onOpenFile,
+    this.onProceed,
+  });
+
+  @override
+  State<_PlanConfirmCard> createState() => _PlanConfirmCardState();
+}
+
+class _PlanConfirmCardState extends State<_PlanConfirmCard> {
+  bool _submitted = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final borderColor = widget.isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final cardBg = widget.isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final textPrimary = widget.isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = widget.isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+
+    final rawMsg = (widget.tool.args['Message'] ?? widget.tool.args['message'] ?? '').toString().trim();
+    final rawPaths = widget.tool.args['PathsToReview'] ?? widget.tool.args['paths_to_review'];
+    final paths = rawPaths is List
+        ? rawPaths.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList()
+        : const <String>[];
+
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: primary.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.assignment_turned_in_outlined, size: 16, color: primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Plan Review',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (rawMsg.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              rawMsg,
+              style: TextStyle(fontSize: 12.5, color: textSecondary, height: 1.45),
+            ),
+          ],
+          if (paths.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final p in paths)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: widget.onOpenFile != null ? () => widget.onOpenFile!(p) : null,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: borderColor),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.description_outlined, size: 13, color: primary),
+                          const SizedBox(width: 4),
+                          Text(
+                            p.split(RegExp(r'[/\\]')).last,
+                            style: TextStyle(fontSize: 11.5, color: textPrimary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          if (widget.onProceed != null) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.icon(
+                onPressed: _submitted
+                    ? null
+                    : () {
+                        setState(() => _submitted = true);
+                        widget.onProceed!();
+                      },
+                icon: Icon(_submitted ? Icons.check_rounded : Icons.play_arrow_rounded, size: 16),
+                label: Text(_submitted ? 'Proceeded' : 'Proceed'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+
+class FeedbackArtifactRequest {
+  final String title;
+  final String summary;
+  final String path;
+
+  const FeedbackArtifactRequest({
+    required this.title,
+    required this.summary,
+    required this.path,
+  });
+}
+
+String _unwrapJsonQuotedString(dynamic raw) {
+  final s = (raw ?? '').toString().trim();
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+    try {
+      final decoded = jsonDecode(s);
+      if (decoded is String) return decoded.trim();
+    } catch (_) {}
+  }
+  return s;
+}
+
+String _prettyArtifactTitle(String filePath) {
+  final name = filePath.split(RegExp(r'[/\\]')).last.trim();
+  if (name.isEmpty) return 'Implementation Plan';
+  final stem = name.replaceFirst(RegExp(r'\.[^.]+$'), '');
+  final lower = stem.toLowerCase();
+  if (lower == 'implementation_plan') return 'Implementation Plan';
+  if (lower == 'walkthrough') return 'Walkthrough';
+  if (lower == 'task') return 'Task';
+  return stem
+      .split(RegExp(r'[_-]+'))
+      .where((w) => w.isNotEmpty)
+      .map((w) => w[0].toUpperCase() + w.substring(1))
+      .join(' ');
+}
+
+List<FeedbackArtifactRequest> extractFeedbackArtifacts(Iterable<ToolCallItem> tools) {
+  const artifactTools = {
+    'write_file',
+    'edit_file',
+    'write_to_file',
+    'replace_file_content',
+    'multi_replace_file_content',
+  };
+  final byPath = <String, FeedbackArtifactRequest>{};
+  for (final tool in tools) {
+    if (!artifactTools.contains(tool.name)) continue;
+    final rawMeta = tool.args['ArtifactMetadata'] ?? tool.args['artifact_metadata'];
+    Map<String, dynamic>? meta;
+    if (rawMeta is Map) {
+      meta = Map<String, dynamic>.from(rawMeta);
+    } else if (rawMeta is String && rawMeta.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawMeta);
+        if (decoded is Map) meta = Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+    if (meta == null) continue;
+    final reqFb = meta['RequestFeedback'] ?? meta['request_feedback'];
+    if (reqFb != true) continue;
+    final path = _unwrapJsonQuotedString(
+      tool.args['Path'] ?? tool.args['TargetFile'] ?? tool.args['path'] ?? '',
+    );
+    final summary = _unwrapJsonQuotedString(
+      meta['Summary'] ?? meta['summary'] ?? '',
+    );
+    final key = path.toLowerCase();
+    byPath[key] = FeedbackArtifactRequest(
+      title: _prettyArtifactTitle(path),
+      summary: summary,
+      path: path,
+    );
+  }
+  return byPath.values.toList();
+}
+
+class _FeedbackArtifactCard extends StatefulWidget {
+  final FeedbackArtifactRequest artifact;
+  final bool isDark;
+  final VoidCallback? onOpenFile;
+  final VoidCallback? onProceed;
+
+  const _FeedbackArtifactCard({
+    required this.artifact,
+    required this.isDark,
+    this.onOpenFile,
+    this.onProceed,
+  });
+
+  @override
+  State<_FeedbackArtifactCard> createState() => _FeedbackArtifactCardState();
+}
+
+class _FeedbackArtifactCardState extends State<_FeedbackArtifactCard> {
+  bool _submitted = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final borderColor = widget.isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final cardBg = widget.isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final textPrimary = widget.isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final textSecondary = widget.isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final lang = Localizations.localeOf(context).languageCode;
+    final proceedLabel = switch (lang) {
+      'zh' => _submitted ? '已继续' : '继续',
+      'ja' => _submitted ? '続行済み' : '続行',
+      _ => _submitted ? 'Proceeded' : 'Proceed',
+    };
+
+    return Container(
+      key: const ValueKey('feedback_artifact_card'),
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: widget.onOpenFile,
+            child: Row(
+              children: [
+                Icon(Icons.description_outlined, size: 16, color: primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    widget.artifact.title,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: textPrimary,
+                    ),
+                  ),
+                ),
+                if (widget.onOpenFile != null)
+                  Icon(Icons.open_in_new_rounded, size: 14, color: textSecondary),
+              ],
+            ),
+          ),
+          if (widget.artifact.summary.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              widget.artifact.summary,
+              style: TextStyle(fontSize: 12.5, color: textSecondary, height: 1.45),
+            ),
+          ],
+          if (widget.onProceed != null) ...[
+            const SizedBox(height: 10),
+            FilledButton(
+              key: const ValueKey('feedback_artifact_proceed_btn'),
+              onPressed: _submitted
+                  ? null
+                  : () {
+                      setState(() => _submitted = true);
+                      widget.onProceed!();
+                    },
+              style: FilledButton.styleFrom(
+                backgroundColor: primary,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                minimumSize: const Size(0, 32),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+              ),
+              child: Text(
+                proceedLabel,
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

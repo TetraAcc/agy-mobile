@@ -605,6 +605,7 @@ class ApiClient {
     String nodeId, {
     required String content,
     String? model,
+    String? executionModel,
     String mode = 'auto',
     String? effort,
     String? workspacePath,
@@ -616,6 +617,7 @@ class ApiClient {
         data: {
           'content': content,
           if (model != null && model.isNotEmpty) 'model': model,
+          if (executionModel != null && executionModel.isNotEmpty) 'execution_model': executionModel,
           'mode': mode,
           if (effort != null && effort.isNotEmpty && effort != 'default') 'effort': effort,
           if (workspacePath != null && workspacePath.isNotEmpty) 'workspace_path': workspacePath,
@@ -726,6 +728,23 @@ class ApiClient {
       (data) {
         final map = Map<String, dynamic>.from(data as Map);
         return (map['ok'] == true, map['message']?.toString() ?? '');
+      },
+    );
+  }
+
+  Future<(bool ok, String newSessionId, String message)> forkSession(
+    String nodeId,
+    String sessionId,
+  ) async {
+    return _exec(
+      () => _dio.post<dynamic>('/api/v2/nodes/$nodeId/sessions/$sessionId/fork'),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (
+          map['ok'] == true,
+          map['new_session_id']?.toString() ?? '',
+          map['message']?.toString() ?? '',
+        );
       },
     );
   }
@@ -902,6 +921,7 @@ class ApiClient {
     String sessionId, {
     required String content,
     String? model,
+    String? executionModel,
     String? mode,
     String? effort,
     String deliveryMode = 'queue',
@@ -913,6 +933,7 @@ class ApiClient {
         data: {
           'content': content,
           if (model != null && model.isNotEmpty) 'model': model,
+          if (executionModel != null && executionModel.isNotEmpty) 'execution_model': executionModel,
           if (mode != null && mode.isNotEmpty) 'mode': mode,
           if (effort != null && effort.isNotEmpty && effort != 'default') 'effort': effort,
           'delivery_mode': deliveryMode,

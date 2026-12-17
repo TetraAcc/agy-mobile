@@ -326,6 +326,7 @@ class FakeApiClient extends ApiClient {
     String nodeId, {
     required String content,
     String? model,
+    String? executionModel,
     String mode = 'auto',
     String? effort,
     String? workspacePath,
@@ -365,6 +366,7 @@ class FakeApiClient extends ApiClient {
     String sessionId, {
     required String content,
     String? model,
+    String? executionModel,
     String? mode,
     String? effort,
     String deliveryMode = 'queue',

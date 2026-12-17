@@ -337,7 +337,7 @@ class DeckEngineProvider(BaseEngineProvider):
     ) -> list[str]:
         cli_mode = mode if mode in ("auto", "accept-edits", "plan") else "auto"
         flags: list[str] = [f"--mode={cli_mode}"]
-        if self.config.deck_permission_mode == "skip_permissions":
+        if self.config.deck_permission_mode == "skip_permissions" or (mode or "").strip().lower() == "turbo":
             flags.append("--dangerously-skip-permissions")
         if model:
             flags.append(f"--model={model}")
@@ -486,6 +486,7 @@ class DeckEngineProvider(BaseEngineProvider):
         workspace_path: str | None = None,
         mode: str | None = None,
         effort: str | None = None,
+        execution_model: str | None = None,
     ) -> ActionAckResponse:
         sid = self.validate_session_id(session_id)
         self._recent_cli_errors.pop(sid, None)
@@ -569,6 +570,7 @@ class DeckEngineProvider(BaseEngineProvider):
         mode: str = "auto",
         workspace_path: str | None = None,
         effort: str | None = None,
+        execution_model: str | None = None,
     ) -> CreateSessionResponse:
         if not self._agy_bin.exists():
             return CreateSessionResponse(ok=False, session_id="", message=f"agy CLI not found: {self._agy_bin}")

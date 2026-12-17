@@ -1,9 +1,14 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:agy_remote/core/config/app_update_service.dart';
 import 'package:agy_remote/core/config/offline_outbox_store.dart';
 import 'package:agy_remote/core/config/server_config.dart';
 import 'package:agy_remote/core/config/session_cache_store.dart';
+import 'package:agy_remote/features/chat/message_card.dart';
+import 'package:agy_remote/features/hub/split_workspace_host.dart';
 import 'package:agy_remote/models/agent_message.dart';
 import 'package:agy_remote/models/session_item.dart';
 
@@ -68,5 +73,56 @@ void main() {
     });
     expect(msg.stepIndex, 7);
     expect(msg.toolCalls, isEmpty);
+  });
+
+  test('isPlatformAppUpdateAvailable ignores release until current platform asset is uploaded', () {
+    const winOnlyRelease = AppReleaseInfo(
+      latestVersion: '2.9.6',
+      windowsUrl: 'https://example.com/win.zip',
+      apkUrl: '',
+    );
+    expect(
+      isPlatformAppUpdateAvailable('2.9.5', winOnlyRelease, isAndroid: true, isWindows: false),
+      isFalse,
+    );
+    expect(
+      isPlatformAppUpdateAvailable('2.9.5', winOnlyRelease, isAndroid: false, isWindows: true),
+      isTrue,
+    );
+  });
+
+  test('SplitWorkspaceController toggles horizontal and vertical split axis', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    expect(container.read(splitWorkspaceProvider).splitAxis, Axis.horizontal);
+    container.read(splitWorkspaceProvider.notifier).toggleSplitAxis();
+    expect(container.read(splitWorkspaceProvider).splitAxis, Axis.vertical);
+    container.read(splitWorkspaceProvider.notifier).toggleSplitAxis();
+    expect(container.read(splitWorkspaceProvider).splitAxis, Axis.horizontal);
+  });
+
+  test('extractFeedbackArtifacts parses write_file RequestFeedback=true and ignores false', () {
+    final items = extractFeedbackArtifacts([
+      const ToolCallItem(
+        name: 'write_file',
+        args: {
+          'ArtifactMetadata':
+              '{"RequestFeedback":true,"Summary":"Plan summary","UserFacing":true}',
+          'Path': '"C:\\\\Users\\\\demo\\\\implementation_plan.md"',
+        },
+      ),
+      const ToolCallItem(
+        name: 'write_file',
+        args: {
+          'ArtifactMetadata': {'RequestFeedback': false, 'Summary': 'Ignored'},
+          'Path': 'ignored.md',
+        },
+      ),
+    ]);
+    expect(items.length, 1);
+    expect(items.first.title, 'Implementation Plan');
+    expect(items.first.path, r'C:\Users\demo\implementation_plan.md');
+    expect(items.first.summary, 'Plan summary');
   });
 }
