@@ -445,3 +445,50 @@ def test_portable_update_encoded_command_handles_chinese_user_paths(tmp_path: Pa
         assert (app_dir / "TetraSync.exe").read_bytes() == b"new-frontend-v2.8.2"
         assert (app_dir / "agent" / "TetraSyncAgent.exe").read_bytes() == b"new-agent-v2.8.2"
         assert not zip_path.exists()
+
+
+def test_portable_update_script_includes_logs_gui_relaunch_and_process_check(tmp_path: Path) -> None:
+    from agy_hub.agent.updater import _build_portable_update_ps_script
+
+    script = _build_portable_update_ps_script(
+        zip_path=tmp_path / "update.zip",
+        app_dir=tmp_path / "app",
+        agent_exe=tmp_path / "app" / "agent" / "TetraSyncAgent.exe",
+        kill_processes=True,
+        relaunch_agent=True,
+        parent_pid=12345,
+    )
+    assert "Agent portable update started" in script
+    assert "updater.log" in script
+    assert "$parentPid = 12345" in script
+    assert "$hadGui = [bool](Get-Process -Name 'TetraSync'" in script
+    assert "if ($hadGui -and (Test-Path -LiteralPath $guiExe))" in script
+    assert "if (Get-Process -Name 'TetraSyncAgent' -ErrorAction SilentlyContinue)" in script
+    assert "Unregister-ScheduledTask -TaskName 'TetraSync_SelfUpdater'" in script
+
+
+def test_spawn_detached_powershell_fallback_avoids_mutually_exclusive_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agy_hub.agent import updater
+
+    script_path = tmp_path / "apply_agent_update.ps1"
+    script_path.write_text("Write-Output 'ok'\n", encoding="utf-8-sig")
+
+    def _fail_run(*args, **kwargs):
+        raise OSError("schtasks unavailable")
+
+    captured_flags: list[int] = []
+
+    def _fake_popen(*args, **kwargs):
+        captured_flags.append(int(kwargs.get("creationflags", 0)))
+        return object()
+
+    monkeypatch.setattr(updater.subprocess, "run", _fail_run)
+    monkeypatch.setattr(updater.subprocess, "Popen", _fake_popen)
+
+    updater._spawn_detached_powershell(script_path)
+    assert len(captured_flags) == 1
+    no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    detached = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+    assert not ((captured_flags[0] & no_win) and (captured_flags[0] & detached))

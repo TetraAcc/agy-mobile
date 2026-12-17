@@ -74,20 +74,46 @@ def _build_portable_update_ps_script(
     agent_exe: Path,
     kill_processes: bool = True,
     relaunch_agent: bool = True,
+    parent_pid: int | None = None,
 ) -> str:
     """Build PowerShell script for atomic portable ZIP extraction and safe restart."""
 
     def _esc(val: Path) -> str:
         return str(val).replace("'", "''")
 
+    log_setup = (
+        "$logDir = Join-Path $env:APPDATA 'TetraSync\\logs'\n"
+        "$logFile = Join-Path $logDir 'updater.log'\n"
+        "function Write-UpdaterLog([string]$msg) {\n"
+        "  try {\n"
+        "    New-Item -ItemType Directory -Force -Path $logDir | Out-Null\n"
+        "    Add-Content -Path $logFile -Value ('[' + (Get-Date -Format 's') + '] ' + $msg) -Encoding UTF8\n"
+        "  } catch {}\n"
+        "}\n"
+        "Write-UpdaterLog ('Agent portable update started: zip=' + $zipPath + ', app=' + $appDir)\n"
+    )
+
     kill_block = ""
     if kill_processes:
+        wait_pid_block = ""
+        if parent_pid is not None and parent_pid > 0:
+            wait_pid_block = (
+                f"$parentPid = {int(parent_pid)}\n"
+                "for ($w = 0; $w -lt 25; $w++) {\n"
+                "  if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }\n"
+                "  Start-Sleep -Milliseconds 200\n"
+                "}\n"
+            )
         kill_block = (
-            "Start-Sleep -Milliseconds 1200\n"
+            "$hadGui = [bool](Get-Process -Name 'TetraSync' -ErrorAction SilentlyContinue)\n"
+            f"{wait_pid_block}"
+            "Start-Sleep -Milliseconds 600\n"
             "Get-Process -Name 'TetraSync' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\n"
             "Get-Process -Name 'TetraSyncAgent' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\n"
             "Start-Sleep -Milliseconds 700\n"
         )
+    else:
+        kill_block = "$hadGui = $false\n"
 
     relaunch_block = ""
     if relaunch_agent:
@@ -95,13 +121,28 @@ def _build_portable_update_ps_script(
             "  $startedViaTask = $false\n"
             "  $task = Get-ScheduledTask -TaskName 'TetraSync_TrayAgent' -ErrorAction SilentlyContinue\n"
             "  if ($task -and $task.State -ne 'Disabled') {\n"
+            "    for ($tw = 0; $tw -lt 10; $tw++) {\n"
+            "      $cur = Get-ScheduledTask -TaskName 'TetraSync_TrayAgent' -ErrorAction SilentlyContinue\n"
+            "      if (-not $cur -or $cur.State -ne 'Running') { break }\n"
+            "      Start-Sleep -Milliseconds 400\n"
+            "    }\n"
             "    try {\n"
             "      Start-ScheduledTask -TaskName 'TetraSync_TrayAgent' -ErrorAction Stop\n"
-            "      $startedViaTask = $true\n"
+            "      Start-Sleep -Milliseconds 2000\n"
+            "      if (Get-Process -Name 'TetraSyncAgent' -ErrorAction SilentlyContinue) {\n"
+            "        $startedViaTask = $true\n"
+            "        Write-UpdaterLog 'Relaunched TetraSyncAgent via TetraSync_TrayAgent'\n"
+            "      }\n"
             "    } catch {}\n"
             "  }\n"
             "  if (-not $startedViaTask -and (Test-Path -LiteralPath $agentExe)) {\n"
             "    Start-Process -FilePath $agentExe -WorkingDirectory $appDir\n"
+            "    Write-UpdaterLog 'Relaunched TetraSyncAgent via Start-Process fallback'\n"
+            "  }\n"
+            "  $guiExe = Join-Path $appDir 'TetraSync.exe'\n"
+            "  if ($hadGui -and (Test-Path -LiteralPath $guiExe)) {\n"
+            "    Start-Process -FilePath $guiExe -WorkingDirectory $appDir\n"
+            "    Write-UpdaterLog 'Relaunched TetraSync GUI'\n"
             "  }\n"
         )
 
@@ -111,8 +152,7 @@ def _build_portable_update_ps_script(
         f"$zipPath = '{_esc(zip_path)}'\n"
         f"$appDir = '{_esc(app_dir)}'\n"
         f"$agentExe = '{_esc(agent_exe)}'\n"
-        "$logDir = Join-Path $env:APPDATA 'TetraSync\\logs'\n"
-        "$logFile = Join-Path $logDir 'updater.log'\n"
+        f"{log_setup}"
         f"{kill_block}"
         "try {\n"
         "  Add-Type -AssemblyName System.IO.Compression.FileSystem\n"
@@ -153,13 +193,16 @@ def _build_portable_update_ps_script(
         "    $archive.Dispose()\n"
         "  }\n"
         "  Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue\n"
+        "  Write-UpdaterLog 'Agent portable update extracted successfully'\n"
         "} catch {\n"
-        "  try {\n"
-        "    New-Item -ItemType Directory -Force -Path $logDir | Out-Null\n"
-        "    Add-Content -Path $logFile -Value ('[' + (Get-Date -Format 's') + '] Agent portable update failed: ' + $_.Exception.ToString()) -Encoding UTF8\n"
-        "  } catch {}\n"
+        "  Write-UpdaterLog ('Agent portable update failed: ' + $_.Exception.ToString())\n"
         "} finally {\n"
         f"{relaunch_block}"
+        "  try {\n"
+        "    if (Get-ScheduledTask -TaskName 'TetraSync_SelfUpdater' -ErrorAction SilentlyContinue) {\n"
+        "      Unregister-ScheduledTask -TaskName 'TetraSync_SelfUpdater' -Confirm:$false -ErrorAction SilentlyContinue\n"
+        "    }\n"
+        "  } catch {}\n"
         "}\n"
     )
 
@@ -171,6 +214,7 @@ def _build_portable_update_encoded_command(
     agent_exe: Path,
     kill_processes: bool = True,
     relaunch_agent: bool = True,
+    parent_pid: int | None = None,
 ) -> str:
     """Encode portable update PowerShell script as Base64 UTF-16LE for non-ASCII paths."""
     script = _build_portable_update_ps_script(
@@ -179,8 +223,81 @@ def _build_portable_update_encoded_command(
         agent_exe=agent_exe,
         kill_processes=kill_processes,
         relaunch_agent=relaunch_agent,
+        parent_pid=parent_pid,
     )
     return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+
+
+def _spawn_detached_powershell(script_path: Path) -> None:
+    """Launch PowerShell updater outside Task Scheduler's KILL_ON_JOB_CLOSE Job Object."""
+    ps_escaped = str(script_path).replace("'", "''")
+    task_cmd = (
+        "$ErrorActionPreference = 'Stop'; "
+        "$taskName = 'TetraSync_SelfUpdater'; "
+        f"$arg = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{ps_escaped}\"'; "
+        "$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg; "
+        "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+        "-ExecutionTimeLimit (New-TimeSpan -Minutes 10); "
+        "Register-ScheduledTask -TaskName $taskName -Action $action -Settings $settings -Force | Out-Null; "
+        "Start-ScheduledTask -TaskName $taskName"
+    )
+    try:
+        res = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                task_cmd,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15.0,
+            check=False,
+        )
+        if res.returncode == 0:
+            return
+    except Exception:
+        pass
+
+    no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    new_group = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+    breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+    cmd = [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-WindowStyle",
+        "Hidden",
+        "-File",
+        str(script_path),
+    ]
+    for flags in (breakaway | new_group | no_window, new_group | no_window):
+        try:
+            subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                creationflags=flags,
+            )
+            return
+        except OSError:
+            continue
+    subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+    )
 
 
 class NodeSelfUpdater:
@@ -551,27 +668,15 @@ class NodeSelfUpdater:
             )
 
         agent_exe = portable_root / "agent" / "TetraSyncAgent.exe"
-        encoded_cmd = _build_portable_update_encoded_command(
+        script_text = _build_portable_update_ps_script(
             zip_path=zip_path,
             app_dir=portable_root,
             agent_exe=agent_exe,
+            parent_pid=os.getpid(),
         )
-        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-        subprocess.Popen(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-WindowStyle",
-                "Hidden",
-                "-EncodedCommand",
-                encoded_cmd,
-            ],
-            creationflags=creation_flags,
-            close_fds=True,
-        )
+        script_path = temp_dir / "apply_agent_update.ps1"
+        script_path.write_text(script_text, encoding="utf-8-sig")
+        _spawn_detached_powershell(script_path)
         return NodeUpdateApplyResponse(
             ok=True,
             updated=True,
