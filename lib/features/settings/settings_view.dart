@@ -259,8 +259,8 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
     _loadNotifyStatus();
     unawaited(ref.read(hubControllerProvider.notifier).refreshNodePowerStatus());
+    unawaited(_initAppUpdateSection());
     if (AndroidNativeBridge.isAndroidNative) {
-      unawaited(_initAppUpdateSection());
       unawaited(_preloadWidgetFonts());
     }
     _loadAdminNodes();
