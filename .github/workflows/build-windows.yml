@@ -106,6 +106,29 @@ jobs:
           if (-not (Test-Path "$agentDest\TetraSyncAgent.exe")) {
             throw "TetraSyncAgent.exe not copied into $agentDest"
           }
+          $vcRuntimeDlls = @(
+            "vcruntime140.dll",
+            "vcruntime140_1.dll",
+            "msvcp140.dll",
+            "msvcp140_1.dll"
+          )
+          foreach ($dll in $vcRuntimeDlls) {
+            $sysDll = Join-Path $env:SystemRoot "System32\$dll"
+            $pyDll = Join-Path "$agentDest\_internal" $dll
+            if (Test-Path $sysDll) {
+              Copy-Item -Force $sysDll (Join-Path $releaseDir $dll)
+            } elseif (Test-Path $pyDll) {
+              Copy-Item -Force $pyDll (Join-Path $releaseDir $dll)
+            } else {
+              throw "Required VC++ runtime DLL not found: $dll"
+            }
+          }
+          foreach ($optDll in @("msvcp140_2.dll", "concrt140.dll")) {
+            $sysOpt = Join-Path $env:SystemRoot "System32\$optDll"
+            if (Test-Path $sysOpt) {
+              Copy-Item -Force $sysOpt (Join-Path $releaseDir $optDll)
+            }
+          }
           New-Item -ItemType Directory -Force -Path "dist\windows" | Out-Null
           $zipName = "tetrasync-windows-x64-v${version}-b${buildNumber}.zip"
           $zipPath = "dist\windows\$zipName"
