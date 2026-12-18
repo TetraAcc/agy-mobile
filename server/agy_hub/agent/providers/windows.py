@@ -826,7 +826,11 @@ class WindowsEngineProvider(BaseEngineProvider):
             project_id = await asyncio.to_thread(self._lookup_project_id_by_workspace_sync, target_cwd)
 
         # When mode is "plan" or "turbo" or execution_model is set, StartCascade + send_message applies config on turn 1.
-        if (mode or "").strip().lower() in ("plan", "turbo") or (execution_model and execution_model.strip()):
+        requires_strict_config = (mode or "").strip().lower() in ("plan", "turbo") or bool(
+            execution_model and execution_model.strip()
+        )
+        if requires_strict_config:
+            new_cid = ""
             try:
                 start_payload: dict[str, Any] = {
                     "source": "CORTEX_TRAJECTORY_SOURCE_INTERACTIVE_CASCADE",
@@ -835,24 +839,39 @@ class WindowsEngineProvider(BaseEngineProvider):
                     start_payload["workspaceUris"] = [target_cwd.resolve().as_uri()]
                 start_resp = await self._rpc_post("StartCascade", start_payload, timeout=8.0)
                 new_cid = str((start_resp or {}).get("cascadeId") or "").strip()
-                if new_cid:
-                    ack = await self.send_message(
-                        new_cid,
-                        content=content,
-                        model=model,
-                        workspace_path=workspace_path,
-                        mode=mode,
-                        effort=effort,
-                        execution_model=execution_model,
+                if not new_cid:
+                    return CreateSessionResponse(
+                        ok=False,
+                        session_id="",
+                        message=f"StartCascade did not return cascadeId for mode={mode}",
                     )
-                    if ack.ok:
-                        return CreateSessionResponse(
-                            ok=True,
-                            session_id=new_cid,
-                            message=f"Session created via StartCascade (mode={mode})",
-                        )
+                ack = await self.send_message(
+                    new_cid,
+                    content=content,
+                    model=model,
+                    workspace_path=workspace_path,
+                    mode=mode,
+                    effort=effort,
+                    execution_model=execution_model,
+                )
+                if ack.ok:
+                    return CreateSessionResponse(
+                        ok=True,
+                        session_id=new_cid,
+                        message=f"Session created via StartCascade (mode={mode})",
+                    )
+                return CreateSessionResponse(
+                    ok=False,
+                    session_id=new_cid,
+                    message=ack.message or f"Failed to send initial message in mode={mode}",
+                )
             except Exception as exc:
-                logger.warning("StartCascade for plan session failed (%s), falling back to CreateConversation", exc)
+                logger.warning("StartCascade session failed for mode=%s (%s)", mode, exc)
+                return CreateSessionResponse(
+                    ok=False,
+                    session_id=new_cid,
+                    message=f"Failed to create session in mode={mode}: {exc}",
+                )
 
         # Prefer official Connect-RPC CreateConversation (sub-second + deterministic conversation.id)
         if target_cwd is None or project_id:

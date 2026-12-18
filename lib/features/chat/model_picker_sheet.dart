@@ -24,6 +24,8 @@ class _ModelFamilyGroup {
     required this.variants,
   });
 
+  String get shortName => isOrchestrator ? 'Orchestrator' : formatCompactFamilyName(familyName);
+
   bool containsModelId(String id) => id.isNotEmpty && variants.any((v) => v.option.id == id);
 
   _ModelVariantEntry? findVariant(String id) {
@@ -591,7 +593,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                       ModelBrandIcon(brand: f.icon, size: 15, isOrchestrator: false),
                       const SizedBox(width: 8),
                       Text(
-                        f.familyName,
+                        f.shortName,
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: isSelFamily ? FontWeight.w600 : FontWeight.w500,
@@ -689,7 +691,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                           TextSpan(
                             children: [
                               TextSpan(
-                                text: currentFamily?.familyName ?? '-',
+                                text: currentFamily?.shortName ?? '-',
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w500,
@@ -932,14 +934,18 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      family.familyName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: (isFocused || isActive) ? FontWeight.w600 : FontWeight.w500,
-                        color: textPrimary,
+                    Tooltip(
+                      message: family.familyName,
+                      waitDuration: const Duration(milliseconds: 500),
+                      child: Text(
+                        family.shortName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: (isFocused || isActive) ? FontWeight.w600 : FontWeight.w500,
+                          color: textPrimary,
+                        ),
                       ),
                     ),
                     if (isActive && activeVariantLabel != null && activeVariantLabel.isNotEmpty)

@@ -2013,9 +2013,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           itemBuilder: (_) {
             final lang = Localizations.localeOf(context).languageCode;
             final turboLabel = switch (lang) {
-              'zh' => '极速 (Turbo)',
-              'ja' => 'ターボ (Turbo)',
-              _ => 'Turbo',
+              'zh' => '极速 (Turbo · 自动执行命令)',
+              'ja' => 'ターボ (Turbo · コマンド自動実行)',
+              _ => 'Turbo (Auto-run commands)',
             };
             return [
               PopupMenuItem<String>(value: 'auto', child: Text(context.l10n.chatModelModeAuto)),

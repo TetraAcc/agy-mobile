@@ -134,7 +134,10 @@ class SessionTreeData {
   });
 
   factory SessionTreeData.fromJson(Map<String, dynamic> json) {
-    final rawProjects = json['projects'] as Map<String, dynamic>? ?? const {};
+    final rawProjectsField = json['projects'];
+    final rawProjects = rawProjectsField is Map
+        ? Map<String, dynamic>.from(rawProjectsField)
+        : const <String, dynamic>{};
     final parsedProjects = <String, List<SessionItem>>{};
     rawProjects.forEach((projectName, listVal) {
       if (listVal is List) {
@@ -145,13 +148,15 @@ class SessionTreeData {
       }
     });
 
-    final rawGeneral = json['general_sessions'] as List<dynamic>? ?? const [];
+    final rawGeneralField = json['general_sessions'];
+    final rawGeneral = rawGeneralField is List ? rawGeneralField : const <dynamic>[];
     final parsedGeneral = rawGeneral
         .whereType<Map>()
         .map((item) => SessionItem.fromJson(Map<String, dynamic>.from(item)))
         .toList();
 
-    final rawRunning = json['running_session_ids'] as List<dynamic>? ?? const [];
+    final rawRunningField = json['running_session_ids'];
+    final rawRunning = rawRunningField is List ? rawRunningField : const <dynamic>[];
     final runningIds = rawRunning.map((e) => e.toString()).toSet();
 
     for (final list in parsedProjects.values) {

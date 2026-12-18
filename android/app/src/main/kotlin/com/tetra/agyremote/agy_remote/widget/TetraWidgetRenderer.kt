@@ -684,8 +684,8 @@ object TetraWidgetRenderer {
             }
         } else {
             when {
-                rawHeightDp < 340f -> 2
-                rawHeightDp < 430f -> 4
+                rawHeightDp < 320f -> 2
+                rawHeightDp < 400f -> 4
                 else -> 5
             }
         }
@@ -799,6 +799,7 @@ object TetraWidgetRenderer {
                                 dotColorRes = dotColorRes,
                                 widthDp = (sessionsAreaWidthDp - 16f).coerceAtLeast(120f),
                                 compact = isWide,
+                                dense = showCount >= 5,
                             ),
                         )
                     } else {

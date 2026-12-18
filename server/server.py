@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import secrets
 import sys
+import tempfile
 from pathlib import Path
 
 import uvicorn
@@ -18,6 +20,44 @@ from agy_hub.gateway.cli import build_user_parser, run_user_command
 from agy_hub.gateway.config import load_gateway_config
 
 
+def _write_restricted_json(path: Path, payload: dict[str, object]) -> None:
+    """Atomically write JSON config with owner-only (0600) permissions."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        try:
+            os.chmod(tmp_name, 0o600)
+        except OSError:
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+        os.replace(tmp_name, path)
+        tmp_name = ""
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    finally:
+        if tmp_name and os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
+def _read_existing_internal_secret(path: Path, label: str) -> str:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise ValueError(f"Existing {label} is unreadable/corrupt ({path}): {exc}") from exc
+    secret = str(raw.get("internal_secret") or "").strip() if isinstance(raw, dict) else ""
+    if not secret:
+        raise ValueError(f"Existing {label} has no internal_secret ({path}); pass --force to regenerate both")
+    return secret
+
+
 def init_configs(
     *,
     gateway_config_path: Path,
@@ -25,6 +65,7 @@ def init_configs(
     node_id: str = "local",
     node_name: str = "Local Node",
     agent_url: str = "http://127.0.0.1:8765",
+    host: str = "127.0.0.1",
     cookie_secure: bool = False,
     force: bool = False,
 ) -> tuple[bool, bool]:
@@ -32,18 +73,16 @@ def init_configs(
     signing_secret = secrets.token_urlsafe(32)
     internal_secret = secrets.token_urlsafe(32)
 
-    if agent_config_path.exists() and not force:
-        try:
-            existing_ag = json.loads(agent_config_path.read_text(encoding="utf-8"))
-            if isinstance(existing_ag, dict) and str(existing_ag.get("internal_secret") or "").strip():
-                internal_secret = str(existing_ag["internal_secret"])
-        except Exception:
-            pass
+    if not force:
+        if agent_config_path.exists() and not gateway_config_path.exists():
+            internal_secret = _read_existing_internal_secret(agent_config_path, "agent_config.json")
+        elif gateway_config_path.exists() and not agent_config_path.exists():
+            internal_secret = _read_existing_internal_secret(gateway_config_path, "gateway_config.json")
 
     wrote_gw = False
     if not gateway_config_path.exists() or force:
         gw_payload = {
-            "host": "0.0.0.0",
+            "host": host,
             "port": 8768,
             "db_path": "hub.db",
             "signing_secret": signing_secret,
@@ -69,8 +108,7 @@ def init_configs(
                 }
             },
         }
-        gateway_config_path.parent.mkdir(parents=True, exist_ok=True)
-        gateway_config_path.write_text(json.dumps(gw_payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        _write_restricted_json(gateway_config_path, gw_payload)
         wrote_gw = True
 
     wrote_ag = False
@@ -87,8 +125,7 @@ def init_configs(
             "deck_permission_mode": "auto",
             "max_upload_bytes": 52428800,
         }
-        agent_config_path.parent.mkdir(parents=True, exist_ok=True)
-        agent_config_path.write_text(json.dumps(ag_payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        _write_restricted_json(agent_config_path, ag_payload)
         wrote_ag = True
 
     return wrote_gw, wrote_ag
@@ -126,6 +163,7 @@ def main(argv: list[str] | None = None) -> int:
     p_init.add_argument("--node-id", default="local", help="Default local node ID")
     p_init.add_argument("--node-name", default="Local Node", help="Default local node display name")
     p_init.add_argument("--agent-url", default="http://127.0.0.1:8765", help="Default local agent URL")
+    p_init.add_argument("--host", default="127.0.0.1", help="Default gateway bind host (default: 127.0.0.1)")
     p_init.add_argument("--cookie-secure", action="store_true", help="Require HTTPS for refresh cookies")
     p_init.add_argument("--force", action="store_true", help="Overwrite existing config files")
 
@@ -149,11 +187,17 @@ def main(argv: list[str] | None = None) -> int:
             node_id=args.node_id,
             node_name=args.node_name,
             agent_url=args.agent_url,
+            host=args.host,
             cookie_secure=args.cookie_secure,
             force=args.force,
         )
         print(f"gateway_config: {'created' if wrote_gw else 'exists'} -> {gw_path}")
         print(f"agent_config: {'created' if wrote_ag else 'exists'} -> {ag_path}")
+        if wrote_gw and not args.cookie_secure:
+            print(
+                "NOTE: cookie_secure=false (local HTTP mode). "
+                "For remote HTTPS / reverse-proxy deployments, pass --cookie-secure or set cookie_secure=true."
+            )
         return 0
 
     if args.command == "user":

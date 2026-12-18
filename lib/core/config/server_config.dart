@@ -36,11 +36,13 @@ class ServerConfig {
     if (kIsWeb) {
       final origin = Uri.base.origin;
       if (origin.startsWith('http://') || origin.startsWith('https://')) {
-        return normalizeBaseUrl(origin);
+        final normOrigin = _normalizeUrlOrNull(origin);
+        if (normOrigin != null) return normOrigin;
       }
     }
-    if (_envDefaultGatewayUrl.trim().isNotEmpty) {
-      return normalizeBaseUrl(_envDefaultGatewayUrl);
+    final envUrl = _normalizeUrlOrNull(_envDefaultGatewayUrl);
+    if (envUrl != null) {
+      return envUrl;
     }
     return defaultNativeUrl;
   }
@@ -67,10 +69,10 @@ class ServerConfig {
     return false;
   }
 
-  static String normalizeBaseUrl(String raw) {
+  static String? _normalizeUrlOrNull(String raw) {
     var cleaned = raw.trim();
     if (cleaned.isEmpty) {
-      return defaultBaseUrl();
+      return null;
     }
     while (cleaned.endsWith('/')) {
       cleaned = cleaned.substring(0, cleaned.length - 1);
@@ -85,9 +87,13 @@ class ServerConfig {
     }
     final parsed = Uri.tryParse(cleaned);
     if (parsed == null || (parsed.scheme != 'http' && parsed.scheme != 'https') || parsed.host.isEmpty) {
-      return defaultBaseUrl();
+      return null;
     }
     return parsed.toString().replaceFirst(RegExp(r'/+$'), '');
+  }
+
+  static String normalizeBaseUrl(String raw) {
+    return _normalizeUrlOrNull(raw) ?? defaultBaseUrl();
   }
 
   static Future<ServerConfig> load() async {

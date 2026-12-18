@@ -8,6 +8,7 @@ import logging
 import os
 import secrets
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -46,6 +47,9 @@ class SessionMessageQueueManager:
         self._queues: dict[str, _SessionQueueEntry] = {}
         self._session_locks: dict[str, asyncio.Lock] = {}
         self._persist_lock = asyncio.Lock()
+        self._write_thread_lock = threading.Lock()
+        self._persist_seq = 0
+        self._last_written_seq = 0
         self._wakeup = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._stopped = False
@@ -100,30 +104,39 @@ class SessionMessageQueueManager:
             }
         return serializable
 
-    def _write_snapshot_sync(self, serializable: dict[str, Any]) -> None:
-        self._store_path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(prefix=".agy_q_", dir=str(self._store_path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(serializable, handle, ensure_ascii=False, indent=2)
-                handle.write("\n")
-                handle.flush()
-            os.replace(tmp_name, self._store_path)
-            tmp_name = ""
-        finally:
-            if tmp_name and os.path.exists(tmp_name):
-                try:
-                    os.unlink(tmp_name)
-                except OSError:
-                    pass
+    def _write_snapshot_sync(self, serializable: dict[str, Any], seq: int | None = None) -> None:
+        with self._write_thread_lock:
+            if seq is not None and seq <= self._last_written_seq:
+                return
+            self._store_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_name = tempfile.mkstemp(prefix=".agy_q_", dir=str(self._store_path.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(serializable, handle, ensure_ascii=False, indent=2)
+                    handle.write("\n")
+                    handle.flush()
+                os.replace(tmp_name, self._store_path)
+                tmp_name = ""
+                if seq is not None:
+                    self._last_written_seq = seq
+            finally:
+                if tmp_name and os.path.exists(tmp_name):
+                    try:
+                        os.unlink(tmp_name)
+                    except OSError:
+                        pass
 
     def _persist_sync(self) -> None:
-        self._write_snapshot_sync(self._snapshot_serializable())
+        self._persist_seq += 1
+        seq = self._persist_seq
+        self._write_snapshot_sync(self._snapshot_serializable(), seq=seq)
 
     async def _persist(self) -> None:
         async with self._persist_lock:
+            self._persist_seq += 1
+            seq = self._persist_seq
             snapshot = self._snapshot_serializable()
-            await asyncio.to_thread(self._write_snapshot_sync, snapshot)
+            await asyncio.shield(asyncio.to_thread(self._write_snapshot_sync, snapshot, seq))
 
     def _has_active_work(self) -> bool:
         return any((not entry.paused and len(entry.items) > 0) for entry in self._queues.values())

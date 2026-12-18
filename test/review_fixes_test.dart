@@ -10,6 +10,7 @@ import 'package:agy_remote/core/config/session_cache_store.dart';
 import 'package:agy_remote/features/chat/message_card.dart';
 import 'package:agy_remote/features/hub/split_workspace_host.dart';
 import 'package:agy_remote/models/agent_message.dart';
+import 'package:agy_remote/models/host_node.dart';
 import 'package:agy_remote/models/session_item.dart';
 
 void main() {
@@ -144,5 +145,36 @@ void main() {
     expect(msg.media[1].displayName, 'voice.wav');
     final dumped = msg.toJson();
     expect((dumped['media'] as List).length, 2);
+  });
+
+  test('N-03 & P1-06: normalizeBaseUrl handles hostless input without recursion and SessionTreeData handles non-map projects', () {
+    expect(ServerConfig.normalizeBaseUrl('http://:8768'), ServerConfig.defaultBaseUrl());
+    expect(ServerConfig.normalizeBaseUrl(''), ServerConfig.defaultBaseUrl());
+    final tree = SessionTreeData.fromJson({
+      'projects': ['unexpected-list'],
+      'general_sessions': 'unexpected-string',
+      'running_session_ids': 'unexpected-string',
+    });
+    expect(tree.projects, isEmpty);
+    expect(tree.generalSessions, isEmpty);
+    expect(tree.runningSessionIds, isEmpty);
+  });
+
+  test('P0-04: SessionCacheStore captures immutable scopeKey across async gaps', () async {
+    SharedPreferences.setMockInitialValues({});
+    SessionCacheStore.setActiveScope(baseUrl: 'https://gw.example.com', userId: 'alice');
+    final saveFuture = SessionCacheStore.saveNodes([
+      const HostNode(id: 'n1', name: 'Node 1', isOnline: true),
+    ]);
+    // Immediately switch active user before async save completes
+    SessionCacheStore.setActiveScope(baseUrl: 'https://gw.example.com', userId: 'bob');
+    await saveFuture;
+
+    final aliceScope = SessionCacheStore.scopeKeyFor(baseUrl: 'https://gw.example.com', userId: 'alice');
+    final bobScope = SessionCacheStore.scopeKeyFor(baseUrl: 'https://gw.example.com', userId: 'bob');
+    final aliceSnap = await SessionCacheStore.loadSnapshot(scopeKey: aliceScope);
+    final bobSnap = await SessionCacheStore.loadSnapshot(scopeKey: bobScope);
+    expect(aliceSnap.nodes.length, 1);
+    expect(bobSnap.nodes, isEmpty);
   });
 }

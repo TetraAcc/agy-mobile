@@ -139,12 +139,13 @@ String inferModelBrand(String modelId, List<OfficialModelOption> catalog) {
   return 'other';
 }
 
-/// Concise model name for tight mobile/desktop composer pills
+/// Concise family/model codename for tight lists and composer pills
 /// (e.g. "Orchestrator (Neon)" -> "Neon", "Gemini 4 Carbon (High)" -> "Carbon",
 /// "Claude Opus 5.5 (Thinking)" -> "Opus 5.5").
-String formatCompactModelName(String modelId, List<OfficialModelOption> catalog) {
-  var name = formatModelDisplayName(modelId, catalog).trim();
+String formatCompactFamilyName(String rawName) {
+  var name = rawName.trim();
   if (name.isEmpty) return '';
+  if (name.toLowerCase() == 'orchestrator') return 'Orchestrator';
 
   // Unwrap "Orchestrator (Neon)" -> "Neon"
   final orchMatch = RegExp(r'^Orchestrator\s*\(([^)]+)\)$', caseSensitive: false).firstMatch(name);
@@ -191,6 +192,15 @@ String formatCompactModelName(String modelId, List<OfficialModelOption> catalog)
   }
 
   return name;
+}
+
+/// Concise model name for tight mobile/desktop composer pills
+/// (e.g. "Orchestrator (Neon)" -> "Neon", "Gemini 4 Carbon (High)" -> "Carbon",
+/// "Claude Opus 5.5 (Thinking)" -> "Opus 5.5").
+String formatCompactModelName(String modelId, List<OfficialModelOption> catalog) {
+  final display = formatModelDisplayName(modelId, catalog);
+  if (display.trim().isEmpty) return '';
+  return formatCompactFamilyName(display);
 }
 
 String formatModeShortLabel(String mode) {
