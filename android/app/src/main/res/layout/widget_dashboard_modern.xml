@@ -1412,12 +1412,12 @@
             android:id="@+id/session_row_0"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:background="@drawable/widget_bg_subcard"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="11dp" android:paddingEnd="11dp"
-            android:paddingTop="10dp" android:paddingBottom="10dp">
+            android:paddingTop="7dp" android:paddingBottom="7dp">
             <ImageView
                 android:id="@+id/session_dot_0"
                 android:layout_width="8dp"
@@ -1482,12 +1482,12 @@
             android:id="@+id/session_row_1"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:background="@drawable/widget_bg_subcard"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="11dp" android:paddingEnd="11dp"
-            android:paddingTop="10dp" android:paddingBottom="10dp">
+            android:paddingTop="7dp" android:paddingBottom="7dp">
             <ImageView
                 android:id="@+id/session_dot_1"
                 android:layout_width="8dp"
@@ -1552,12 +1552,12 @@
             android:id="@+id/session_row_2"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:background="@drawable/widget_bg_subcard"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="11dp" android:paddingEnd="11dp"
-            android:paddingTop="10dp" android:paddingBottom="10dp">
+            android:paddingTop="7dp" android:paddingBottom="7dp">
             <ImageView
                 android:id="@+id/session_dot_2"
                 android:layout_width="8dp"
@@ -1622,12 +1622,12 @@
             android:id="@+id/session_row_3"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:background="@drawable/widget_bg_subcard"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="11dp" android:paddingEnd="11dp"
-            android:paddingTop="10dp" android:paddingBottom="10dp">
+            android:paddingTop="7dp" android:paddingBottom="7dp">
             <ImageView
                 android:id="@+id/session_dot_3"
                 android:layout_width="8dp"
@@ -1692,12 +1692,12 @@
             android:id="@+id/session_row_4"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:background="@drawable/widget_bg_subcard"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="11dp" android:paddingEnd="11dp"
-            android:paddingTop="10dp" android:paddingBottom="10dp">
+            android:paddingTop="7dp" android:paddingBottom="7dp">
             <ImageView
                 android:id="@+id/session_dot_4"
                 android:layout_width="8dp"

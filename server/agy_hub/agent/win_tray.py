@@ -710,6 +710,8 @@ class Win32TrayHost:
         user32.DestroyWindow.restype = wintypes.BOOL
         user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, WPARAM, LPARAM]
         user32.PostMessageW.restype = wintypes.BOOL
+        user32.RegisterWindowMessageW.argtypes = [wintypes.LPCWSTR]
+        user32.RegisterWindowMessageW.restype = wintypes.UINT
         kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
         kernel32.GetModuleHandleW.restype = wintypes.HMODULE
         kernel32.GetCurrentThreadId.argtypes = []
@@ -726,6 +728,7 @@ class Win32TrayHost:
         NIN_SELECT = 0x0400
         NIN_KEYSELECT = 0x0401
         NIN_BALLOONUSERCLICK = 0x0405
+        WM_TASKBARCREATED = user32.RegisterWindowMessageW("TaskbarCreated")
 
         def _show_menu(hwnd: int) -> None:
             menu = user32.CreatePopupMenu()
@@ -775,6 +778,9 @@ class Win32TrayHost:
                     return 0
                 if msg == WM_COMMAND:
                     self.dispatch_command(wparam & 0xFFFF, hwnd=hwnd)
+                    return 0
+                if WM_TASKBARCREATED and msg == WM_TASKBARCREATED and self._nid is not None:
+                    shell32.Shell_NotifyIconW(0x00000000, ctypes.byref(self._nid))  # NIM_ADD
                     return 0
                 if msg == WM_DESTROY:
                     self._stop_event.set()

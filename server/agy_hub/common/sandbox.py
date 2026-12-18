@@ -8,6 +8,7 @@ import os
 import re
 import stat as stat_mod
 import tempfile
+import threading
 import urllib.parse
 from pathlib import Path
 
@@ -51,6 +52,18 @@ BINARY_EXTENSIONS: set[str] = {
 
 _HIDDEN_LIST_IGNORE = {".env.example", ".gitignore"}
 _SKIP_DIR_NAMES = {"node_modules", "build", ".dart_tool", "__pycache__", "venv", ".venv"}
+_WRITE_LOCKS_GUARD = threading.Lock()
+_WRITE_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _write_lock_for(path_obj: Path) -> threading.Lock:
+    key = os.path.normcase(str(path_obj.resolve()))
+    with _WRITE_LOCKS_GUARD:
+        lock = _WRITE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _WRITE_LOCKS[key] = lock
+        return lock
 
 
 class SandboxError(PermissionError):
@@ -410,62 +423,63 @@ class RootRegistry:
         if not target.exists() or not target.is_file():
             raise SandboxError("File does not exist", status_code=404)
 
-        stat_before = target.stat()
-        existing_bytes: bytes | None = None
-        if stat_before.st_size <= max_bytes * 2:
-            existing_bytes = target.read_bytes()
-            current_sha256 = hashlib.sha256(existing_bytes).hexdigest()
-            if expected_sha256:
-                if current_sha256 != expected_sha256:
+        with _write_lock_for(target):
+            stat_before = target.stat()
+            existing_bytes: bytes | None = None
+            if stat_before.st_size <= max_bytes * 2:
+                existing_bytes = target.read_bytes()
+                current_sha256 = hashlib.sha256(existing_bytes).hexdigest()
+                if expected_sha256:
+                    if current_sha256 != expected_sha256:
+                        raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
+                elif expected_mtime is not None and abs(stat_before.st_mtime - expected_mtime) > 0.05:
                     raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
-            elif expected_mtime is not None and abs(stat_before.st_mtime - expected_mtime) > 0.05:
-                raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
-            try:
-                existing_bytes.decode("utf-8", errors="strict")
-            except UnicodeDecodeError as exc:
-                raise SandboxError("Non-UTF-8 file cannot be safely overwritten as UTF-8", status_code=409) from exc
-        else:
-            if expected_sha256 is not None:
-                raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
-            if expected_mtime is not None and abs(stat_before.st_mtime - expected_mtime) > 0.05:
-                raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
-
-        use_bom = bom if bom is not None else (existing_bytes.startswith(b"\xef\xbb\xbf") if existing_bytes is not None else False)
-        use_crlf = (
-            (newline == "crlf")
-            if newline in ("lf", "crlf")
-            else (b"\r\n" in existing_bytes if existing_bytes is not None else False)
-        )
-        normalized_content = content.replace("\r\n", "\n")
-        if use_crlf:
-            normalized_content = normalized_content.replace("\n", "\r\n")
-        encoded = normalized_content.encode("utf-8")
-        if use_bom:
-            encoded = b"\xef\xbb\xbf" + encoded
-
-        if len(encoded) > max_bytes:
-            raise SandboxError(f"File content exceeds max allowed size ({max_bytes} bytes)", status_code=413)
-
-        tmp_path: str | None = None
-        try:
-            fd, tmp_path = tempfile.mkstemp(prefix=".agy_edit_", dir=str(target.parent))
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(encoded)
-                handle.flush()
-            try:
-                os.chmod(tmp_path, stat_mod.S_IMODE(stat_before.st_mode))
-            except OSError:
-                pass
-            os.replace(tmp_path, target)
-            tmp_path = None
-        finally:
-            if tmp_path and os.path.exists(tmp_path):
                 try:
-                    os.unlink(tmp_path)
+                    existing_bytes.decode("utf-8", errors="strict")
+                except UnicodeDecodeError as exc:
+                    raise SandboxError("Non-UTF-8 file cannot be safely overwritten as UTF-8", status_code=409) from exc
+            else:
+                if expected_sha256 is not None:
+                    raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
+                if expected_mtime is not None and abs(stat_before.st_mtime - expected_mtime) > 0.05:
+                    raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
+
+            use_bom = bom if bom is not None else (existing_bytes.startswith(b"\xef\xbb\xbf") if existing_bytes is not None else False)
+            use_crlf = (
+                (newline == "crlf")
+                if newline in ("lf", "crlf")
+                else (b"\r\n" in existing_bytes if existing_bytes is not None else False)
+            )
+            normalized_content = content.replace("\r\n", "\n")
+            if use_crlf:
+                normalized_content = normalized_content.replace("\n", "\r\n")
+            encoded = normalized_content.encode("utf-8")
+            if use_bom:
+                encoded = b"\xef\xbb\xbf" + encoded
+
+            if len(encoded) > max_bytes:
+                raise SandboxError(f"File content exceeds max allowed size ({max_bytes} bytes)", status_code=413)
+
+            tmp_path: str | None = None
+            try:
+                fd, tmp_path = tempfile.mkstemp(prefix=".agy_edit_", dir=str(target.parent))
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(encoded)
+                    handle.flush()
+                try:
+                    os.chmod(tmp_path, stat_mod.S_IMODE(stat_before.st_mode))
                 except OSError:
                     pass
+                os.replace(tmp_path, target)
+                tmp_path = None
+            finally:
+                if tmp_path and os.path.exists(tmp_path):
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
 
-        stat_after = target.stat()
+            stat_after = target.stat()
         total_lines = sum(1 for _ in io.StringIO(normalized_content))
         new_sha256 = hashlib.sha256(encoded).hexdigest()
         return WriteFileContentResponse(

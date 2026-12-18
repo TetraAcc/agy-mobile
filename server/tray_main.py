@@ -33,11 +33,11 @@ def _acquire_single_instance_mutex() -> object | None:
     import ctypes
     from ctypes import wintypes
 
-    kernel32 = ctypes.windll.kernel32
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
     kernel32.CreateMutexW.restype = wintypes.HANDLE
     handle = kernel32.CreateMutexW(None, False, r"Local\TetraSyncAgentTrayMutex")
-    err = kernel32.GetLastError()
+    err = ctypes.get_last_error()
     if not handle or err == 183:  # ERROR_ALREADY_EXISTS
         return None
     return handle
@@ -66,8 +66,11 @@ def main(argv: list[str] | None = None) -> int:
         return _run_self_test()
 
     _setup_logging()
+    logger = logging.getLogger("tetrasync.tray")
+    logger.info("TetraSyncAgent starting (pid=%s, v%s)", os.getpid(), __version__)
     mutex = _acquire_single_instance_mutex()
     if sys.platform == "win32" and mutex is None:
+        logger.info("Another TetraSyncAgent instance is already running; exiting")
         return 0
 
     from agy_hub.agent.win_tray import EmbeddedAgentRunner, Win32TrayHost
@@ -76,6 +79,9 @@ def main(argv: list[str] | None = None) -> int:
     host = Win32TrayHost(runner)
     try:
         return host.run()
+    except BaseException:
+        logger.exception("TetraSyncAgent fatal error")
+        return 1
     finally:
         runner.stop()
 

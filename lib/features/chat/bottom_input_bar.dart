@@ -495,9 +495,9 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                           : widget.selectedMode;
                                       final lang = Localizations.localeOf(context).languageCode;
                                       final turboMenuLabel = switch (lang) {
-                                        'zh' => '极速 (Turbo)',
-                                        'ja' => 'ターボ (Turbo)',
-                                        _ => 'Turbo',
+                                        'zh' => '极速 (Turbo · 自动执行命令)',
+                                        'ja' => 'ターボ (Turbo · コマンド自動実行)',
+                                        _ => 'Turbo (Auto-run commands)',
                                       };
                                       final accentColor = effectiveMode == 'turbo'
                                           ? AppColors.statusAmber(isDark)

@@ -80,9 +80,10 @@ class OfflineOutboxStore {
   }
 
   static Future<List<OfflineOutboxItem>> load({String? scopeKey}) async {
+    final capturedScope = (scopeKey ?? _activeScopeKey).trim();
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_keyFor(scopeKey));
+      final raw = prefs.getString(_keyFor(capturedScope));
       if (raw == null || raw.trim().isEmpty) return const [];
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const [];
@@ -96,25 +97,29 @@ class OfflineOutboxStore {
     }
   }
 
-  static Future<void> save(List<OfflineOutboxItem> items, {String? scopeKey}) async {
+  static Future<bool> save(List<OfflineOutboxItem> items, {String? scopeKey}) async {
+    final capturedScope = (scopeKey ?? _activeScopeKey).trim();
     try {
       final prefs = await SharedPreferences.getInstance();
-      final key = _keyFor(scopeKey);
+      final key = _keyFor(capturedScope);
       if (items.isEmpty) {
-        await prefs.remove(key);
+        return await prefs.remove(key);
       } else {
-        await prefs.setString(
+        return await prefs.setString(
           key,
           jsonEncode(items.map((e) => e.toJson()).toList()),
         );
       }
-    } catch (_) {}
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<void> clear({String? scopeKey, bool includeLegacy = true}) async {
+    final capturedScope = (scopeKey ?? _activeScopeKey).trim();
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_keyFor(scopeKey));
+      await prefs.remove(_keyFor(capturedScope));
       if (includeLegacy) {
         await prefs.remove(_prefKey);
       }

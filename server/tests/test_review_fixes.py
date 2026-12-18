@@ -246,3 +246,119 @@ def test_plan_waiting_elicitation_and_notify_user_detected_as_approval() -> None
         ),
     )
     assert payload["notifyUser"] == {"confirm": True}
+
+
+def test_n01_cancelled_persist_does_not_overwrite_newer_queue(tmp_path: Path) -> None:
+    brain_dir = tmp_path / "brain"
+    brain_dir.mkdir()
+    provider = MagicMock()
+    provider.brain_dir = brain_dir
+
+    async def _run() -> None:
+        qm = SessionMessageQueueManager(provider, poll_interval=0.05, cooldown_seconds=0.0)
+        qm._queues["s1"] = MagicMock(paused=False, last_error="", items=[])
+        qm._queues.clear()
+
+        await qm.enqueue("s1", "first")
+        orig_write = qm._write_snapshot_sync
+        entered_a = asyncio.Event()
+        release_a = asyncio.Event()
+
+        def _slow_write(serializable: dict, seq: int | None = None) -> None:
+            if seq == 2:
+                entered_a.set()
+                import time
+                deadline = time.monotonic() + 2.0
+                while not release_a.is_set() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+            orig_write(serializable, seq=seq)
+
+        # Simulate enqueue A (seq=2) cancelled while thread writes, then enqueue B (seq=3) succeeds, then A finishes
+        qm._write_snapshot_sync = _slow_write  # type: ignore[method-assign]
+        t_a = asyncio.create_task(qm.enqueue("s1", "A"))
+        await asyncio.sleep(0.02)
+        t_a.cancel()
+        try:
+            await t_a
+        except asyncio.CancelledError:
+            pass
+
+        release_a.set()
+        await qm.enqueue("s1", "B")
+        qm2 = SessionMessageQueueManager(provider, poll_interval=0.05, cooldown_seconds=0.0)
+        contents = [i.content for i in qm2.get_queue("s1").items]
+        assert "B" in contents
+
+    asyncio.run(_run())
+
+
+def test_n02_plan_session_never_falls_back_to_unconstrained_create(tmp_path: Path) -> None:
+    from agy_hub.agent.config import AgentConfig
+    from agy_hub.agent.providers.windows import WindowsEngineProvider
+    from agy_hub.common.sandbox import RootRegistry
+
+    cfg = AgentConfig(node_id="win", platform="windows", internal_secret="s" * 32)
+    provider = WindowsEngineProvider(cfg, RootRegistry())
+    called_conv_rpc = False
+
+    async def _fake_rpc(method: str, payload: dict, timeout: float = 8.0) -> dict:
+        if method == "StartCascade":
+            return {"cascadeId": "11111111-1111-4111-8111-111111111111"}
+        raise AssertionError(f"Unexpected RPC {method}")
+
+    async def _fake_send(*args, **kwargs):
+        return ActionAckResponse(ok=False, session_id="11111111-1111-4111-8111-111111111111", message="rejected")
+
+    async def _fake_conv_rpc(*args, **kwargs):
+        nonlocal called_conv_rpc
+        called_conv_rpc = True
+        return {"conversationId": "22222222-2222-4222-8222-222222222222"}
+
+    provider._rpc_post = _fake_rpc  # type: ignore[method-assign]
+    provider.send_message = _fake_send  # type: ignore[method-assign]
+    provider._conversation_rpc_post = _fake_conv_rpc  # type: ignore[method-assign]
+
+    res = asyncio.run(provider.create_session("plan something", mode="plan"))
+    assert res.ok is False
+    assert called_conv_rpc is False
+
+
+def test_n06_server_init_preserves_pairing_when_agent_recreated(tmp_path: Path) -> None:
+    import server as server_cli
+
+    gw_cfg = tmp_path / "gateway_config.json"
+    ag_cfg = tmp_path / "agent_config.json"
+    assert server_cli.main(["init", "--gateway-config", str(gw_cfg), "--agent-config", str(ag_cfg)]) == 0
+    ag_cfg.unlink()
+    assert server_cli.main(["init", "--gateway-config", str(gw_cfg), "--agent-config", str(ag_cfg)]) == 0
+    gw_data = json.loads(gw_cfg.read_text(encoding="utf-8"))
+    ag_data = json.loads(ag_cfg.read_text(encoding="utf-8"))
+    assert gw_data["internal_secret"] == ag_data["internal_secret"]
+    assert gw_data["host"] == "127.0.0.1"
+
+
+def test_p0_02_concurrent_same_sha256_writes_serialized(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    target = ws / "doc.txt"
+    target.write_text("v0\n", encoding="utf-8")
+    reg = RootRegistry()
+    reg.register_root("ws", ws, readonly=False)
+    sha0 = reg.read_text_file("ws", "doc.txt").sha256
+
+    def _try_write(body: str) -> bool:
+        try:
+            reg.write_text_file("ws", "doc.txt", body, expected_sha256=sha0)
+            return True
+        except Exception as exc:
+            assert getattr(exc, "status_code", None) == 409
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        r1 = pool.submit(_try_write, "v1\n")
+        r2 = pool.submit(_try_write, "v2\n")
+        results = [r1.result(), r2.result()]
+    assert results.count(True) == 1
+    assert results.count(False) == 1

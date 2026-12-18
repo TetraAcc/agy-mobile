@@ -394,10 +394,17 @@ object TetraWidgetBitmapRenderer {
         @ColorRes dotColorRes: Int,
         widthDp: Float,
         compact: Boolean = false,
+        dense: Boolean = false,
     ): Bitmap {
         val w = max(dp(context, widthDp).roundToInt(), 120)
-        val titlePaint = newTextPaint(context, if (compact) 13.5f else 14.5f, R.color.widget_text_primary, bold = true)
-        val sumPaint = newTextPaint(context, if (compact) 11.5f else 12f, R.color.widget_text_tertiary)
+        val titleSize = when {
+            compact -> 13f
+            dense -> 13.5f
+            else -> 14.5f
+        }
+        val sumSize = if (compact || dense) 11f else 12f
+        val titlePaint = newTextPaint(context, titleSize, R.color.widget_text_primary, bold = true)
+        val sumPaint = newTextPaint(context, sumSize, R.color.widget_text_tertiary)
         val pillTextPaint = newTextPaint(context, 11f, R.color.widget_text_secondary)
         val arrowPaint = newTextPaint(context, 15f, R.color.widget_text_tertiary, bold = true)
 
@@ -429,8 +436,8 @@ object TetraWidgetBitmapRenderer {
             .setIncludePad(false)
             .build()
 
-        val rowGap = dp(context, 2f)
-        val minH = if (compact) 30f else 34f
+        val rowGap = dp(context, if (compact || dense) 1.5f else 2f)
+        val minH = if (compact || dense) 28f else 34f
         val totalH = max((titleLayout.height + rowGap + sumLayout.height + dp(context, 2f)).roundToInt(), dp(context, minH).roundToInt())
         val bmp = createScaledBitmap(w, totalH, renderScale(context))
         val canvas = Canvas(bmp)
