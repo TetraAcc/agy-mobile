@@ -978,7 +978,7 @@ class HubController extends Notifier<HubState> {
       }
       final title = state.activeSessionTitle.trim().isNotEmpty
           ? state.activeSessionTitle.trim()
-          : 'TetraSync 任务运行中';
+          : 'AGY Remote 任务运行中';
       final focus = state.activeFocusText.trim();
       final body = focus.isNotEmpty ? focus : 'Agent 正在执行指令...';
       if (title == _lastNotifiedRunningTitle && body == _lastNotifiedRunningBody) {

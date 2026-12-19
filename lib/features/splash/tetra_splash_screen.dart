@@ -146,7 +146,7 @@ class _TetraSplashScreenState extends State<TetraSplashScreen>
                 ),
                 const SizedBox(width: 9),
                 Text(
-                  'TetraSync',
+                  'AGY Remote',
                   style: TextStyle(
                     fontSize: 19,
                     fontWeight: FontWeight.w600,

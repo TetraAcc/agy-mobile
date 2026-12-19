@@ -1291,7 +1291,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'TetraSync',
+                context.l10n.appTitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(

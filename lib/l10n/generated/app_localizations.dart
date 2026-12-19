@@ -103,7 +103,7 @@ abstract class AppLocalizations {
   /// No description provided for @appTitle.
   ///
   /// In zh, this message translates to:
-  /// **'TetraSync'**
+  /// **'AGY Remote'**
   String get appTitle;
 
   /// No description provided for @zoomBadge.
