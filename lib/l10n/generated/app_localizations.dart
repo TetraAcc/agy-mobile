@@ -8331,6 +8331,168 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'随机生成'**
   String get onboardingAccountGenPass;
+
+  /// No description provided for @onboardingBootstrapLockedTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'初始管理员已创建'**
+  String get onboardingBootstrapLockedTitle;
+
+  /// No description provided for @onboardingBootstrapLockedDesc.
+  ///
+  /// In zh, this message translates to:
+  /// **'网关已完成初始化，无法再通过新手引导创建管理员账号。如需新增账号，请使用管理员账号登录后前往「设置 → 节点与电源 → 用户管理」。'**
+  String get onboardingBootstrapLockedDesc;
+
+  /// No description provided for @onboardingBootstrapSubmitBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'创建初始管理员并登录'**
+  String get onboardingBootstrapSubmitBtn;
+
+  /// No description provided for @loginBootstrapBannerBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'首次部署？创建初始管理员账号'**
+  String get loginBootstrapBannerBtn;
+
+  /// No description provided for @settingsRenameNodeTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'修改节点名称'**
+  String get settingsRenameNodeTitle;
+
+  /// No description provided for @settingsRenameNodeLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'节点名称'**
+  String get settingsRenameNodeLabel;
+
+  /// No description provided for @settingsRenameNodeEmptyErr.
+  ///
+  /// In zh, this message translates to:
+  /// **'节点名称不能为空'**
+  String get settingsRenameNodeEmptyErr;
+
+  /// No description provided for @settingsRenameNodeErr.
+  ///
+  /// In zh, this message translates to:
+  /// **'修改节点名称失败：{error}'**
+  String settingsRenameNodeErr(String error);
+
+  /// No description provided for @settingsRenameNodeDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'节点名称已更新'**
+  String get settingsRenameNodeDone;
+
+  /// No description provided for @settingsEditProfileBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'编辑账号'**
+  String get settingsEditProfileBtn;
+
+  /// No description provided for @settingsEditProfileTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'编辑当前账号'**
+  String get settingsEditProfileTitle;
+
+  /// No description provided for @settingsEditProfileEmptyErr.
+  ///
+  /// In zh, this message translates to:
+  /// **'用户名不能为空'**
+  String get settingsEditProfileEmptyErr;
+
+  /// No description provided for @settingsEditProfileErr.
+  ///
+  /// In zh, this message translates to:
+  /// **'更新账号失败：{error}'**
+  String settingsEditProfileErr(String error);
+
+  /// No description provided for @settingsEditProfileDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号信息已更新'**
+  String get settingsEditProfileDone;
+
+  /// No description provided for @settingsChangePassBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'修改密码'**
+  String get settingsChangePassBtn;
+
+  /// No description provided for @settingsChangePassTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'修改当前账号密码'**
+  String get settingsChangePassTitle;
+
+  /// No description provided for @settingsCurrentPassLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前密码'**
+  String get settingsCurrentPassLabel;
+
+  /// No description provided for @settingsNewPassLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'新密码（至少 8 位）'**
+  String get settingsNewPassLabel;
+
+  /// No description provided for @settingsConfirmPassLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认新密码'**
+  String get settingsConfirmPassLabel;
+
+  /// No description provided for @settingsPassMinLenErr.
+  ///
+  /// In zh, this message translates to:
+  /// **'密码长度至少需要 8 位'**
+  String get settingsPassMinLenErr;
+
+  /// No description provided for @settingsPassMismatchErr.
+  ///
+  /// In zh, this message translates to:
+  /// **'两次输入的新密码不一致'**
+  String get settingsPassMismatchErr;
+
+  /// No description provided for @settingsChangePassErr.
+  ///
+  /// In zh, this message translates to:
+  /// **'修改密码失败：{error}'**
+  String settingsChangePassErr(String error);
+
+  /// No description provided for @settingsChangePassDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'密码已修改，其他设备会话已退出'**
+  String get settingsChangePassDone;
+
+  /// No description provided for @settingsResetPassBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'重置密码'**
+  String get settingsResetPassBtn;
+
+  /// No description provided for @settingsResetPassTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'重置 {username} 的密码'**
+  String settingsResetPassTitle(String username);
+
+  /// No description provided for @settingsResetPassErr.
+  ///
+  /// In zh, this message translates to:
+  /// **'重置密码失败：{error}'**
+  String settingsResetPassErr(String error);
+
+  /// No description provided for @settingsResetPassDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已重置 {username} 的密码'**
+  String settingsResetPassDone(String username);
 }
 
 class _AppLocalizationsDelegate

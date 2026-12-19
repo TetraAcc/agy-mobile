@@ -273,6 +273,42 @@ class AuthController extends Notifier<AuthState> {
     }
   }
 
+  Future<String?> bootstrapInitialAdmin({
+    required String username,
+    required String password,
+    String displayName = '',
+  }) async {
+    final cleanUser = username.trim().toLowerCase();
+    if (cleanUser.isEmpty || password.length < 8) {
+      return '请输入账号且密码至少 8 位';
+    }
+    try {
+      final res = await _api.bootstrapInitialAdmin(
+        username: cleanUser,
+        password: password,
+        displayName: displayName.trim(),
+        deviceInfo: kIsWeb ? 'flutter-web' : 'flutter-native',
+      );
+      await _cacheUserProfile(res.user);
+      state = state.copyWith(
+        status: AuthStatus.authenticated,
+        user: res.user,
+        isLoading: false,
+        errorMessage: '',
+      );
+      return null;
+    } on ApiException catch (e) {
+      return e.message.isNotEmpty ? e.message : '初始化管理员失败 (${e.statusCode})';
+    } catch (_) {
+      return '无法连接服务器，请检查地址与网络';
+    }
+  }
+
+  Future<void> updateCurrentUserProfile(UserProfile updated) async {
+    await _cacheUserProfile(updated);
+    state = state.copyWith(user: updated);
+  }
+
   Future<void> logout() async {
     final baseUrl = state.serverConfig.baseUrl;
     final userId = state.user != null ? '${state.user!.id}' : '';

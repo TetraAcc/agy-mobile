@@ -179,4 +179,90 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(OnboardingWizardDialog), findsOneWidget);
   });
+
+  testWidgets('OnboardingWizardDialog hides admin creation when allowAdminBootstrap is false',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('zh'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (ctx) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => showOnboardingWizardDialog(
+                  ctx,
+                  allowAdminBootstrap: false,
+                  initialStep: 2,
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('onboarding_bootstrap_locked_notice')), findsOneWidget);
+    expect(find.byKey(const ValueKey('onboarding_account_user_field')), findsNothing);
+    expect(find.byKey(const ValueKey('onboarding_bootstrap_submit_btn')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('onboarding_next_btn')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('--role admin'), findsNothing);
+  });
+
+  testWidgets('OnboardingWizardDialog triggers onBootstrapAdmin when allowAdminBootstrap is true',
+      (tester) async {
+    String? createdUser;
+    String? createdPass;
+    String? createdDisplay;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('zh'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (ctx) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => showOnboardingWizardDialog(
+                  ctx,
+                  allowAdminBootstrap: true,
+                  initialStep: 2,
+                  onBootstrapAdmin: ({
+                    required String username,
+                    required String password,
+                    String displayName = '',
+                  }) async {
+                    createdUser = username;
+                    createdPass = password;
+                    createdDisplay = displayName;
+                    return null;
+                  },
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const ValueKey('onboarding_account_user_field')), 'owner');
+    await tester.enterText(find.byKey(const ValueKey('onboarding_account_display_field')), 'Owner');
+    await tester.enterText(find.byKey(const ValueKey('onboarding_account_pass_field')), 'StrongPass123!');
+    await tester.tap(find.byKey(const ValueKey('onboarding_bootstrap_submit_btn')));
+    await tester.pumpAndSettle();
+
+    expect(createdUser, 'owner');
+    expect(createdPass, 'StrongPass123!');
+    expect(createdDisplay, 'Owner');
+    expect(find.byType(OnboardingWizardDialog), findsNothing);
+  });
 }

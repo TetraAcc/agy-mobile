@@ -4638,4 +4638,98 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get onboardingAccountGenPass => '自動生成';
+
+  @override
+  String get onboardingBootstrapLockedTitle => '初期管理者は作成済みです';
+
+  @override
+  String get onboardingBootstrapLockedDesc =>
+      'ゲートウェイは初期化済みのため、セットアップガイドからの管理者作成は無効です。アカウント追加は管理者でログイン後、「設定 → ノードと電源 → ユーザー管理」で行ってください。';
+
+  @override
+  String get onboardingBootstrapSubmitBtn => '初期管理者を作成してログイン';
+
+  @override
+  String get loginBootstrapBannerBtn => '初回セットアップ：初期管理者アカウントを作成';
+
+  @override
+  String get settingsRenameNodeTitle => 'ノード名を変更';
+
+  @override
+  String get settingsRenameNodeLabel => 'ノード名';
+
+  @override
+  String get settingsRenameNodeEmptyErr => 'ノード名を入力してください';
+
+  @override
+  String settingsRenameNodeErr(String error) {
+    return 'ノード名の変更に失敗しました：$error';
+  }
+
+  @override
+  String get settingsRenameNodeDone => 'ノード名を更新しました';
+
+  @override
+  String get settingsEditProfileBtn => 'アカウント編集';
+
+  @override
+  String get settingsEditProfileTitle => 'アカウント情報を編集';
+
+  @override
+  String get settingsEditProfileEmptyErr => 'ユーザー名を入力してください';
+
+  @override
+  String settingsEditProfileErr(String error) {
+    return 'アカウント更新に失敗しました：$error';
+  }
+
+  @override
+  String get settingsEditProfileDone => 'アカウント情報を更新しました';
+
+  @override
+  String get settingsChangePassBtn => 'パスワード変更';
+
+  @override
+  String get settingsChangePassTitle => 'パスワードを変更';
+
+  @override
+  String get settingsCurrentPassLabel => '現在のパスワード';
+
+  @override
+  String get settingsNewPassLabel => '新しいパスワード（8文字以上）';
+
+  @override
+  String get settingsConfirmPassLabel => '新しいパスワード（確認）';
+
+  @override
+  String get settingsPassMinLenErr => 'パスワードは8文字以上にしてください';
+
+  @override
+  String get settingsPassMismatchErr => '新しいパスワードが一致しません';
+
+  @override
+  String settingsChangePassErr(String error) {
+    return 'パスワード変更に失敗しました：$error';
+  }
+
+  @override
+  String get settingsChangePassDone => 'パスワードを更新しました（他のセッションは無効化）';
+
+  @override
+  String get settingsResetPassBtn => 'パスワード再設定';
+
+  @override
+  String settingsResetPassTitle(String username) {
+    return '$username のパスワードを再設定';
+  }
+
+  @override
+  String settingsResetPassErr(String error) {
+    return 'パスワード再設定に失敗しました：$error';
+  }
+
+  @override
+  String settingsResetPassDone(String username) {
+    return '$username のパスワードを再設定しました';
+  }
 }

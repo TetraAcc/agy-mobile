@@ -27,7 +27,11 @@ from agy_hub.common.schemas import (
     AdminNodeUpsertRequest,
     AdminPairCodeCreateRequest,
     AdminPairCodeResponse,
+    AdminResetPasswordRequest,
     AppReleaseResponse,
+    BootstrapAdminRequest,
+    BootstrapStatusResponse,
+    ChangeMyPasswordRequest,
     DownloadTicketRequest,
     DownloadTicketResponse,
     LoginRequest,
@@ -37,8 +41,10 @@ from agy_hub.common.schemas import (
     NodePairBootstrapResponse,
     NodePairRedeemRequest,
     NodePowerStatusResponse,
+    NodeRenameRequest,
     NodesResponse,
     RefreshRequest,
+    UpdateMyProfileRequest,
     UserCreateRequest,
     UserPermissionGrant,
     UserPermissionsUpdateRequest,
@@ -46,7 +52,7 @@ from agy_hub.common.schemas import (
     WidgetSummaryRequest,
     WidgetSummaryResponse,
 )
-from agy_hub.common.security import issue_file_ticket, sign_internal_request, verify_file_ticket
+from agy_hub.common.security import issue_file_ticket, sign_internal_request, verify_file_ticket, verify_password
 from agy_hub.gateway.auth import REFRESH_COOKIE_NAME, AuthService
 from agy_hub.gateway.widget import build_widget_summary
 from agy_hub.gateway.config import (
@@ -407,6 +413,38 @@ def create_gateway_app(
     ) -> Response:
         return await _redirect_github_asset("win", asset_id, exp, sig)
 
+    @app.get("/api/v2/auth/bootstrap/status", response_model=BootstrapStatusResponse)
+    async def bootstrap_status() -> BootstrapStatusResponse:
+        count = await asyncio.to_thread(hub_db.count_users)
+        return BootstrapStatusResponse(needs_bootstrap=(count == 0))
+
+    @app.post("/api/v2/auth/bootstrap", response_model=LoginResponse, status_code=status.HTTP_201_CREATED)
+    async def bootstrap_initial_admin(
+        payload: BootstrapAdminRequest,
+        request: Request,
+        response: Response,
+    ) -> LoginResponse:
+        node_ids = list(config.nodes.keys())
+        grants = [UserPermissionGrant(node_id=nid, can_write=True, can_delete=True) for nid in node_ids]
+        default_node = node_ids[0] if node_ids else ""
+        profile = await asyncio.to_thread(
+            hub_db.bootstrap_initial_admin,
+            username=payload.username,
+            password=payload.password,
+            display_name=payload.display_name,
+            default_node=default_node,
+            grants=grants,
+        )
+        if profile is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Initial administrator already exists; onboarding bootstrap is disabled",
+            )
+        device_info = payload.device_info or request.headers.get("user-agent", "")
+        tokens = await asyncio.to_thread(auth_service.issue_tokens_for_profile, profile, device_info)
+        auth_service.set_auth_cookies(response, tokens)
+        return LoginResponse(ok=True, user=profile, tokens=tokens)
+
     @app.post("/api/v2/auth/login", response_model=LoginResponse)
     async def login(payload: LoginRequest, request: Request, response: Response) -> LoginResponse:
         client_ip = _resolve_client_ip(request)
@@ -441,6 +479,96 @@ def create_gateway_app(
     @app.get("/api/v2/auth/me", response_model=UserProfile)
     async def me(user: UserProfile = Depends(get_current_user)) -> UserProfile:
         return user
+
+    @app.patch("/api/v2/auth/me/profile", response_model=UserProfile)
+    async def update_my_profile(
+        payload: UpdateMyProfileRequest,
+        user: UserProfile = Depends(get_current_user),
+    ) -> UserProfile:
+        if payload.username is None and payload.display_name is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Provide username or display_name to update",
+            )
+        try:
+            updated = await asyncio.to_thread(
+                hub_db.update_user_profile,
+                user.id,
+                username=payload.username,
+                display_name=payload.display_name,
+            )
+        except ValueError as exc:
+            msg = str(exc)
+            code = status.HTTP_409_CONFLICT if "exists" in msg.lower() else status.HTTP_400_BAD_REQUEST
+            raise HTTPException(status_code=code, detail=msg) from exc
+        if updated is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        return updated
+
+    @app.post("/api/v2/auth/me/password", response_model=LoginResponse)
+    async def change_my_password(
+        payload: ChangeMyPasswordRequest,
+        request: Request,
+        response: Response,
+        user: UserProfile = Depends(get_current_user),
+    ) -> LoginResponse:
+        record = await asyncio.to_thread(hub_db.get_user_record_by_id, user.id)
+        if not record:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        if not verify_password(payload.current_password, record["password_hash"]):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
+        ok = await asyncio.to_thread(hub_db.update_password_by_id, user.id, payload.new_password)
+        if not ok:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        profile: UserProfile = record["profile"]
+        if payload.revoke_other_sessions:
+            await asyncio.to_thread(hub_db.revoke_all_user_sessions, profile.username)
+        device_info = payload.device_info or request.headers.get("user-agent", "")
+        tokens = await asyncio.to_thread(auth_service.issue_tokens_for_profile, profile, device_info)
+        auth_service.set_auth_cookies(response, tokens)
+        return LoginResponse(ok=True, user=profile, tokens=tokens)
+
+    @app.patch("/api/v2/nodes/{node_id}/name", response_model=AdminNodeMutateResponse)
+    async def rename_node(
+        node_id: str,
+        payload: NodeRenameRequest,
+        user: UserProfile = Depends(get_current_user),
+    ) -> AdminNodeMutateResponse:
+        clean_id = node_id.strip()
+        existing = config.nodes.get(clean_id)
+        if existing is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
+        grant = user.node_permissions.get(clean_id)
+        is_admin = user.role == "admin"
+        if not is_admin and (grant is None or not grant.can_write):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Write permission required to rename node '{clean_id}'",
+            )
+        new_name = payload.name.strip()
+        if not new_name:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Node name must not be empty")
+        node_cfg = NodeConfig(
+            name=new_name,
+            base_url=existing.base_url,
+            is_local=existing.is_local,
+            health_timeout_seconds=existing.health_timeout_seconds,
+        )
+        config.nodes[clean_id] = node_cfg
+        registry.upsert_node(clean_id, node_cfg)
+        persisted = persist_gateway_nodes(config)
+        node_status = registry.get_node_status(
+            clean_id,
+            can_write=True if is_admin else bool(grant and grant.can_write),
+            can_delete=True if is_admin else bool(grant and grant.can_delete),
+        )
+        return AdminNodeMutateResponse(
+            ok=True,
+            node_id=clean_id,
+            persisted=persisted,
+            node=node_status,
+            message="节点名称已更新",
+        )
 
     @app.get("/api/v2/nodes", response_model=NodesResponse)
     async def list_nodes(
@@ -892,6 +1020,22 @@ def create_gateway_app(
         if not hub_db.get_user_profile_by_username(username):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
         count = hub_db.revoke_all_user_sessions(username)
+        return {"ok": True, "revoked_count": count}
+
+    @app.post("/api/v2/admin/users/{username}/password")
+    async def admin_reset_user_password(
+        username: str,
+        payload: AdminResetPasswordRequest,
+        _admin: UserProfile = Depends(require_admin),
+    ) -> dict[str, Any]:
+        if not await asyncio.to_thread(hub_db.get_user_profile_by_username, username):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        ok = await asyncio.to_thread(hub_db.update_password, username, payload.password)
+        if not ok:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        count = 0
+        if payload.revoke_sessions:
+            count = await asyncio.to_thread(hub_db.revoke_all_user_sessions, username)
         return {"ok": True, "revoked_count": count}
 
     @app.post("/api/v2/nodes/{node_id}/files/ticket", response_model=DownloadTicketResponse)

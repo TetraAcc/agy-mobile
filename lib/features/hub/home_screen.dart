@@ -816,6 +816,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             final hasNode = _pickWinCliTargetNode(hubState) != null;
             await showOnboardingWizardDialog(
               context,
+              allowAdminBootstrap: false,
               onLaunchCliInstallSession: hasNode ? _launchWinCliInstallSession : null,
             );
           }
@@ -5352,7 +5353,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                               label: Text(context.l10n.hubNoNodesPairBtn),
                                             ),
                                             OutlinedButton.icon(
-                                              onPressed: () => showOnboardingWizardDialog(context),
+                                              onPressed: () => showOnboardingWizardDialog(
+                                                context,
+                                                allowAdminBootstrap: false,
+                                              ),
                                               icon: const Icon(Icons.explore_outlined, size: 16),
                                               label: Text(context.l10n.onboardingSettingsAction),
                                             ),

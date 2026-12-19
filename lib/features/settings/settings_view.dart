@@ -786,6 +786,263 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     }
   }
 
+  Future<void> _showRenameNodeDialog(HostNode node) async {
+    final nameCtrl = TextEditingController(text: node.name);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(ctx.l10n.settingsRenameNodeTitle),
+        content: TextField(
+          key: const ValueKey('node_rename_input'),
+          controller: nameCtrl,
+          autofocus: true,
+          maxLength: 64,
+          decoration: InputDecoration(
+            labelText: ctx.l10n.settingsRenameNodeLabel,
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(ctx.l10n.commonCancel)),
+          FilledButton(
+            key: const ValueKey('node_rename_save_btn'),
+            onPressed: () async {
+              final next = nameCtrl.text.trim();
+              if (next.isEmpty) {
+                AppTopToast.show(ctx, ctx.l10n.settingsRenameNodeEmptyErr, isError: true);
+                return;
+              }
+              try {
+                await ref.read(apiClientProvider).renameNode(nodeId: node.id, name: next);
+                if (ctx.mounted) Navigator.of(ctx).pop(true);
+              } catch (e) {
+                if (ctx.mounted) {
+                  AppTopToast.show(ctx, ctx.l10n.settingsRenameNodeErr('$e'), isError: true);
+                }
+              }
+            },
+            child: Text(ctx.l10n.commonSave),
+          ),
+        ],
+      ),
+    );
+    nameCtrl.dispose();
+    if (saved == true && mounted) {
+      AppTopToast.show(context, context.l10n.settingsRenameNodeDone);
+      await _loadAdminNodes();
+      await ref.read(hubControllerProvider.notifier).refreshNodes();
+    }
+  }
+
+  Future<void> _showEditProfileDialog(UserProfile currentUser) async {
+    final userCtrl = TextEditingController(text: currentUser.username);
+    final displayCtrl = TextEditingController(text: currentUser.displayName);
+    final updated = await showDialog<UserProfile>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(ctx.l10n.settingsEditProfileTitle),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              key: const ValueKey('profile_username_input'),
+              controller: userCtrl,
+              decoration: InputDecoration(
+                labelText: ctx.l10n.settingsCreateUserUsername,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const ValueKey('profile_display_input'),
+              controller: displayCtrl,
+              decoration: InputDecoration(
+                labelText: ctx.l10n.settingsCreateUserDisplay,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(ctx.l10n.commonCancel)),
+          FilledButton(
+            key: const ValueKey('profile_save_btn'),
+            onPressed: () async {
+              final nextUser = userCtrl.text.trim();
+              final nextDisplay = displayCtrl.text.trim();
+              if (nextUser.isEmpty) {
+                AppTopToast.show(ctx, ctx.l10n.settingsEditProfileEmptyErr, isError: true);
+                return;
+              }
+              try {
+                final res = await ref.read(apiClientProvider).updateMyProfile(
+                      username: nextUser,
+                      displayName: nextDisplay.isEmpty ? nextUser : nextDisplay,
+                    );
+                if (ctx.mounted) Navigator.of(ctx).pop(res);
+              } catch (e) {
+                if (ctx.mounted) {
+                  AppTopToast.show(ctx, ctx.l10n.settingsEditProfileErr('$e'), isError: true);
+                }
+              }
+            },
+            child: Text(ctx.l10n.commonSave),
+          ),
+        ],
+      ),
+    );
+    userCtrl.dispose();
+    displayCtrl.dispose();
+    if (updated != null && mounted) {
+      await ref.read(authControllerProvider.notifier).updateCurrentUserProfile(updated);
+      if (mounted) {
+        AppTopToast.show(context, context.l10n.settingsEditProfileDone);
+      }
+    }
+  }
+
+  Future<void> _showChangePasswordDialog() async {
+    final curCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    var obscure = true;
+    final res = await showDialog<LoginResult>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(ctx.l10n.settingsChangePassTitle),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                key: const ValueKey('pwd_current_input'),
+                controller: curCtrl,
+                obscureText: obscure,
+                decoration: InputDecoration(
+                  labelText: ctx.l10n.settingsCurrentPassLabel,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const ValueKey('pwd_new_input'),
+                controller: newCtrl,
+                obscureText: obscure,
+                decoration: InputDecoration(
+                  labelText: ctx.l10n.settingsNewPassLabel,
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: Icon(obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
+                    onPressed: () => setDialogState(() => obscure = !obscure),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const ValueKey('pwd_confirm_input'),
+                controller: confirmCtrl,
+                obscureText: obscure,
+                decoration: InputDecoration(
+                  labelText: ctx.l10n.settingsConfirmPassLabel,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(ctx.l10n.commonCancel)),
+            FilledButton(
+              key: const ValueKey('pwd_save_btn'),
+              onPressed: () async {
+                final cur = curCtrl.text;
+                final next = newCtrl.text;
+                final confirm = confirmCtrl.text;
+                if (cur.isEmpty || next.length < 8) {
+                  AppTopToast.show(ctx, ctx.l10n.settingsPassMinLenErr, isError: true);
+                  return;
+                }
+                if (next != confirm) {
+                  AppTopToast.show(ctx, ctx.l10n.settingsPassMismatchErr, isError: true);
+                  return;
+                }
+                try {
+                  final loginRes = await ref.read(apiClientProvider).changeMyPassword(
+                        currentPassword: cur,
+                        newPassword: next,
+                        deviceInfo: kIsWeb ? 'flutter-web' : 'flutter-native',
+                      );
+                  if (ctx.mounted) Navigator.of(ctx).pop(loginRes);
+                } catch (e) {
+                  if (ctx.mounted) {
+                    AppTopToast.show(ctx, ctx.l10n.settingsChangePassErr('$e'), isError: true);
+                  }
+                }
+              },
+              child: Text(ctx.l10n.commonSave),
+            ),
+          ],
+        ),
+      ),
+    );
+    curCtrl.dispose();
+    newCtrl.dispose();
+    confirmCtrl.dispose();
+    if (res != null && mounted) {
+      await ref.read(authControllerProvider.notifier).updateCurrentUserProfile(res.user);
+      if (mounted) {
+        AppTopToast.show(context, context.l10n.settingsChangePassDone);
+      }
+    }
+  }
+
+  Future<void> _showResetUserPasswordDialog(String username) async {
+    final pwdCtrl = TextEditingController();
+    final done = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(ctx.l10n.settingsResetPassTitle(username)),
+        content: TextField(
+          key: const ValueKey('admin_reset_pwd_input'),
+          controller: pwdCtrl,
+          obscureText: true,
+          decoration: InputDecoration(
+            labelText: ctx.l10n.settingsNewPassLabel,
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(ctx.l10n.commonCancel)),
+          FilledButton(
+            key: const ValueKey('admin_reset_pwd_save_btn'),
+            onPressed: () async {
+              final next = pwdCtrl.text;
+              if (next.length < 8) {
+                AppTopToast.show(ctx, ctx.l10n.settingsPassMinLenErr, isError: true);
+                return;
+              }
+              try {
+                await ref.read(apiClientProvider).resetAdminUserPassword(
+                      username: username,
+                      password: next,
+                    );
+                if (ctx.mounted) Navigator.of(ctx).pop(true);
+              } catch (e) {
+                if (ctx.mounted) {
+                  AppTopToast.show(ctx, ctx.l10n.settingsResetPassErr('$e'), isError: true);
+                }
+              }
+            },
+            child: Text(ctx.l10n.commonSave),
+          ),
+        ],
+      ),
+    );
+    pwdCtrl.dispose();
+    if (done == true && mounted) {
+      AppTopToast.show(context, context.l10n.settingsResetPassDone(username));
+    }
+  }
+
   Future<void> _checkNodeUpdate(HostNode node) async {
     if (_checkingNodeIds.contains(node.id) || _updatingNodeIds.contains(node.id)) return;
     setState(() {
@@ -2479,6 +2736,20 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      if (_isAdmin || node.canWrite)
+                        IconButton(
+                          key: ValueKey('node_rename_btn_${node.id}'),
+                          tooltip: context.l10n.settingsRenameNodeTitle,
+                          onPressed: () => _showRenameNodeDialog(node),
+                          icon: Icon(
+                            Icons.edit_outlined,
+                            size: 14.5,
+                            color: isDark ? Colors.white54 : Colors.black54,
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                          visualDensity: VisualDensity.compact,
+                        ),
                       if (node.isOnline) ...[
                         TextButton(
                           onPressed: (isChecking || isUpdating) ? null : () => _checkNodeUpdate(node),
@@ -2751,16 +3022,32 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        OutlinedButton(
-                          onPressed: () => _revokeUserSessions(user.username),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.statusRed(isDark),
-                            side: BorderSide(color: AppColors.statusRed(isDark).withValues(alpha: 0.5)),
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          child: Text(context.l10n.settingsKickBtn, style: const TextStyle(fontSize: 11.5)),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            OutlinedButton(
+                              onPressed: () => _revokeUserSessions(user.username),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.statusRed(isDark),
+                                side: BorderSide(color: AppColors.statusRed(isDark).withValues(alpha: 0.5)),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: Text(context.l10n.settingsKickBtn, style: const TextStyle(fontSize: 11.5)),
+                            ),
+                            OutlinedButton(
+                              key: ValueKey('admin_reset_pwd_btn_${user.username}'),
+                              onPressed: () => _showResetUserPasswordDialog(user.username),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: Text(context.l10n.settingsResetPassBtn, style: const TextStyle(fontSize: 11.5)),
+                            ),
+                          ],
                         ),
                         FilledButton(
                           onPressed: saving ? null : () => _saveUserPermissions(user.username),
@@ -3105,10 +3392,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   }
 
   Widget _buildAccountSection(bool isDark, Color primary) {
-    final displayName = widget.user.displayName.trim().isNotEmpty
-        ? widget.user.displayName.trim()
-        : widget.user.username;
-    final roleLabel = widget.user.role == 'admin' ? context.l10n.settingsRoleAdminLabel : context.l10n.settingsRoleMemberLabel;
+    final currentUser = ref.watch(authControllerProvider).user ?? widget.user;
+    final displayName = currentUser.displayName.trim().isNotEmpty
+        ? currentUser.displayName.trim()
+        : currentUser.username;
+    final roleLabel = currentUser.role == 'admin' ? context.l10n.settingsRoleAdminLabel : context.l10n.settingsRoleMemberLabel;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3173,12 +3461,39 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '@${widget.user.username}',
+                      '@${currentUser.username}',
                       style: TextStyle(
                         fontSize: 11.5,
                         fontFamily: 'monospace',
                         color: isDark ? Colors.white54 : Colors.black54,
                       ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const ValueKey('settings_edit_profile_btn'),
+                          onPressed: () => _showEditProfileDialog(currentUser),
+                          icon: const Icon(Icons.edit_outlined, size: 14),
+                          label: Text(context.l10n.settingsEditProfileBtn, style: const TextStyle(fontSize: 11.5)),
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('settings_change_pass_btn'),
+                          onPressed: _showChangePasswordDialog,
+                          icon: const Icon(Icons.lock_reset_rounded, size: 14),
+                          label: Text(context.l10n.settingsChangePassBtn, style: const TextStyle(fontSize: 11.5)),
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -3247,6 +3562,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                       );
                 showOnboardingWizardDialog(
                   context,
+                  allowAdminBootstrap: false,
                   onLaunchCliInstallSession: target == null
                       ? null
                       : (prompt) async {

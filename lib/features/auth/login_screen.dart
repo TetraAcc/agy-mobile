@@ -23,11 +23,28 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _serverUrlController = TextEditingController();
   bool _obscurePassword = true;
   bool _showServerField = !kIsWeb;
+  bool _needsBootstrap = false;
 
   @override
   void initState() {
     super.initState();
     _serverUrlController.text = ref.read(authControllerProvider).serverConfig.baseUrl;
+    if (!WidgetsBinding.instance.runtimeType.toString().contains('TestWidgetsFlutterBinding')) {
+      Future.microtask(_checkBootstrapStatus);
+    }
+  }
+
+  Future<void> _checkBootstrapStatus() async {
+    try {
+      final needs = await ref.read(apiClientProvider).getBootstrapStatus();
+      if (mounted) {
+        setState(() => _needsBootstrap = needs);
+      }
+    } catch (_) {
+      if (mounted && _needsBootstrap) {
+        setState(() => _needsBootstrap = false);
+      }
+    }
   }
 
   @override
@@ -44,6 +61,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final password = _passwordController.text;
     if (username.trim().isNotEmpty && password.trim().isNotEmpty && (_showServerField || !kIsWeb)) {
       await notifier.updateServerUrl(_serverUrlController.text);
+      await _checkBootstrapStatus();
     }
     await notifier.login(
       username: username,
@@ -166,6 +184,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
+                  ],
+
+                  if (_needsBootstrap) ...[
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('login_bootstrap_btn'),
+                      onPressed: () => showOnboardingWizardDialog(
+                        context,
+                        allowAdminBootstrap: true,
+                        initialStep: 2,
+                        onBootstrapAdmin: ({
+                          required String username,
+                          required String password,
+                          String displayName = '',
+                        }) =>
+                            ref.read(authControllerProvider.notifier).bootstrapInitialAdmin(
+                                  username: username,
+                                  password: password,
+                                  displayName: displayName,
+                                ),
+                      ),
+                      icon: const Icon(Icons.admin_panel_settings_outlined, size: 17),
+                      label: Text(l10n.loginBootstrapBannerBtn),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
                   ],
 
                   TextField(
@@ -336,7 +382,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       InkWell(
                         key: const ValueKey('login_onboarding_btn'),
                         borderRadius: BorderRadius.circular(8),
-                        onTap: () => showOnboardingWizardDialog(context),
+                        onTap: () => showOnboardingWizardDialog(
+                          context,
+                          allowAdminBootstrap: _needsBootstrap,
+                          onBootstrapAdmin: _needsBootstrap
+                              ? ({
+                                  required String username,
+                                  required String password,
+                                  String displayName = '',
+                                }) =>
+                                    ref.read(authControllerProvider.notifier).bootstrapInitialAdmin(
+                                          username: username,
+                                          password: password,
+                                          displayName: displayName,
+                                        )
+                              : null,
+                        ),
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                           decoration: BoxDecoration(

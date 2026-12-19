@@ -220,6 +220,134 @@ class HubDatabase:
         finally:
             self._close(conn)
 
+    def count_users(self) -> int:
+        conn = self._open()
+        try:
+            row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+            return int(row["cnt"] if row else 0)
+        finally:
+            self._close(conn)
+
+    def bootstrap_initial_admin(
+        self,
+        username: str,
+        password: str,
+        display_name: str = "",
+        default_node: str = "",
+        grants: list[UserPermissionGrant] | None = None,
+    ) -> UserProfile | None:
+        clean_username = username.strip().lower()
+        if not clean_username:
+            raise ValueError("Username must not be empty")
+        now = time.time()
+        pwd_hash = hash_password(password)
+        conn = self._open()
+        prev_isolation = conn.isolation_level
+        try:
+            if conn.in_transaction:
+                conn.rollback()
+            conn.isolation_level = None
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+                if int(cnt_row["cnt"] if cnt_row else 0) > 0:
+                    conn.execute("ROLLBACK")
+                    return None
+                cur = conn.execute(
+                    """
+                    INSERT INTO users (username, display_name, password_hash, role, is_active, default_node, created_at, updated_at)
+                    VALUES (?, ?, ?, 'admin', 1, ?, ?, ?)
+                    """,
+                    (clean_username, display_name.strip() or clean_username, pwd_hash, default_node.strip(), now, now),
+                )
+                user_id = cur.lastrowid
+                if grants:
+                    for g in grants:
+                        conn.execute(
+                            """
+                            INSERT INTO user_node_permissions (user_id, node_id, can_write, can_delete)
+                            VALUES (?, ?, ?, ?)
+                            ON CONFLICT(user_id, node_id) DO UPDATE SET
+                                can_write = excluded.can_write,
+                                can_delete = excluded.can_delete
+                            """,
+                            (user_id, g.node_id.strip(), int(g.can_write), int(g.can_delete)),
+                        )
+                row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+                profile = self._row_to_profile(conn, row)
+                conn.execute("COMMIT")
+                return profile
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.isolation_level = prev_isolation
+            self._close(conn)
+
+    def get_user_record_by_id(self, user_id: int) -> dict[str, Any] | None:
+        conn = self._open()
+        try:
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            if not row:
+                return None
+            profile = self._row_to_profile(conn, row)
+            return {
+                "profile": profile,
+                "password_hash": row["password_hash"],
+            }
+        finally:
+            self._close(conn)
+
+    def update_user_profile(
+        self,
+        user_id: int,
+        username: str | None = None,
+        display_name: str | None = None,
+    ) -> UserProfile | None:
+        conn = self._open()
+        try:
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            if not row:
+                return None
+            next_username = username.strip().lower() if username is not None else row["username"]
+            if not next_username:
+                raise ValueError("Username must not be empty")
+            conflict = conn.execute(
+                "SELECT id FROM users WHERE username = ? AND id != ?",
+                (next_username, user_id),
+            ).fetchone()
+            if conflict:
+                raise ValueError("Username already exists")
+            if display_name is not None:
+                next_display = display_name.strip() or next_username
+            else:
+                next_display = row["display_name"] or next_username
+            now = time.time()
+            conn.execute(
+                "UPDATE users SET username = ?, display_name = ?, updated_at = ? WHERE id = ?",
+                (next_username, next_display, now, user_id),
+            )
+            conn.commit()
+            updated = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            return self._row_to_profile(conn, updated)
+        finally:
+            self._close(conn)
+
+    def update_password_by_id(self, user_id: int, new_password: str) -> bool:
+        pwd_hash = hash_password(new_password)
+        now = time.time()
+        conn = self._open()
+        try:
+            cur = conn.execute(
+                "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
+                (pwd_hash, now, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            self._close(conn)
+
     def update_password(self, username: str, new_password: str) -> bool:
         clean = username.strip().lower()
         pwd_hash = hash_password(new_password)
