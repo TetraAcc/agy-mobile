@@ -179,21 +179,38 @@ def _extract_error_text(raw_error: Any) -> str:
 
 
 _UPLOADED_METADATA_PATH_RE = re.compile(
-    r"^\s*-\s+((?:file:///)?(?:[A-Za-z]:[\\/]|/)[^\r\n]+?)\s*$",
-    re.MULTILINE,
+    r"^\s*-\s+((?:file://(?:localhost)?/?)?(?:[A-Za-z]:[\\/]|/)[^\r\n]+?)\s*$",
+    re.MULTILINE | re.IGNORECASE,
 )
 
 
 def _normalize_media_uri(raw_uri: str) -> str:
     uri = raw_uri.strip()
-    if uri.lower().startswith("file:///"):
+    low = uri.lower()
+    if low.startswith("file://localhost/"):
+        rest = urllib.parse.unquote(uri[len("file://localhost/"):])
+        if len(rest) >= 2 and rest[1] == ":":
+            return rest
+        return "/" + rest.lstrip("/")
+    if low.startswith("file:///"):
         rest = urllib.parse.unquote(uri[8:])
         if len(rest) >= 2 and rest[1] == ":":
             return rest
         return "/" + rest.lstrip("/")
-    if uri.lower().startswith("file://"):
-        return urllib.parse.unquote(uri[7:])
+    if low.startswith("file://"):
+        rest = urllib.parse.unquote(uri[7:])
+        if len(rest) >= 2 and rest[1] == ":":
+            return rest
+        return "/" + rest.lstrip("/")
     return uri
+
+
+def _extract_media_basename(uri: str) -> str:
+    trimmed = uri.rstrip("/\\")
+    if not trimmed:
+        return uri
+    parts = [p for p in re.split(r"[\\/]", trimmed) if p]
+    return parts[-1] if parts else uri
 
 
 def _extract_user_media(data: dict[str, Any], raw_content: str) -> list[TranscriptMediaItem]:
@@ -205,11 +222,13 @@ def _extract_user_media(data: dict[str, Any], raw_content: str) -> list[Transcri
         uri = _normalize_media_uri(raw_uri)
         if not uri:
             return
-        norm_key = uri.replace("\\", "/").lower()
+        slash_uri = uri.replace("\\", "/")
+        is_windows_drive = len(slash_uri) >= 2 and slash_uri[1] == ":" and slash_uri[0].isalpha()
+        norm_key = slash_uri.lower() if is_windows_drive else slash_uri
         if norm_key in seen:
             return
         seen.add(norm_key)
-        filename = os.path.basename(uri.rstrip("/\\")) or uri
+        filename = _extract_media_basename(uri)
         mt = mime_type.strip() or (mimetypes.guess_type(filename)[0] or "")
         items.append(TranscriptMediaItem(mime_type=mt, uri=uri, filename=filename))
 

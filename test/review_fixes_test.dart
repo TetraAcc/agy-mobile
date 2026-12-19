@@ -177,4 +177,103 @@ void main() {
     expect(aliceSnap.nodes.length, 1);
     expect(bobSnap.nodes, isEmpty);
   });
+
+  test('R-02 & P0-04: concurrent saveNodes and saveSessionTree preserve both, and removeSession/clear isolate scopes', () async {
+    SharedPreferences.setMockInitialValues({});
+    final aliceScope = SessionCacheStore.scopeKeyFor(baseUrl: 'https://gw.example.com', userId: 'alice');
+    final bobScope = SessionCacheStore.scopeKeyFor(baseUrl: 'https://gw.example.com', userId: 'bob');
+
+    SessionCacheStore.setActiveScope(baseUrl: 'https://gw.example.com', userId: 'alice');
+    await Future.wait([
+      SessionCacheStore.saveNodes([const HostNode(id: 'n1', name: 'Node 1', isOnline: true)]),
+      SessionCacheStore.saveSessionTree(
+        'n1',
+        const {},
+        [SessionItem(id: 's1', title: 'Alice S1')],
+      ),
+    ]);
+    await SessionCacheStore.saveSessionMessages(
+      nodeId: 'n1',
+      sessionId: 's1',
+      title: 'Alice S1',
+      rootId: 'scratch',
+      activeModel: 'm',
+      messages: [
+        const AgentMessage(
+          stepIndex: 1,
+          source: 'USER_EXPLICIT',
+          msgType: 'USER_INPUT',
+          status: 'SENT',
+          content: 'hi',
+          thinking: '',
+          toolCalls: [],
+          timestamp: '2026-12-19T00:00:00Z',
+        ),
+      ],
+    );
+
+    final aliceLoaded = await SessionCacheStore.loadSnapshot(scopeKey: aliceScope);
+    expect(aliceLoaded.nodes.length, 1);
+    expect(aliceLoaded.treesByNode['n1']?.generalSessions.length, 1);
+    expect(aliceLoaded.sessionsByKey.length, 1);
+
+    // Populate bob and ensure alice clear does not wipe bob
+    SessionCacheStore.setActiveScope(baseUrl: 'https://gw.example.com', userId: 'bob');
+    await SessionCacheStore.saveNodes([const HostNode(id: 'n2', name: 'Node 2', isOnline: true)]);
+    await SessionCacheStore.saveSessionMessages(
+      nodeId: 'n2',
+      sessionId: 'b1',
+      title: 'Bob B1',
+      rootId: 'scratch',
+      activeModel: 'm',
+      messages: [
+        const AgentMessage(
+          stepIndex: 1,
+          source: 'USER_EXPLICIT',
+          msgType: 'USER_INPUT',
+          status: 'SENT',
+          content: 'bob',
+          thinking: '',
+          toolCalls: [],
+          timestamp: '2026-12-19T00:00:00Z',
+        ),
+      ],
+    );
+
+    // Start removeSession for alice, immediately switch active scope to bob
+    final rmFuture = SessionCacheStore.removeSession('n1', 's1', scopeKey: aliceScope);
+    SessionCacheStore.setActiveScope(baseUrl: 'https://gw.example.com', userId: 'bob');
+    await rmFuture;
+
+    final bobAfterRm = await SessionCacheStore.loadSnapshot(scopeKey: bobScope);
+    expect(bobAfterRm.sessionsByKey.length, 1);
+    expect(bobAfterRm.lastSessionIdByNode['n2'], 'b1');
+
+    // Start clear for alice while switching to bob
+    final clrFuture = SessionCacheStore.clear(scopeKey: aliceScope, includeLegacy: false);
+    SessionCacheStore.setActiveScope(baseUrl: 'https://gw.example.com', userId: 'bob');
+    await clrFuture;
+    expect((await SessionCacheStore.loadSnapshot(scopeKey: aliceScope)).nodes, isEmpty);
+    expect((await SessionCacheStore.loadSnapshot(scopeKey: bobScope)).nodes.length, 1);
+  });
+
+  test('P1-02: OfflineOutboxItem preserves execution options across JSON round-trip', () {
+    const item = OfflineOutboxItem(
+      id: 'out_1',
+      nodeId: 'n1',
+      sessionId: 's1',
+      content: 'hello',
+      deliveryMode: 'queue',
+      model: 'gemini-4-neon-high',
+      executionModel: 'gemini-4-hydrogen-medium',
+      mode: 'plan',
+      effort: 'high',
+      createdAt: '2026-12-19T00:00:00Z',
+    );
+    final decoded = OfflineOutboxItem.fromJson(item.toJson());
+    expect(decoded.model, 'gemini-4-neon-high');
+    expect(decoded.executionModel, 'gemini-4-hydrogen-medium');
+    expect(decoded.mode, 'plan');
+    expect(decoded.effort, 'high');
+  });
 }

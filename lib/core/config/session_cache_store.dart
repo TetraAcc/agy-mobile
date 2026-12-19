@@ -172,6 +172,21 @@ class SessionCacheStore {
     _activeScopeKey = scopeKeyFor(baseUrl: baseUrl, userId: userId);
   }
 
+  static final Map<String, Future<void>> _scopeWriteQueues = <String, Future<void>>{};
+
+  static Future<T> _runInScopeQueue<T>(String scopeKey, Future<T> Function() action) {
+    final prev = _scopeWriteQueues[scopeKey] ?? Future<void>.value();
+    final run = prev.catchError((_) {}).then((_) => action());
+    final tail = run.then<void>((_) {}, onError: (_) {});
+    _scopeWriteQueues[scopeKey] = tail;
+    tail.whenComplete(() {
+      if (identical(_scopeWriteQueues[scopeKey], tail)) {
+        _scopeWriteQueues.remove(scopeKey);
+      }
+    });
+    return run;
+  }
+
   static String _metaKey([String? scopeKey]) {
     final s = (scopeKey ?? _activeScopeKey).trim();
     return s.isEmpty ? _metaPrefKey : '${_metaPrefKey}_$s';
@@ -186,69 +201,73 @@ class SessionCacheStore {
     final capturedScope = (scopeKey ?? _activeScopeKey).trim();
     try {
       final prefs = await SharedPreferences.getInstance();
-      var nodes = const <HostNode>[];
-      var lastNodeId = '';
-      var lastSessionIdByNode = const <String, String>{};
-      var treesByNode = const <String, CachedNodeTree>{};
-
-      final rawMeta = prefs.getString(_metaKey(capturedScope));
-      if (rawMeta != null && rawMeta.trim().isNotEmpty) {
-        final decoded = jsonDecode(rawMeta);
-        if (decoded is Map) {
-          final map = Map<String, dynamic>.from(decoded);
-          lastNodeId = map['last_node_id']?.toString() ?? '';
-          final rawNodes = map['nodes'] as List<dynamic>? ?? const [];
-          nodes = rawNodes
-              .whereType<Map>()
-              .map((e) => HostNode.fromJson(Map<String, dynamic>.from(e)))
-              .where((n) => n.id.isNotEmpty)
-              .toList();
-          final rawLastSids = map['last_session_by_node'];
-          if (rawLastSids is Map) {
-            lastSessionIdByNode = rawLastSids.map(
-              (k, v) => MapEntry(k.toString(), v.toString()),
-            );
-          }
-          final rawTrees = map['trees_by_node'];
-          if (rawTrees is Map) {
-            final parsedTrees = <String, CachedNodeTree>{};
-            rawTrees.forEach((k, v) {
-              if (v is Map) {
-                final t = CachedNodeTree.fromJson(Map<String, dynamic>.from(v));
-                if (t.nodeId.isNotEmpty) {
-                  parsedTrees[t.nodeId] = t;
-                }
-              }
-            });
-            treesByNode = parsedTrees;
-          }
-        }
-      }
-
-      final sessionsByKey = <String, CachedSessionMessages>{};
-      final rawSessions = prefs.getString(_sessionsKey(scopeKey));
-      if (rawSessions != null && rawSessions.trim().isNotEmpty) {
-        final decoded = jsonDecode(rawSessions);
-        if (decoded is List) {
-          for (final item in decoded.whereType<Map>()) {
-            final parsed = CachedSessionMessages.fromJson(Map<String, dynamic>.from(item));
-            if (parsed.nodeId.isNotEmpty && parsed.sessionId.isNotEmpty) {
-              sessionsByKey[CachedHubSnapshot.sessionKey(parsed.nodeId, parsed.sessionId)] = parsed;
-            }
-          }
-        }
-      }
-
-      return CachedHubSnapshot(
-        nodes: nodes,
-        lastNodeId: lastNodeId,
-        lastSessionIdByNode: lastSessionIdByNode,
-        treesByNode: treesByNode,
-        sessionsByKey: sessionsByKey,
-      );
+      return _readSnapshotFromPrefs(prefs, capturedScope);
     } catch (_) {
       return const CachedHubSnapshot();
     }
+  }
+
+  static CachedHubSnapshot _readSnapshotFromPrefs(SharedPreferences prefs, String capturedScope) {
+    var nodes = const <HostNode>[];
+    var lastNodeId = '';
+    var lastSessionIdByNode = const <String, String>{};
+    var treesByNode = const <String, CachedNodeTree>{};
+
+    final rawMeta = prefs.getString(_metaKey(capturedScope));
+    if (rawMeta != null && rawMeta.trim().isNotEmpty) {
+      final decoded = jsonDecode(rawMeta);
+      if (decoded is Map) {
+        final map = Map<String, dynamic>.from(decoded);
+        lastNodeId = map['last_node_id']?.toString() ?? '';
+        final rawNodes = map['nodes'] as List<dynamic>? ?? const [];
+        nodes = rawNodes
+            .whereType<Map>()
+            .map((e) => HostNode.fromJson(Map<String, dynamic>.from(e)))
+            .where((n) => n.id.isNotEmpty)
+            .toList();
+        final rawLastSids = map['last_session_by_node'];
+        if (rawLastSids is Map) {
+          lastSessionIdByNode = rawLastSids.map(
+            (k, v) => MapEntry(k.toString(), v.toString()),
+          );
+        }
+        final rawTrees = map['trees_by_node'];
+        if (rawTrees is Map) {
+          final parsedTrees = <String, CachedNodeTree>{};
+          rawTrees.forEach((k, v) {
+            if (v is Map) {
+              final t = CachedNodeTree.fromJson(Map<String, dynamic>.from(v));
+              if (t.nodeId.isNotEmpty) {
+                parsedTrees[t.nodeId] = t;
+              }
+            }
+          });
+          treesByNode = parsedTrees;
+        }
+      }
+    }
+
+    final sessionsByKey = <String, CachedSessionMessages>{};
+    final rawSessions = prefs.getString(_sessionsKey(capturedScope));
+    if (rawSessions != null && rawSessions.trim().isNotEmpty) {
+      final decoded = jsonDecode(rawSessions);
+      if (decoded is List) {
+        for (final item in decoded.whereType<Map>()) {
+          final parsed = CachedSessionMessages.fromJson(Map<String, dynamic>.from(item));
+          if (parsed.nodeId.isNotEmpty && parsed.sessionId.isNotEmpty) {
+            sessionsByKey[CachedHubSnapshot.sessionKey(parsed.nodeId, parsed.sessionId)] = parsed;
+          }
+        }
+      }
+    }
+
+    return CachedHubSnapshot(
+      nodes: nodes,
+      lastNodeId: lastNodeId,
+      lastSessionIdByNode: lastSessionIdByNode,
+      treesByNode: treesByNode,
+      sessionsByKey: sessionsByKey,
+    );
   }
 
   static Future<void> _writeMeta(
@@ -270,66 +289,18 @@ class SessionCacheStore {
     );
   }
 
-  static Future<void> saveNodes(
-    List<HostNode> nodes, {
-    String? selectedNodeId,
-    String? scopeKey,
-  }) async {
-    if (nodes.isEmpty) return;
-    final capturedScope = (scopeKey ?? _activeScopeKey).trim();
-    try {
-      final snapshot = await loadSnapshot(scopeKey: capturedScope);
-      final prefs = await SharedPreferences.getInstance();
-      await _writeMeta(
-        prefs,
-        nodes: nodes,
-        lastNodeId: (selectedNodeId != null && selectedNodeId.isNotEmpty)
-            ? selectedNodeId
-            : snapshot.lastNodeId,
-        lastSessionIdByNode: snapshot.lastSessionIdByNode,
-        treesByNode: snapshot.treesByNode,
-        scopeKey: capturedScope,
-      );
-    } catch (_) {}
-  }
-
-  static Future<void> saveSessionTree(
+  static CachedNodeTree _buildTrimmedNodeTree(
     String nodeId,
     Map<String, List<SessionItem>> projects,
-    List<SessionItem> generalSessions, {
-    String? scopeKey,
-  }) async {
-    if (nodeId.isEmpty) return;
-    final capturedScope = (scopeKey ?? _activeScopeKey).trim();
-    try {
-      final snapshot = await loadSnapshot(scopeKey: capturedScope);
-      final prefs = await SharedPreferences.getInstance();
-
-      var remainingBudget = maxSessionsPerNodeTree;
-      final trimmedProjects = <String, List<SessionItem>>{};
-      projects.forEach((projName, list) {
-        if (remainingBudget <= 0 || list.isEmpty) return;
-        final takeCount = list.length <= remainingBudget ? list.length : remainingBudget;
-        trimmedProjects[projName] = list
-            .take(takeCount)
-            .map(
-              (s) => SessionItem(
-                id: s.id,
-                title: s.title,
-                preview: s.preview.length > 120 ? s.preview.substring(0, 120) : s.preview,
-                updatedAt: s.updatedAt,
-                lastModified: s.lastModified,
-                isPinned: s.isPinned,
-                isRunning: false,
-                workspacePath: s.workspacePath,
-                rootId: s.rootId,
-              ),
-            )
-            .toList();
-        remainingBudget -= takeCount;
-      });
-      final trimmedGeneral = generalSessions
-          .take(remainingBudget > 0 ? remainingBudget : 8)
+    List<SessionItem> generalSessions,
+  ) {
+    var remainingBudget = maxSessionsPerNodeTree;
+    final trimmedProjects = <String, List<SessionItem>>{};
+    projects.forEach((projName, list) {
+      if (remainingBudget <= 0 || list.isEmpty) return;
+      final takeCount = list.length <= remainingBudget ? list.length : remainingBudget;
+      trimmedProjects[projName] = list
+          .take(takeCount)
           .map(
             (s) => SessionItem(
               id: s.id,
@@ -344,24 +315,115 @@ class SessionCacheStore {
             ),
           )
           .toList();
+      remainingBudget -= takeCount;
+    });
+    final trimmedGeneral = generalSessions
+        .take(remainingBudget > 0 ? remainingBudget : 8)
+        .map(
+          (s) => SessionItem(
+            id: s.id,
+            title: s.title,
+            preview: s.preview.length > 120 ? s.preview.substring(0, 120) : s.preview,
+            updatedAt: s.updatedAt,
+            lastModified: s.lastModified,
+            isPinned: s.isPinned,
+            isRunning: false,
+            workspacePath: s.workspacePath,
+            rootId: s.rootId,
+          ),
+        )
+        .toList();
+    return CachedNodeTree(
+      nodeId: nodeId,
+      projects: trimmedProjects,
+      generalSessions: trimmedGeneral,
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+  }
 
-      final nextTrees = Map<String, CachedNodeTree>.from(snapshot.treesByNode);
-      nextTrees[nodeId] = CachedNodeTree(
-        nodeId: nodeId,
-        projects: trimmedProjects,
-        generalSessions: trimmedGeneral,
-        updatedAtMs: DateTime.now().millisecondsSinceEpoch,
-      );
+  static Future<void> saveNodes(
+    List<HostNode> nodes, {
+    String? selectedNodeId,
+    String? scopeKey,
+  }) async {
+    if (nodes.isEmpty) return;
+    final capturedScope = (scopeKey ?? _activeScopeKey).trim();
+    return _runInScopeQueue(capturedScope, () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final snapshot = _readSnapshotFromPrefs(prefs, capturedScope);
+        await _writeMeta(
+          prefs,
+          nodes: nodes,
+          lastNodeId: (selectedNodeId != null && selectedNodeId.isNotEmpty)
+              ? selectedNodeId
+              : snapshot.lastNodeId,
+          lastSessionIdByNode: snapshot.lastSessionIdByNode,
+          treesByNode: snapshot.treesByNode,
+          scopeKey: capturedScope,
+        );
+      } catch (_) {}
+    });
+  }
 
-      await _writeMeta(
-        prefs,
-        nodes: snapshot.nodes,
-        lastNodeId: snapshot.lastNodeId.isNotEmpty ? snapshot.lastNodeId : nodeId,
-        lastSessionIdByNode: snapshot.lastSessionIdByNode,
-        treesByNode: nextTrees,
-        scopeKey: capturedScope,
-      );
-    } catch (_) {}
+  static Future<void> saveNodesAndSessionTree({
+    required List<HostNode> nodes,
+    required String nodeId,
+    required Map<String, List<SessionItem>> projects,
+    required List<SessionItem> generalSessions,
+    String? selectedNodeId,
+    String? scopeKey,
+  }) async {
+    final capturedScope = (scopeKey ?? _activeScopeKey).trim();
+    return _runInScopeQueue(capturedScope, () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final snapshot = _readSnapshotFromPrefs(prefs, capturedScope);
+        final nextNodes = nodes.isNotEmpty ? nodes : snapshot.nodes;
+        final nextTrees = Map<String, CachedNodeTree>.from(snapshot.treesByNode);
+        if (nodeId.isNotEmpty) {
+          nextTrees[nodeId] = _buildTrimmedNodeTree(nodeId, projects, generalSessions);
+        }
+        final nextLastNodeId = (selectedNodeId != null && selectedNodeId.isNotEmpty)
+            ? selectedNodeId
+            : (snapshot.lastNodeId.isNotEmpty ? snapshot.lastNodeId : nodeId);
+        await _writeMeta(
+          prefs,
+          nodes: nextNodes,
+          lastNodeId: nextLastNodeId,
+          lastSessionIdByNode: snapshot.lastSessionIdByNode,
+          treesByNode: nextTrees,
+          scopeKey: capturedScope,
+        );
+      } catch (_) {}
+    });
+  }
+
+  static Future<void> saveSessionTree(
+    String nodeId,
+    Map<String, List<SessionItem>> projects,
+    List<SessionItem> generalSessions, {
+    String? scopeKey,
+  }) async {
+    if (nodeId.isEmpty) return;
+    final capturedScope = (scopeKey ?? _activeScopeKey).trim();
+    return _runInScopeQueue(capturedScope, () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final snapshot = _readSnapshotFromPrefs(prefs, capturedScope);
+        final nextTrees = Map<String, CachedNodeTree>.from(snapshot.treesByNode);
+        nextTrees[nodeId] = _buildTrimmedNodeTree(nodeId, projects, generalSessions);
+
+        await _writeMeta(
+          prefs,
+          nodes: snapshot.nodes,
+          lastNodeId: snapshot.lastNodeId.isNotEmpty ? snapshot.lastNodeId : nodeId,
+          lastSessionIdByNode: snapshot.lastSessionIdByNode,
+          treesByNode: nextTrees,
+          scopeKey: capturedScope,
+        );
+      } catch (_) {}
+    });
   }
 
   static Future<void> saveSessionMessages({
@@ -381,80 +443,88 @@ class SessionCacheStore {
         : confirmed;
     final capturedScope = (scopeKey ?? _activeScopeKey).trim();
 
-    try {
-      final snapshot = await loadSnapshot(scopeKey: capturedScope);
-      final prefs = await SharedPreferences.getInstance();
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
+    return _runInScopeQueue(capturedScope, () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final snapshot = _readSnapshotFromPrefs(prefs, capturedScope);
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
 
-      final nextSessions = Map<String, CachedSessionMessages>.from(snapshot.sessionsByKey);
-      nextSessions[CachedHubSnapshot.sessionKey(nodeId, sessionId)] = CachedSessionMessages(
-        nodeId: nodeId,
-        sessionId: sessionId,
-        title: title,
-        rootId: rootId.isNotEmpty ? rootId : 'scratch',
-        activeModel: activeModel,
-        messages: sliced,
-        updatedAtMs: nowMs,
-      );
+        final nextSessions = Map<String, CachedSessionMessages>.from(snapshot.sessionsByKey);
+        nextSessions[CachedHubSnapshot.sessionKey(nodeId, sessionId)] = CachedSessionMessages(
+          nodeId: nodeId,
+          sessionId: sessionId,
+          title: title,
+          rootId: rootId.isNotEmpty ? rootId : 'scratch',
+          activeModel: activeModel,
+          messages: sliced,
+          updatedAtMs: nowMs,
+        );
 
-      final ordered = nextSessions.values.toList()
-        ..sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
-      final bounded = ordered.take(maxCachedSessions).toList();
+        final ordered = nextSessions.values.toList()
+          ..sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
+        final bounded = ordered.take(maxCachedSessions).toList();
 
-      await prefs.setString(
-        _sessionsKey(capturedScope),
-        jsonEncode(bounded.map((e) => e.toJson()).toList()),
-      );
+        await prefs.setString(
+          _sessionsKey(capturedScope),
+          jsonEncode(bounded.map((e) => e.toJson()).toList()),
+        );
 
-      final nextLastSids = Map<String, String>.from(snapshot.lastSessionIdByNode);
-      nextLastSids[nodeId] = sessionId;
-      await _writeMeta(
-        prefs,
-        nodes: snapshot.nodes,
-        lastNodeId: nodeId,
-        lastSessionIdByNode: nextLastSids,
-        treesByNode: snapshot.treesByNode,
-        scopeKey: capturedScope,
-      );
-    } catch (_) {}
+        final nextLastSids = Map<String, String>.from(snapshot.lastSessionIdByNode);
+        nextLastSids[nodeId] = sessionId;
+        await _writeMeta(
+          prefs,
+          nodes: snapshot.nodes,
+          lastNodeId: nodeId,
+          lastSessionIdByNode: nextLastSids,
+          treesByNode: snapshot.treesByNode,
+          scopeKey: capturedScope,
+        );
+      } catch (_) {}
+    });
   }
 
   static Future<void> removeSession(String nodeId, String sessionId, {String? scopeKey}) async {
     if (nodeId.isEmpty || sessionId.isEmpty) return;
     final capturedScope = (scopeKey ?? _activeScopeKey).trim();
-    try {
-      final snapshot = await loadSnapshot(scopeKey: capturedScope);
-      final prefs = await SharedPreferences.getInstance();
-      final nextSessions = Map<String, CachedSessionMessages>.from(snapshot.sessionsByKey);
-      nextSessions.remove(CachedHubSnapshot.sessionKey(nodeId, sessionId));
-      await prefs.setString(
-        _sessionsKey(capturedScope),
-        jsonEncode(nextSessions.values.map((e) => e.toJson()).toList()),
-      );
-
-      final nextLastSids = Map<String, String>.from(snapshot.lastSessionIdByNode);
-      if (nextLastSids[nodeId] == sessionId) {
-        nextLastSids.remove(nodeId);
-        await _writeMeta(
-          prefs,
-          nodes: snapshot.nodes,
-          lastNodeId: snapshot.lastNodeId,
-          lastSessionIdByNode: nextLastSids,
-          treesByNode: snapshot.treesByNode,
+    return _runInScopeQueue(capturedScope, () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final snapshot = _readSnapshotFromPrefs(prefs, capturedScope);
+        final nextSessions = Map<String, CachedSessionMessages>.from(snapshot.sessionsByKey);
+        nextSessions.remove(CachedHubSnapshot.sessionKey(nodeId, sessionId));
+        await prefs.setString(
+          _sessionsKey(capturedScope),
+          jsonEncode(nextSessions.values.map((e) => e.toJson()).toList()),
         );
-      }
-    } catch (_) {}
+
+        final nextLastSids = Map<String, String>.from(snapshot.lastSessionIdByNode);
+        if (nextLastSids[nodeId] == sessionId) {
+          nextLastSids.remove(nodeId);
+          await _writeMeta(
+            prefs,
+            nodes: snapshot.nodes,
+            lastNodeId: snapshot.lastNodeId,
+            lastSessionIdByNode: nextLastSids,
+            treesByNode: snapshot.treesByNode,
+            scopeKey: capturedScope,
+          );
+        }
+      } catch (_) {}
+    });
   }
 
   static Future<void> clear({String? scopeKey, bool includeLegacy = true}) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_metaKey(scopeKey));
-      await prefs.remove(_sessionsKey(scopeKey));
-      if (includeLegacy) {
-        await prefs.remove(_metaPrefKey);
-        await prefs.remove(_sessionsPrefKey);
-      }
-    } catch (_) {}
+    final capturedScope = (scopeKey ?? _activeScopeKey).trim();
+    return _runInScopeQueue(capturedScope, () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_metaKey(capturedScope));
+        await prefs.remove(_sessionsKey(capturedScope));
+        if (includeLegacy) {
+          await prefs.remove(_metaPrefKey);
+          await prefs.remove(_sessionsPrefKey);
+        }
+      } catch (_) {}
+    });
   }
 }

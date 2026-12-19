@@ -1,6 +1,6 @@
 [English](README.md) | [日本語](README.ja.md) | **简体中文**
 
-# AGY Remote (`agy_remote` · v3.0.0)
+# AGY Remote (`agy_remote` · v2.9.12)
 
 > **Google Antigravity 跨平台多节点远程协同控制中心**  
 > 分离式 **Edge Gateway + 无状态 Node Agent** 后端架构，搭配 **中 / 英 / 日三语 Flutter 客户端**（Windows 原生桌面端、Android 原生与 Web / iOS PWA）。
@@ -9,7 +9,7 @@
 
 ---
 
-## v3.0.0 核心更新
+## v2.9.12 核心更新
 
 - **全量三语界面与按语言适配字体**：原生支持简体中文、日本語、English，自动匹配当前语言字体并提供「全局统一 / 组合混排」切换。
 - **原生 LaTeX 数学公式渲染**：接入 `flutter_math_fork` 渲染块级（`$$...$$`、`\[...\]`）与行内（`$...$`、`\(...\)`）公式，自动隔离货币数字与代码块并在异常语法时安全降级。
@@ -53,13 +53,13 @@
 cd server
 pip install -e .
 
-# 1. 生成初始配置文件（gateway_config.json 与 agent_config.json）
+# 1. 生成初始配置文件（默认监听 127.0.0.1:8768；如需局域网/虚拟内网直连请传 --host <虚拟内网IP> 或 0.0.0.0；HTTPS 反代请加 --cookie-secure）
 python server.py init
 
 # 2. 创建首个管理员账号
 python server.py user add --username admin --password "<YOUR_PASSWORD>" --role admin
 
-# 3. 启动 Edge Gateway（默认端口 8768）
+# 3. 启动 Edge Gateway（默认仅本机回环；跨设备访问请加 --host <虚拟内网IP> 或 0.0.0.0）
 python server.py gateway --port 8768
 ```
 
@@ -87,6 +87,6 @@ python server.py gateway --port 8768
 
 ## 安全机制概览
 
-- **账号与会话鉴权**：每用户独立随机盐 `scrypt` 密码哈希 + `hmac.compare_digest` 恒定时间比对、登录失败限流、短时效 JWT 与可撤销轮换 Refresh Token（Web 走 `HttpOnly; SameSite=Lax` Cookie，原生走 `FlutterSecureStorage`）。
+- **账号与会话鉴权**：每用户独立随机盐 `scrypt` 密码哈希 + `hmac.compare_digest` 恒定时间比对、登录失败限流、自定义双段 HMAC-SHA256 签名短期 Access Token 与可撤销 Refresh Token（Web 端走 `HttpOnly; SameSite=Lax` Cookie 并支持轮换，HTTPS 部署应开启 `cookie_secure: true`；原生端通过 `FlutterSecureStorage` 存储长期 Refresh Token）。
 - **零信任节点代理**：Node Agent 不保存任何用户凭据，所有转发请求均强制校验 **HMAC-SHA256** 签名与 **60 秒**防重放时间窗。
 - **受控文件沙箱**：下载与流式媒体采用 **600 秒**单文件一次性签名 Ticket，所有工作区读写受 `RootRegistry` 白名单与敏感文件黑名单严格隔离。

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import re
+import tempfile
 import urllib.parse
 from pathlib import Path
 
@@ -212,8 +214,39 @@ _ALLOWED_NOTIFY_CONFIG_KEYS = {
 }
 
 
+def write_restricted_json(path: Path, payload: dict[str, object]) -> None:
+    """Atomically write JSON config with owner-only (0600) permissions."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        try:
+            os.chmod(tmp_name, 0o600)
+        except OSError:
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            try:
+                os.fsync(handle.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_name, path)
+        tmp_name = ""
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    finally:
+        if tmp_name and os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
 def persist_gateway_notification_settings(config: GatewayConfig, updates: dict[str, object]) -> bool:
-    """Persist whitelisted notification fields to the active gateway_config.json file atomically."""
+    """Persist whitelisted notification fields to the active gateway_config.json file atomically with 0600 mode."""
     raw_path = (config.config_file_path or "").strip()
     if not raw_path:
         return False
@@ -226,14 +259,12 @@ def persist_gateway_notification_settings(config: GatewayConfig, updates: dict[s
     for key, value in updates.items():
         if key in _ALLOWED_NOTIFY_CONFIG_KEYS:
             data[key] = value
-    tmp_path = cfg_path.with_suffix(".json.tmp")
-    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp_path.replace(cfg_path)
+    write_restricted_json(cfg_path, data)
     return True
 
 
 def persist_gateway_nodes(config: GatewayConfig) -> bool:
-    """Persist config.nodes atomically to the active gateway_config.json file."""
+    """Persist config.nodes atomically to the active gateway_config.json file with 0600 mode."""
     raw_path = (config.config_file_path or "").strip()
     if not raw_path:
         return False
@@ -244,9 +275,7 @@ def persist_gateway_nodes(config: GatewayConfig) -> bool:
     if not isinstance(data, dict):
         return False
     data["nodes"] = {nid: node.model_dump(mode="json") for nid, node in config.nodes.items()}
-    tmp_path = cfg_path.with_suffix(".json.tmp")
-    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp_path.replace(cfg_path)
+    write_restricted_json(cfg_path, data)
     return True
 
 

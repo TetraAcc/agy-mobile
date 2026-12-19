@@ -1,6 +1,6 @@
 **English** | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
-# AGY Remote (`agy_remote` · v3.0.0)
+# AGY Remote (`agy_remote` · v2.9.12)
 
 > **Cross-platform remote control hub for Google Antigravity**  
 > Separated **Edge Gateway + Stateless Node Agents** backend with a **trilingual (EN / JA / ZH) Flutter workspace** across Windows Desktop, Android, and Web / iOS PWA.
@@ -9,7 +9,7 @@
 
 ---
 
-## What's New in v3.0.0
+## What's New in v2.9.12
 
 - **Trilingual UI & Locale-Aware Typography**: Native English, Japanese, and Simplified Chinese localization with locale-matched font presets and optional Unified / Mixed font pairing.
 - **Native LaTeX Math Rendering**: Block (`$$...$$`, `\[...\]`) and inline (`$...$`, `\(...\)`) formulas rendered via `flutter_math_fork`, with currency/code isolation and automatic text fallback.
@@ -53,13 +53,13 @@ You do **not** need a second server. Run both the Gateway and the local Node Age
 cd server
 pip install -e .
 
-# 1. Initialize gateway_config.json and agent_config.json
+# 1. Initialize gateway_config.json and agent_config.json (defaults to 127.0.0.1; pass --host <Mesh-IP> or 0.0.0.0 for LAN/mesh, and --cookie-secure behind HTTPS)
 python server.py init
 
 # 2. Create your first admin user
 python server.py user add --username admin --password "<YOUR_PASSWORD>" --role admin
 
-# 3. Start the Edge Gateway (port 8768)
+# 3. Start the Edge Gateway (port 8768; add --host <Mesh-IP> or 0.0.0.0 for remote access)
 python server.py gateway --port 8768
 ```
 
@@ -87,6 +87,6 @@ python server.py gateway --port 8768
 
 ## Security Architecture
 
-- **Password & Session Auth**: Per-user random-salt `scrypt` password hashing (`hmac.compare_digest`), login rate limiting, short-lived JWT access tokens, and rotating refresh tokens (`HttpOnly; SameSite=Lax` cookies on Web; `FlutterSecureStorage` on native).
+- **Password & Session Auth**: Per-user random-salt `scrypt` password hashing (`hmac.compare_digest`), login rate limiting, custom two-part HMAC-SHA256 signed short-lived access tokens, and revocable refresh tokens (`HttpOnly; SameSite=Lax` rotating cookies on Web, set `cookie_secure: true` behind HTTPS; `FlutterSecureStorage` on native).
 - **Zero-Trust Node Proxy**: Node Agents hold no user credentials and verify every proxied request with **HMAC-SHA256** and a **60-second** anti-replay timestamp window.
 - **Scoped File Access**: Downloads and media streams use **600-second** single-file signed tickets; all workspace file operations are enforced by `RootRegistry` sandboxing with sensitive-file blacklists.

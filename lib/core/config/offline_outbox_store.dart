@@ -8,6 +8,10 @@ class OfflineOutboxItem {
   final String sessionId;
   final String content;
   final String deliveryMode;
+  final String? model;
+  final String? executionModel;
+  final String? mode;
+  final String? effort;
   final String createdAt;
   final String lastError;
 
@@ -17,17 +21,29 @@ class OfflineOutboxItem {
     required this.sessionId,
     required this.content,
     this.deliveryMode = 'queue',
+    this.model,
+    this.executionModel,
+    this.mode,
+    this.effort,
     required this.createdAt,
     this.lastError = '',
   });
 
   factory OfflineOutboxItem.fromJson(Map<String, dynamic> json) {
+    final rawModel = json['model']?.toString().trim();
+    final rawExec = json['execution_model']?.toString().trim();
+    final rawMode = json['mode']?.toString().trim();
+    final rawEffort = json['effort']?.toString().trim();
     return OfflineOutboxItem(
       id: json['id']?.toString() ?? '',
       nodeId: json['node_id']?.toString() ?? '',
       sessionId: json['session_id']?.toString() ?? '',
       content: json['content']?.toString() ?? '',
       deliveryMode: json['delivery_mode']?.toString() ?? 'queue',
+      model: (rawModel != null && rawModel.isNotEmpty) ? rawModel : null,
+      executionModel: (rawExec != null && rawExec.isNotEmpty) ? rawExec : null,
+      mode: (rawMode != null && rawMode.isNotEmpty) ? rawMode : null,
+      effort: (rawEffort != null && rawEffort.isNotEmpty) ? rawEffort : null,
       createdAt: json['created_at']?.toString() ?? '',
       lastError: json['last_error']?.toString() ?? '',
     );
@@ -39,6 +55,10 @@ class OfflineOutboxItem {
         'session_id': sessionId,
         'content': content,
         'delivery_mode': deliveryMode,
+        if (model != null && model!.isNotEmpty) 'model': model,
+        if (executionModel != null && executionModel!.isNotEmpty) 'execution_model': executionModel,
+        if (mode != null && mode!.isNotEmpty) 'mode': mode,
+        if (effort != null && effort!.isNotEmpty) 'effort': effort,
         'created_at': createdAt,
         'last_error': lastError,
       };
@@ -53,6 +73,10 @@ class OfflineOutboxItem {
       sessionId: sessionId,
       content: content ?? this.content,
       deliveryMode: deliveryMode,
+      model: model,
+      executionModel: executionModel,
+      mode: mode,
+      effort: effort,
       createdAt: createdAt,
       lastError: lastError ?? this.lastError,
     );

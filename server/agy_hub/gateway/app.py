@@ -860,9 +860,11 @@ def create_gateway_app(
         payload: UserCreateRequest,
         _admin: UserProfile = Depends(require_admin),
     ) -> UserProfile:
-        if hub_db.get_user_profile_by_username(payload.username):
+        existing = await asyncio.to_thread(hub_db.get_user_profile_by_username, payload.username)
+        if existing:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already exists")
-        return hub_db.create_user(
+        return await asyncio.to_thread(
+            hub_db.create_user,
             username=payload.username,
             password=payload.password,
             display_name=payload.display_name,

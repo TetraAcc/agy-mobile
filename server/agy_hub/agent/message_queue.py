@@ -182,6 +182,7 @@ class SessionMessageQueueManager:
         execution_model: str | None = None,
     ) -> tuple[QueuedMessageItem, int]:
         async with self._lock_for(sid):
+            existed = sid in self._queues
             entry = self._queues.setdefault(sid, _SessionQueueEntry())
             item = QueuedMessageItem(
                 id=secrets.token_hex(6),
@@ -193,7 +194,14 @@ class SessionMessageQueueManager:
                 created_at=time.time(),
             )
             entry.items.append(item)
-            await self._persist()
+            try:
+                await self._persist()
+            except Exception:
+                # Roll back uncommitted mutation so failed enqueue never resurrects on later saves.
+                entry.items = [it for it in entry.items if it.id != item.id]
+                if not existed and not entry.items and not entry.paused and not entry.last_error:
+                    self._queues.pop(sid, None)
+                raise
             pos = len(entry.items)
         self._wakeup.set()
         return item, pos
@@ -205,6 +213,7 @@ class SessionMessageQueueManager:
                 return None
             for idx, item in enumerate(entry.items):
                 if item.id == item_id:
+                    prev_item = item
                     entry.items[idx] = QueuedMessageItem(
                         id=item.id,
                         content=content,
@@ -214,7 +223,11 @@ class SessionMessageQueueManager:
                         effort=item.effort,
                         created_at=item.created_at,
                     )
-                    await self._persist()
+                    try:
+                        await self._persist()
+                    except Exception:
+                        entry.items[idx] = prev_item
+                        raise
                     return self._to_response(sid, entry)
             return None
 
@@ -308,7 +321,13 @@ class SessionMessageQueueManager:
                     entry.paused = False
             else:
                 entry.last_error = ack.message or "发送失败"
-            await self._persist()
+            try:
+                await self._persist()
+            except Exception as exc:
+                logger.error("Failed to persist queue after send_item_now for %s: %s", sid, exc)
+                if ack.ok:
+                    entry.paused = True
+                    entry.last_error = f"消息已确认发送，但队列落盘失败（已暂停防重发）: {exc}"
             return ack
 
     async def _try_dispatch_session(self, sid: str) -> None:
@@ -351,7 +370,16 @@ class SessionMessageQueueManager:
                 entry.paused = True
                 entry.last_error = ack.message or "自动派发失败"
                 logger.warning("Queue auto-paused for %s: %s", sid, entry.last_error)
-            await self._persist()
+            try:
+                await self._persist()
+            except Exception as exc:
+                logger.error("Failed to persist queue after auto-dispatch for %s: %s", sid, exc)
+                entry.paused = True
+                entry.last_error = (
+                    f"消息已确认发送，但队列落盘失败（已暂停防重发）: {exc}"
+                    if ack.ok
+                    else f"{entry.last_error}; 队列落盘失败: {exc}"
+                )
 
     async def _dispatch_loop(self) -> None:
         try:
@@ -368,7 +396,10 @@ class SessionMessageQueueManager:
                 for sid in active_sids:
                     if self._stopped:
                         break
-                    await self._try_dispatch_session(sid)
+                    try:
+                        await self._try_dispatch_session(sid)
+                    except Exception as exc:
+                        logger.exception("Queue dispatch error for %s: %s", sid, exc)
 
                 await asyncio.sleep(self.poll_interval)
         except asyncio.CancelledError:

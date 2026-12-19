@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import os
 import re
 import stat as stat_mod
+import sys
 import tempfile
 import threading
 import urllib.parse
 from pathlib import Path
+from typing import Iterator
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 
 from agy_hub.common.schemas import (
     FileContentResponse,
@@ -53,17 +61,68 @@ BINARY_EXTENSIONS: set[str] = {
 _HIDDEN_LIST_IGNORE = {".env.example", ".gitignore"}
 _SKIP_DIR_NAMES = {"node_modules", "build", ".dart_tool", "__pycache__", "venv", ".venv"}
 _WRITE_LOCKS_GUARD = threading.Lock()
-_WRITE_LOCKS: dict[str, threading.Lock] = {}
+_WRITE_LOCKS: dict[str, tuple[threading.Lock, int]] = {}
 
 
-def _write_lock_for(path_obj: Path) -> threading.Lock:
-    key = os.path.normcase(str(path_obj.resolve()))
+@contextlib.contextmanager
+def _write_lock_for(path_obj: Path) -> Iterator[None]:
+    """Acquire a ref-counted in-process lock plus a cross-process advisory lock."""
+    raw_resolved = str(path_obj.resolve())
+    # Preserve case on POSIX filesystems; fold only on Windows.
+    key = os.path.normcase(raw_resolved) if sys.platform == "win32" else raw_resolved
     with _WRITE_LOCKS_GUARD:
-        lock = _WRITE_LOCKS.get(key)
-        if lock is None:
+        entry = _WRITE_LOCKS.get(key)
+        if entry is None:
             lock = threading.Lock()
-            _WRITE_LOCKS[key] = lock
-        return lock
+            _WRITE_LOCKS[key] = (lock, 1)
+        else:
+            lock, ref_count = entry
+            _WRITE_LOCKS[key] = (lock, ref_count + 1)
+
+    lock_hash = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+    lock_file_path = Path(tempfile.gettempdir()) / f"agy_edit_{lock_hash}.lock"
+    lock_fd: int | None = None
+    try:
+        with lock:
+            try:
+                lock_fd = os.open(str(lock_file_path), os.O_CREAT | os.O_RDWR, 0o600)
+                if sys.platform == "win32":
+                    os.lseek(lock_fd, 0, os.SEEK_SET)
+                    msvcrt.locking(lock_fd, msvcrt.LK_LOCK, 1)
+                else:
+                    fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            except OSError:
+                if lock_fd is not None:
+                    try:
+                        os.close(lock_fd)
+                    except OSError:
+                        pass
+                    lock_fd = None
+            try:
+                yield
+            finally:
+                if lock_fd is not None:
+                    try:
+                        if sys.platform == "win32":
+                            os.lseek(lock_fd, 0, os.SEEK_SET)
+                            msvcrt.locking(lock_fd, msvcrt.LK_UNLCK, 1)
+                        else:
+                            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                    try:
+                        os.close(lock_fd)
+                    except OSError:
+                        pass
+    finally:
+        with _WRITE_LOCKS_GUARD:
+            cur = _WRITE_LOCKS.get(key)
+            if cur is not None:
+                cur_lock, ref_count = cur
+                if ref_count <= 1:
+                    _WRITE_LOCKS.pop(key, None)
+                else:
+                    _WRITE_LOCKS[key] = (cur_lock, ref_count - 1)
 
 
 class SandboxError(PermissionError):
@@ -432,30 +491,59 @@ class RootRegistry:
                 if expected_sha256:
                     if current_sha256 != expected_sha256:
                         raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
-                elif expected_mtime is not None and abs(stat_before.st_mtime - expected_mtime) > 0.05:
+                elif expected_mtime is not None and abs(stat_before.st_mtime - expected_mtime) > 1e-4:
                     raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
                 try:
-                    existing_bytes.decode("utf-8", errors="strict")
+                    existing_text = existing_bytes.decode("utf-8", errors="strict")
                 except UnicodeDecodeError as exc:
                     raise SandboxError("Non-UTF-8 file cannot be safely overwritten as UTF-8", status_code=409) from exc
             else:
+                existing_text = None
                 if expected_sha256 is not None:
                     raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
-                if expected_mtime is not None and abs(stat_before.st_mtime - expected_mtime) > 0.05:
+                if expected_mtime is not None and abs(stat_before.st_mtime - expected_mtime) > 1e-4:
                     raise SandboxError("File has been modified on disk; reload before saving", status_code=409)
 
-            use_bom = bom if bom is not None else (existing_bytes.startswith(b"\xef\xbb\xbf") if existing_bytes is not None else False)
-            use_crlf = (
-                (newline == "crlf")
-                if newline in ("lf", "crlf")
-                else (b"\r\n" in existing_bytes if existing_bytes is not None else False)
-            )
-            normalized_content = content.replace("\r\n", "\n")
-            if use_crlf:
-                normalized_content = normalized_content.replace("\n", "\r\n")
-            encoded = normalized_content.encode("utf-8")
-            if use_bom:
-                encoded = b"\xef\xbb\xbf" + encoded
+            has_crlf = existing_bytes is not None and b"\r\n" in existing_bytes
+            has_bare_lf = existing_bytes is not None and b"\n" in existing_bytes.replace(b"\r\n", b"")
+            is_mixed_newlines = has_crlf and has_bare_lf
+
+            if (
+                existing_bytes is not None
+                and existing_text is not None
+                and newline not in ("lf", "crlf")
+                and bom is None
+            ):
+                existing_body = existing_text[1:] if existing_text.startswith("\ufeff") else existing_text
+                if content.replace("\r\n", "\n") == existing_body.replace("\r\n", "\n"):
+                    encoded = existing_bytes
+                    normalized_content = existing_body
+                elif is_mixed_newlines:
+                    raise SandboxError(
+                        "File uses mixed LF/CRLF line endings; specify newline='lf' or 'crlf' before saving",
+                        status_code=409,
+                    )
+                else:
+                    use_bom = existing_bytes.startswith(b"\xef\xbb\xbf")
+                    normalized_content = content.replace("\r\n", "\n")
+                    if has_crlf:
+                        normalized_content = normalized_content.replace("\n", "\r\n")
+                    encoded = normalized_content.encode("utf-8")
+                    if use_bom:
+                        encoded = b"\xef\xbb\xbf" + encoded
+            else:
+                use_bom = bom if bom is not None else (existing_bytes.startswith(b"\xef\xbb\xbf") if existing_bytes is not None else False)
+                use_crlf = (
+                    (newline == "crlf")
+                    if newline in ("lf", "crlf")
+                    else has_crlf
+                )
+                normalized_content = content.replace("\r\n", "\n")
+                if use_crlf:
+                    normalized_content = normalized_content.replace("\n", "\r\n")
+                encoded = normalized_content.encode("utf-8")
+                if use_bom:
+                    encoded = b"\xef\xbb\xbf" + encoded
 
             if len(encoded) > max_bytes:
                 raise SandboxError(f"File content exceeds max allowed size ({max_bytes} bytes)", status_code=413)
@@ -466,6 +554,10 @@ class RootRegistry:
                 with os.fdopen(fd, "wb") as handle:
                     handle.write(encoded)
                     handle.flush()
+                    try:
+                        os.fsync(handle.fileno())
+                    except OSError:
+                        pass
                 try:
                     os.chmod(tmp_path, stat_mod.S_IMODE(stat_before.st_mode))
                 except OSError:

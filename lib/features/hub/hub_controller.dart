@@ -578,15 +578,25 @@ class HubController extends Notifier<HubState> {
     final authState = ref.read(authControllerProvider);
     final userId = '${user.id}';
     final baseUrl = authState.serverConfig.baseUrl;
+    final scope = SessionCacheStore.scopeKeyFor(baseUrl: baseUrl, userId: userId);
     OfflineOutboxStore.setActiveScope(baseUrl: baseUrl, userId: userId);
     SessionCacheStore.setActiveScope(baseUrl: baseUrl, userId: userId);
     state = state.copyWith(isInitializing: true);
     try {
       final results = await Future.wait<dynamic>([
-        OfflineOutboxStore.load(),
-        SessionCacheStore.loadSnapshot(),
+        OfflineOutboxStore.load(scopeKey: scope),
+        SessionCacheStore.loadSnapshot(scopeKey: scope),
       ]);
       if (_disposed || ref.read(authControllerProvider).status == AuthStatus.unauthenticated) return;
+      final curAuth = ref.read(authControllerProvider);
+      final curUser = curAuth.user;
+      if (curUser != null) {
+        final curScope = SessionCacheStore.scopeKeyFor(
+          baseUrl: curAuth.serverConfig.baseUrl,
+          userId: '${curUser.id}',
+        );
+        if (curScope != scope) return;
+      }
 
       final loadedOutbox = results[0] as List<OfflineOutboxItem>;
       _cacheSnapshot = results[1] as CachedHubSnapshot;
@@ -764,6 +774,14 @@ class HubController extends Notifier<HubState> {
   }
 
   Future<void> reset() async {
+    final authState = ref.read(authControllerProvider);
+    final user = authState.user;
+    final scope = user != null
+        ? SessionCacheStore.scopeKeyFor(
+            baseUrl: authState.serverConfig.baseUrl,
+            userId: '${user.id}',
+          )
+        : null;
     _quotaTimer?.cancel();
     _quotaTimer = null;
     _cachePersistTimer?.cancel();
@@ -777,9 +795,11 @@ class HubController extends Notifier<HubState> {
     if (AndroidNativeBridge.isAndroidNative) {
       unawaited(AndroidNativeBridge.stopRunningNotification());
     }
-    unawaited(OfflineOutboxStore.clear());
-    unawaited(SessionCacheStore.clear());
     state = const HubState();
+    await Future.wait([
+      OfflineOutboxStore.clear(scopeKey: scope),
+      SessionCacheStore.clear(scopeKey: scope),
+    ]);
   }
 
   Future<String?> switchNode(String nodeId) async {
@@ -1141,8 +1161,15 @@ class HubController extends Notifier<HubState> {
         treesByNode: nextTrees,
         sessionsByKey: _cacheSnapshot.sessionsByKey,
       );
-      unawaited(SessionCacheStore.saveNodes(updatedNodes, selectedNodeId: nodeId));
-      unawaited(SessionCacheStore.saveSessionTree(nodeId, projectsForUi, generalForUi));
+      unawaited(
+        SessionCacheStore.saveNodesAndSessionTree(
+          nodes: updatedNodes,
+          nodeId: nodeId,
+          projects: projectsForUi,
+          generalSessions: generalForUi,
+          selectedNodeId: nodeId,
+        ),
+      );
 
       if (autoSelectFirst) {
         final preferred = _findFirstSession(
@@ -1589,11 +1616,15 @@ class HubController extends Notifier<HubState> {
         text.contains('network');
   }
 
-  Future<void> _enqueueOfflineOutbox({
+  Future<bool> _enqueueOfflineOutbox({
     required String nodeId,
     required String sessionId,
     required String content,
     required String deliveryMode,
+    String? model,
+    String? executionModel,
+    String? mode,
+    String? effort,
     String lastError = '',
   }) async {
     final item = OfflineOutboxItem(
@@ -1602,12 +1633,22 @@ class HubController extends Notifier<HubState> {
       sessionId: sessionId,
       content: content,
       deliveryMode: deliveryMode,
+      model: model,
+      executionModel: executionModel,
+      mode: mode,
+      effort: effort,
       createdAt: DateTime.now().toIso8601String(),
       lastError: lastError,
     );
     final next = [...state.offlineOutbox, item];
-    state = state.copyWith(offlineOutbox: next);
-    await OfflineOutboxStore.save(next);
+    final saved = await OfflineOutboxStore.save(next);
+    if (!saved) {
+      return false;
+    }
+    if (!_disposed) {
+      state = state.copyWith(offlineOutbox: next);
+    }
+    return true;
   }
 
   Future<String?> sendMessage(
@@ -1653,23 +1694,33 @@ class HubController extends Notifier<HubState> {
 
     final current = state.currentNode;
     final canStageOffline = toSend.isEmpty && !interrupt;
+    final String? modelToSend =
+        state.pendingSwitchModel.isNotEmpty ? state.pendingSwitchModel : null;
+    final String? execModelToSend = state.selectedExecutionModel.isNotEmpty
+        ? state.selectedExecutionModel
+        : null;
+    final String modeToSend = state.selectedMode;
+    final String effortToSend = state.selectedEffort;
+
     if (canStageOffline &&
         state.wsState != WsConnState.connected &&
         current != null &&
         !current.isOnline &&
         !current.isLocal) {
-      await _enqueueOfflineOutbox(
+      final staged = await _enqueueOfflineOutbox(
         nodeId: nodeId,
         sessionId: sid,
         content: finalText,
         deliveryMode: deliveryMode,
+        model: modelToSend,
+        executionModel: execModelToSend,
+        mode: modeToSend,
+        effort: effortToSend,
         lastError: '当前节点离线，已暂存等待恢复发送',
       );
+      if (!staged) return '离线暂存写入失败，请保留草稿后重试';
       return null;
     }
-
-    final String? modelToSend =
-        state.pendingSwitchModel.isNotEmpty ? state.pendingSwitchModel : null;
 
     final shouldQueue =
         !interrupt &&
@@ -1717,13 +1768,23 @@ class HubController extends Notifier<HubState> {
         return null;
       } catch (e) {
         if (canStageOffline && _isTransientNetworkError(e)) {
-          await _enqueueOfflineOutbox(
+          final staged = await _enqueueOfflineOutbox(
             nodeId: nodeId,
             sessionId: sid,
             content: finalText,
             deliveryMode: deliveryMode,
+            model: modelToSend,
+            executionModel: execModelToSend,
+            mode: modeToSend,
+            effort: effortToSend,
             lastError: e is ApiException ? e.message : '网络异常，等待重连发送',
           );
+          if (!staged) {
+            if (toSend.isNotEmpty) {
+              state = state.copyWith(pendingAttachments: toSend);
+            }
+            return '网络异常且离线暂存失败，请保留草稿后重试';
+          }
           return null;
         }
         if (toSend.isNotEmpty) {
@@ -1769,48 +1830,45 @@ class HubController extends Notifier<HubState> {
     }
 
     try {
-      final execModelToSend = state.selectedExecutionModel.isNotEmpty
-          ? state.selectedExecutionModel
-          : null;
-      final (bool ok, String msg) = (deliveryMode == 'immediate' ||
-              interrupt ||
-              state.selectedMode != 'auto' ||
-              execModelToSend != null)
-          ? await (() async {
-              final res = await _api.sendMessageWithMode(
-                nodeId,
-                sid,
-                content: finalText,
-                model: modelToSend,
-                executionModel: execModelToSend,
-                mode: state.selectedMode,
-                effort: state.selectedEffort,
-                deliveryMode: deliveryMode == 'immediate' ? 'immediate' : 'queue',
-                interrupt: interrupt,
-              );
-              return (res.ok, res.message);
-            })()
-          : await _api.sendMessage(
-              nodeId,
-              sid,
-              content: finalText,
-              model: modelToSend,
-            );
-      if (!ok) {
+      final res = await _api.sendMessageWithMode(
+        nodeId,
+        sid,
+        content: finalText,
+        model: modelToSend,
+        executionModel: execModelToSend,
+        mode: modeToSend,
+        effort: effortToSend,
+        deliveryMode: deliveryMode == 'immediate' ? 'immediate' : 'queue',
+        interrupt: interrupt,
+      );
+      if (!res.ok) {
         rollbackOptimistic();
-        return msg.isNotEmpty ? msg : '发送失败';
+        return res.message.isNotEmpty ? res.message : '发送失败';
+      }
+      if (res.queued) {
+        final cleanedMessages =
+            state.messages.where((m) => !identical(m, optimisticMsg)).toList();
+        state = state.copyWith(messages: cleanedMessages);
+        unawaited(refreshSessionQueue());
       }
       return null;
     } catch (e) {
       rollbackOptimistic();
       if (canStageOffline && _isTransientNetworkError(e)) {
-        await _enqueueOfflineOutbox(
+        final staged = await _enqueueOfflineOutbox(
           nodeId: nodeId,
           sessionId: sid,
           content: finalText,
           deliveryMode: deliveryMode,
+          model: modelToSend,
+          executionModel: execModelToSend,
+          mode: modeToSend,
+          effort: effortToSend,
           lastError: e is ApiException ? e.message : '网络异常，等待重连发送',
         );
+        if (!staged) {
+          return '网络异常且离线暂存失败，请保留草稿后重试';
+        }
         return null;
       }
       return e is ApiException ? e.message : '发送失败: $e';
@@ -2043,11 +2101,15 @@ class HubController extends Notifier<HubState> {
             item.nodeId,
             item.sessionId,
             content: item.content,
-            model: (item.nodeId == state.selectedNodeId &&
-                    item.sessionId == state.activeSessionId &&
-                    state.pendingSwitchModel.isNotEmpty)
-                ? state.pendingSwitchModel
-                : null,
+            model: item.model ??
+                ((item.nodeId == state.selectedNodeId &&
+                        item.sessionId == state.activeSessionId &&
+                        state.pendingSwitchModel.isNotEmpty)
+                    ? state.pendingSwitchModel
+                    : null),
+            executionModel: item.executionModel,
+            mode: item.mode ?? state.selectedMode,
+            effort: item.effort ?? state.selectedEffort,
             deliveryMode: item.deliveryMode,
           );
           if (_disposed) break;
@@ -2057,14 +2119,21 @@ class HubController extends Notifier<HubState> {
             final updated = state.offlineOutbox
                 .map((e) => e.id == item.id ? e.copyWith(lastError: errMsg) : e)
                 .toList();
-            state = state.copyWith(offlineOutbox: updated);
-            await OfflineOutboxStore.save(updated);
+            final saved = await OfflineOutboxStore.save(updated);
+            if (saved) {
+              state = state.copyWith(offlineOutbox: updated);
+            } else {
+              firstError = '$errMsg（离线队列保存失败）';
+            }
             continue;
           }
 
           final remaining = state.offlineOutbox.where((e) => e.id != item.id).toList();
+          final removedSaved = await OfflineOutboxStore.save(remaining);
           state = state.copyWith(offlineOutbox: remaining);
-          await OfflineOutboxStore.save(remaining);
+          if (!removedSaved) {
+            firstError ??= '消息已补发，但本地离线记录清理失败，请手动核对';
+          }
 
           if (item.nodeId == state.selectedNodeId && item.sessionId == state.activeSessionId) {
             if (res.queued) {
@@ -2094,8 +2163,10 @@ class HubController extends Notifier<HubState> {
           final updated = state.offlineOutbox
               .map((it) => it.id == item.id ? it.copyWith(lastError: errMsg) : it)
               .toList();
-          state = state.copyWith(offlineOutbox: updated);
-          await OfflineOutboxStore.save(updated);
+          final saved = await OfflineOutboxStore.save(updated);
+          if (saved) {
+            state = state.copyWith(offlineOutbox: updated);
+          }
           if (_isTransientNetworkError(e)) {
             if (!manual) break;
           }
@@ -2116,14 +2187,18 @@ class HubController extends Notifier<HubState> {
     final next = state.offlineOutbox
         .map((e) => e.id == itemId ? e.copyWith(content: cleaned, lastError: '') : e)
         .toList();
-    state = state.copyWith(offlineOutbox: next);
-    await OfflineOutboxStore.save(next);
+    final saved = await OfflineOutboxStore.save(next);
+    if (saved) {
+      state = state.copyWith(offlineOutbox: next);
+    }
   }
 
   Future<void> removeOfflineOutboxItem(String itemId) async {
     final next = state.offlineOutbox.where((e) => e.id != itemId).toList();
-    state = state.copyWith(offlineOutbox: next);
-    await OfflineOutboxStore.save(next);
+    final saved = await OfflineOutboxStore.save(next);
+    if (saved) {
+      state = state.copyWith(offlineOutbox: next);
+    }
   }
 
   Future<void> clearActiveOfflineOutbox() async {
@@ -2132,8 +2207,10 @@ class HubController extends Notifier<HubState> {
     final next = state.offlineOutbox
         .where((e) => !(e.nodeId == nodeId && e.sessionId == sid))
         .toList();
-    state = state.copyWith(offlineOutbox: next);
-    await OfflineOutboxStore.save(next);
+    final saved = await OfflineOutboxStore.save(next);
+    if (saved) {
+      state = state.copyWith(offlineOutbox: next);
+    }
   }
 
   (Map<String, List<SessionItem>>, List<SessionItem>) _insertPlaceholderSession({
@@ -2451,6 +2528,14 @@ class HubController extends Notifier<HubState> {
     final nodeId = state.selectedNodeId;
     if (nodeId.isEmpty) return null;
     if (!state.canDelete) return '当前账户无删除权限';
+    final authState = ref.read(authControllerProvider);
+    final user = authState.user;
+    final scope = user != null
+        ? SessionCacheStore.scopeKeyFor(
+            baseUrl: authState.serverConfig.baseUrl,
+            userId: '${user.id}',
+          )
+        : null;
 
     try {
       final (ok, msg) = await _api.deleteSession(nodeId, sessionId, purgeDisk: purgeDisk);
@@ -2465,7 +2550,7 @@ class HubController extends Notifier<HubState> {
         treesByNode: _cacheSnapshot.treesByNode,
         sessionsByKey: nextSessions,
       );
-      unawaited(SessionCacheStore.removeSession(nodeId, sessionId));
+      unawaited(SessionCacheStore.removeSession(nodeId, sessionId, scopeKey: scope));
 
       if (state.activeSessionId == sessionId) {
         _socket?.unsubscribe(sessionId);
