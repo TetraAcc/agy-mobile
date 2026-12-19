@@ -9,7 +9,7 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
-  String get appTitle => 'TetraSync';
+  String get appTitle => 'AGY Remote';
 
   @override
   String zoomBadge(int percent) {

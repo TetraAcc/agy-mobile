@@ -1,6 +1,6 @@
 {
   "@@locale": "zh",
-  "appTitle": "TetraSync",
+  "appTitle": "AGY Remote",
   "zoomBadge": "字号 {percent}%",
   "@zoomBadge": {
     "placeholders": {
