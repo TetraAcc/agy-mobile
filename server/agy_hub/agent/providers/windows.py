@@ -698,6 +698,31 @@ class WindowsEngineProvider(BaseEngineProvider):
             msg = f"Sent via Connect-RPC (model={model.strip()})" if requested_model and model else "Sent via Connect-RPC"
             return ActionAckResponse(ok=True, session_id=sid, message=msg)
         except httpx.HTTPStatusError as exc:
+            if norm_mode == "plan" and 400 <= exc.response.status_code < 500:
+                logger.warning(
+                    "SendUserCascadeMessage rejected Plan cascadeConfig (%s), retrying with read-only constraint intact",
+                    exc,
+                )
+                readonly_cfg: dict[str, Any] = {
+                    "conversationalPlannerMode": "CONVERSATIONAL_PLANNER_MODE_READ_ONLY",
+                }
+                if requested_model:
+                    readonly_cfg["requestedModel"] = requested_model
+                if len(planner_cfg) > len(readonly_cfg):
+                    try:
+                        await self._rpc_post(
+                            "SendUserCascadeMessage",
+                            {**base_payload, "cascadeConfig": {"plannerConfig": readonly_cfg}},
+                            timeout=5.0,
+                        )
+                        return ActionAckResponse(ok=True, session_id=sid, message="Sent via Connect-RPC (plan read-only)")
+                    except Exception as retry_exc:
+                        logger.warning("SendUserCascadeMessage read-only retry failed (%s)", retry_exc)
+                return ActionAckResponse(
+                    ok=False,
+                    session_id=sid,
+                    message=f"Plan 只读模式被引擎拒绝，已中止发送以防越权执行 ({exc.response.status_code})",
+                )
             if planner_cfg and 400 <= exc.response.status_code < 500:
                 logger.warning(
                     "SendUserCascadeMessage rejected cascadeConfig (%s), retrying with minimal override",
@@ -722,6 +747,12 @@ class WindowsEngineProvider(BaseEngineProvider):
             else:
                 logger.warning("SendUserCascadeMessage failed (%s), falling back to agentapi", exc)
         except Exception as exc:
+            if norm_mode == "plan":
+                return ActionAckResponse(
+                    ok=False,
+                    session_id=sid,
+                    message=f"Plan 只读模式发送失败，已中止回退以防越权执行: {exc}",
+                )
             logger.warning("SendUserCascadeMessage failed (%s), falling back to agentapi", exc)
 
         hub = await asyncio.to_thread(self._discover_hub_sync)

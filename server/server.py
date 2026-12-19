@@ -5,10 +5,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import secrets
 import sys
-import tempfile
 from pathlib import Path
 
 import uvicorn
@@ -17,34 +15,11 @@ from agy_hub.agent.app import create_agent_app
 from agy_hub.agent.config import load_agent_config
 from agy_hub.gateway.app import create_gateway_app
 from agy_hub.gateway.cli import build_user_parser, run_user_command
-from agy_hub.gateway.config import load_gateway_config
+from agy_hub.gateway.config import load_gateway_config, write_restricted_json
 
 
 def _write_restricted_json(path: Path, payload: dict[str, object]) -> None:
-    """Atomically write JSON config with owner-only (0600) permissions."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
-    try:
-        try:
-            os.chmod(tmp_name, 0o600)
-        except OSError:
-            pass
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-        os.replace(tmp_name, path)
-        tmp_name = ""
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
-    finally:
-        if tmp_name and os.path.exists(tmp_name):
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
+    write_restricted_json(path, payload)
 
 
 def _read_existing_internal_secret(path: Path, label: str) -> str:
@@ -198,6 +173,18 @@ def main(argv: list[str] | None = None) -> int:
                 "NOTE: cookie_secure=false (local HTTP mode). "
                 "For remote HTTPS / reverse-proxy deployments, pass --cookie-secure or set cookie_secure=true."
             )
+        if not wrote_gw and not wrote_ag and gw_path.exists() and ag_path.exists():
+            try:
+                gw_secret = _read_existing_internal_secret(gw_path, "gateway_config.json")
+                ag_secret = _read_existing_internal_secret(ag_path, "agent_config.json")
+                if gw_secret != ag_secret:
+                    print(
+                        "WARNING: internal_secret mismatch between gateway_config.json and agent_config.json! "
+                        "Update one to match the other, or re-run with --force to regenerate both.",
+                        file=sys.stderr,
+                    )
+            except ValueError as exc:
+                print(f"WARNING: {exc}", file=sys.stderr)
         return 0
 
     if args.command == "user":

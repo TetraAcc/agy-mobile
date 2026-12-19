@@ -249,6 +249,8 @@ def test_plan_waiting_elicitation_and_notify_user_detected_as_approval() -> None
 
 
 def test_n01_cancelled_persist_does_not_overwrite_newer_queue(tmp_path: Path) -> None:
+    import threading
+
     brain_dir = tmp_path / "brain"
     brain_dir.mkdir()
     provider = MagicMock()
@@ -256,38 +258,40 @@ def test_n01_cancelled_persist_does_not_overwrite_newer_queue(tmp_path: Path) ->
 
     async def _run() -> None:
         qm = SessionMessageQueueManager(provider, poll_interval=0.05, cooldown_seconds=0.0)
-        qm._queues["s1"] = MagicMock(paused=False, last_error="", items=[])
-        qm._queues.clear()
-
         await qm.enqueue("s1", "first")
+
         orig_write = qm._write_snapshot_sync
-        entered_a = asyncio.Event()
-        release_a = asyncio.Event()
+        entered_a = threading.Event()
+        release_a = threading.Event()
+        finished_a = threading.Event()
 
         def _slow_write(serializable: dict, seq: int | None = None) -> None:
             if seq == 2:
                 entered_a.set()
-                import time
-                deadline = time.monotonic() + 2.0
-                while not release_a.is_set() and time.monotonic() < deadline:
-                    time.sleep(0.01)
+                assert release_a.wait(timeout=3.0)
+                try:
+                    orig_write(serializable, seq=seq)
+                finally:
+                    finished_a.set()
+                return
             orig_write(serializable, seq=seq)
 
-        # Simulate enqueue A (seq=2) cancelled while thread writes, then enqueue B (seq=3) succeeds, then A finishes
         qm._write_snapshot_sync = _slow_write  # type: ignore[method-assign]
         t_a = asyncio.create_task(qm.enqueue("s1", "A"))
-        await asyncio.sleep(0.02)
+        assert await asyncio.to_thread(entered_a.wait, 2.0)
         t_a.cancel()
         try:
             await t_a
         except asyncio.CancelledError:
             pass
 
+        # Enqueue B on a separate session while A's thread is still paused, then release A.
+        await qm.enqueue("s2", "B")
         release_a.set()
-        await qm.enqueue("s1", "B")
+        assert await asyncio.to_thread(finished_a.wait, 2.0)
+
         qm2 = SessionMessageQueueManager(provider, poll_interval=0.05, cooldown_seconds=0.0)
-        contents = [i.content for i in qm2.get_queue("s1").items]
-        assert "B" in contents
+        assert [i.content for i in qm2.get_queue("s2").items] == ["B"]
 
     asyncio.run(_run())
 
@@ -300,13 +304,23 @@ def test_n02_plan_session_never_falls_back_to_unconstrained_create(tmp_path: Pat
     cfg = AgentConfig(node_id="win", platform="windows", internal_secret="s" * 32)
     provider = WindowsEngineProvider(cfg, RootRegistry())
     called_conv_rpc = False
+    start_calls = 0
+    send_calls = 0
+
+    async def _alive() -> bool:
+        return True
 
     async def _fake_rpc(method: str, payload: dict, timeout: float = 8.0) -> dict:
+        nonlocal start_calls
         if method == "StartCascade":
+            start_calls += 1
             return {"cascadeId": "11111111-1111-4111-8111-111111111111"}
         raise AssertionError(f"Unexpected RPC {method}")
 
     async def _fake_send(*args, **kwargs):
+        nonlocal send_calls
+        send_calls += 1
+        assert kwargs.get("mode") == "plan"
         return ActionAckResponse(ok=False, session_id="11111111-1111-4111-8111-111111111111", message="rejected")
 
     async def _fake_conv_rpc(*args, **kwargs):
@@ -314,13 +328,57 @@ def test_n02_plan_session_never_falls_back_to_unconstrained_create(tmp_path: Pat
         called_conv_rpc = True
         return {"conversationId": "22222222-2222-4222-8222-222222222222"}
 
+    provider.is_engine_alive = _alive  # type: ignore[method-assign]
+    provider._discover_hub_sync = lambda: {}  # type: ignore[method-assign]
+    provider._build_agentapi_env = lambda hub: {"ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:9999"}  # type: ignore[method-assign]
     provider._rpc_post = _fake_rpc  # type: ignore[method-assign]
     provider.send_message = _fake_send  # type: ignore[method-assign]
     provider._conversation_rpc_post = _fake_conv_rpc  # type: ignore[method-assign]
 
     res = asyncio.run(provider.create_session("plan something", mode="plan"))
     assert res.ok is False
+    assert res.session_id == "11111111-1111-4111-8111-111111111111"
+    assert start_calls == 1
+    assert send_calls == 1
     assert called_conv_rpc is False
+
+
+def test_n02_send_message_plan_never_drops_readonly_on_4xx() -> None:
+    import httpx
+    from agy_hub.agent.config import AgentConfig
+    from agy_hub.agent.providers.windows import WindowsEngineProvider
+    from agy_hub.common.sandbox import RootRegistry
+
+    cfg = AgentConfig(node_id="win", platform="windows", internal_secret="s" * 32)
+    provider = WindowsEngineProvider(cfg, RootRegistry())
+    seen_modes: list[str | None] = []
+
+    async def _alive() -> bool:
+        return True
+
+    async def _fake_rpc(method: str, payload: dict, timeout: float = 5.0) -> dict:
+        assert method == "SendUserCascadeMessage"
+        p_cfg = ((payload.get("cascadeConfig") or {}).get("plannerConfig") or {})
+        seen_modes.append(p_cfg.get("conversationalPlannerMode"))
+        req = httpx.Request("POST", "http://127.0.0.1/rpc")
+        resp = httpx.Response(400, request=req, text="bad config")
+        raise httpx.HTTPStatusError("400", request=req, response=resp)
+
+    provider.is_engine_alive = _alive  # type: ignore[method-assign]
+    provider._rpc_post = _fake_rpc  # type: ignore[method-assign]
+
+    ack = asyncio.run(
+        provider.send_message(
+            "11111111-1111-4111-8111-111111111111",
+            content="read only please",
+            model="gemini-3.8-flash-high",
+            mode="plan",
+            effort="high",
+        )
+    )
+    assert ack.ok is False
+    assert seen_modes
+    assert all(m == "CONVERSATIONAL_PLANNER_MODE_READ_ONLY" for m in seen_modes)
 
 
 def test_n06_server_init_preserves_pairing_when_agent_recreated(tmp_path: Path) -> None:
@@ -362,3 +420,134 @@ def test_p0_02_concurrent_same_sha256_writes_serialized(tmp_path: Path) -> None:
         results = [r1.result(), r2.result()]
     assert results.count(True) == 1
     assert results.count(False) == 1
+
+
+def test_r01_enqueue_failure_rolls_back_and_dispatch_persist_error_pauses(tmp_path: Path) -> None:
+    brain_dir = tmp_path / "brain"
+    brain_dir.mkdir()
+    provider = MagicMock()
+    provider.brain_dir = brain_dir
+    send_calls = 0
+
+    async def _is_running(_sid: str) -> bool:
+        return False
+
+    async def _send(*args, **kwargs) -> ActionAckResponse:
+        nonlocal send_calls
+        send_calls += 1
+        return ActionAckResponse(ok=True, session_id="s1", message="ok")
+
+    provider.is_session_running = _is_running
+    provider.send_message = _send
+
+    async def _run() -> None:
+        qm = SessionMessageQueueManager(provider, poll_interval=0.05, cooldown_seconds=0.0)
+        orig_write = qm._write_snapshot_sync
+        fail_next = True
+
+        def _maybe_fail(serializable: dict, seq: int | None = None) -> None:
+            if fail_next:
+                raise OSError("disk full")
+            orig_write(serializable, seq=seq)
+
+        qm._write_snapshot_sync = _maybe_fail  # type: ignore[method-assign]
+        with pytest.raises(OSError):
+            await qm.enqueue("s1", "ghost")
+        assert qm.get_queue("s1").items == []
+
+        fail_next = False
+        await qm.enqueue("s1", "real")
+        qm2 = SessionMessageQueueManager(provider, poll_interval=0.05, cooldown_seconds=0.0)
+        assert [i.content for i in qm2.get_queue("s1").items] == ["real"]
+
+        # Confirmed send followed by persist failure pauses queue instead of crashing.
+        fail_next = True
+        await qm._try_dispatch_session("s1")
+        q_state = qm.get_queue("s1")
+        assert send_calls == 1
+        assert q_state.paused is True
+        assert q_state.items == []
+
+    asyncio.run(_run())
+
+
+def test_r04_transcript_media_case_sensitive_and_file_uri() -> None:
+    from agy_hub.common.transcript import _extract_user_media
+
+    raw_meta = (
+        "<ADDITIONAL_METADATA>\n"
+        "The user has uploaded 3 image(s):\n"
+        "- /project/Sample.png\n"
+        "- /project/sample.png\n"
+        "- file:///project/uri_img.png\n"
+        "- C:\\Users\\demo\\shot.png\n"
+        "</ADDITIONAL_METADATA>"
+    )
+    items = _extract_user_media({}, raw_meta)
+    uris = [i.uri for i in items]
+    assert "/project/Sample.png" in uris
+    assert "/project/sample.png" in uris
+    assert "/project/uri_img.png" in uris
+    assert items[-1].filename == "shot.png"
+
+
+def test_p0_02_mixed_newlines_and_r06_lock_cleanup(tmp_path: Path) -> None:
+    from agy_hub.common import sandbox
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    mixed = ws / "mixed.txt"
+    raw = b"line1\r\nline2\nline3\r\n"
+    mixed.write_bytes(raw)
+    reg = RootRegistry()
+    reg.register_root("ws", ws, readonly=False)
+
+    # Unchanged save preserves exact original bytes byte-for-byte.
+    read_res = reg.read_text_file("ws", "mixed.txt")
+    reg.write_text_file("ws", "mixed.txt", read_res.content, expected_sha256=read_res.sha256)
+    assert mixed.read_bytes() == raw
+
+    # Edited mixed-newline file without explicit newline mode rejects with 409.
+    sha = reg.read_text_file("ws", "mixed.txt").sha256
+    with pytest.raises(Exception) as exc_info:
+        reg.write_text_file("ws", "mixed.txt", "line1\nchanged\nline3\n", expected_sha256=sha)
+    assert getattr(exc_info.value, "status_code", None) == 409
+
+    # Lock table must be empty after completed writes (R-06).
+    assert len(sandbox._WRITE_LOCKS) == 0
+
+
+def test_n04_gateway_persist_preserves_restricted_mode(tmp_path: Path) -> None:
+    import os
+    import stat
+    import sys
+    from agy_hub.gateway.config import (
+        GatewayConfig,
+        NodeConfig,
+        persist_gateway_nodes,
+        persist_gateway_notification_settings,
+        write_restricted_json,
+    )
+
+    cfg_path = tmp_path / "gateway_config.json"
+    write_restricted_json(
+        cfg_path,
+        {
+            "host": "127.0.0.1",
+            "port": 8768,
+            "signing_secret": "s" * 32,
+            "internal_secret": "i" * 32,
+            "nodes": {},
+        },
+    )
+    cfg = GatewayConfig(
+        config_file_path=str(cfg_path),
+        signing_secret="s" * 32,
+        internal_secret="i" * 32,
+        nodes={"n1": NodeConfig(name="N1", base_url="http://127.0.0.1:8765")},
+    )
+    assert persist_gateway_nodes(cfg) is True
+    assert persist_gateway_notification_settings(cfg, {"ntfy_url": "https://example.com"}) is True
+    if sys.platform != "win32":
+        mode = stat.S_IMODE(os.stat(cfg_path).st_mode)
+        assert mode == 0o600

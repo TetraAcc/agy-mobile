@@ -48,7 +48,13 @@ class AttachmentPreviewBar extends StatelessWidget {
                 if (att.isImage && att.imageBytes != null)
                   ClipRRect(
                     borderRadius: BorderRadius.circular(6),
-                    child: Image.memory(att.imageBytes!, width: 36, height: 36, fit: BoxFit.cover),
+                    child: Image.memory(
+                      att.imageBytes!,
+                      width: 36,
+                      height: 36,
+                      cacheWidth: (36 * MediaQuery.devicePixelRatioOf(context)).round().clamp(36, 144),
+                      fit: BoxFit.cover,
+                    ),
                   )
                 else
                   Icon(

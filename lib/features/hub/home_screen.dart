@@ -6392,13 +6392,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             }
           } else {
             consecutiveFailures += 1;
-            final backoffMs = (1200 * (1 << consecutiveFailures.clamp(0, 3))).clamp(1200, 9600);
-            nextDelay = Duration(milliseconds: backoffMs);
+            if (consecutiveFailures >= 8 ||
+                DateTime.now().difference(pollStartedAt) > const Duration(minutes: 5)) {
+              shouldContinue = false;
+              _stopBtwPoll(key);
+              if (mounted) {
+                setState(() => _btwBusyKeys.remove(key));
+              }
+            } else {
+              final backoffMs = (1200 * (1 << consecutiveFailures.clamp(0, 3))).clamp(1200, 9600);
+              nextDelay = Duration(milliseconds: backoffMs);
+            }
           }
         } catch (_) {
           consecutiveFailures += 1;
-          final backoffMs = (1200 * (1 << consecutiveFailures.clamp(0, 3))).clamp(1200, 9600);
-          nextDelay = Duration(milliseconds: backoffMs);
+          if (consecutiveFailures >= 8 ||
+              DateTime.now().difference(pollStartedAt) > const Duration(minutes: 5)) {
+            shouldContinue = false;
+            _stopBtwPoll(key);
+            if (mounted) {
+              setState(() => _btwBusyKeys.remove(key));
+            }
+          } else {
+            final backoffMs = (1200 * (1 << consecutiveFailures.clamp(0, 3))).clamp(1200, 9600);
+            nextDelay = Duration(milliseconds: backoffMs);
+          }
         } finally {
           _btwPollInFlightKeys.remove(key);
         }

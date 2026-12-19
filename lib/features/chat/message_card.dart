@@ -210,11 +210,14 @@ class MessageCard extends StatelessWidget {
   Widget build(BuildContext context) {
     if (msg.isUser) {
       final imgPaths = FileUtils.extractImagePaths(msg.content);
-      final inlineImgNorm = imgPaths
-          .map((p) => p.replaceAll('\\', '/').toLowerCase())
-          .toSet();
+      String normMediaPath(String raw) {
+        final s = raw.replaceAll('\\', '/');
+        final isWinDrive = s.length >= 2 && s[1] == ':' && RegExp(r'^[A-Za-z]').hasMatch(s[0]);
+        return isWinDrive ? s.toLowerCase() : s;
+      }
+      final inlineImgNorm = imgPaths.map(normMediaPath).toSet();
       final externalMedia = msg.media
-          .where((m) => !inlineImgNorm.contains(m.uri.replaceAll('\\', '/').toLowerCase()))
+          .where((m) => !inlineImgNorm.contains(normMediaPath(m.uri)))
           .toList();
       var displayContent = msg.content.replaceAll(RegExp(r'\[用户上传图片:\s*.*?\]\n?'), '').trim();
       displayContent = displayContent.replaceAll(RegExp(r'\[用户上传文件:\s*.*?\]\n?'), '').trim();
