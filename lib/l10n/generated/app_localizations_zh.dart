@@ -4625,4 +4625,98 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onboardingAccountGenPass => '随机生成';
+
+  @override
+  String get onboardingBootstrapLockedTitle => '初始管理员已创建';
+
+  @override
+  String get onboardingBootstrapLockedDesc =>
+      '网关已完成初始化，无法再通过新手引导创建管理员账号。如需新增账号，请使用管理员账号登录后前往「设置 → 节点与电源 → 用户管理」。';
+
+  @override
+  String get onboardingBootstrapSubmitBtn => '创建初始管理员并登录';
+
+  @override
+  String get loginBootstrapBannerBtn => '首次部署？创建初始管理员账号';
+
+  @override
+  String get settingsRenameNodeTitle => '修改节点名称';
+
+  @override
+  String get settingsRenameNodeLabel => '节点名称';
+
+  @override
+  String get settingsRenameNodeEmptyErr => '节点名称不能为空';
+
+  @override
+  String settingsRenameNodeErr(String error) {
+    return '修改节点名称失败：$error';
+  }
+
+  @override
+  String get settingsRenameNodeDone => '节点名称已更新';
+
+  @override
+  String get settingsEditProfileBtn => '编辑账号';
+
+  @override
+  String get settingsEditProfileTitle => '编辑当前账号';
+
+  @override
+  String get settingsEditProfileEmptyErr => '用户名不能为空';
+
+  @override
+  String settingsEditProfileErr(String error) {
+    return '更新账号失败：$error';
+  }
+
+  @override
+  String get settingsEditProfileDone => '账号信息已更新';
+
+  @override
+  String get settingsChangePassBtn => '修改密码';
+
+  @override
+  String get settingsChangePassTitle => '修改当前账号密码';
+
+  @override
+  String get settingsCurrentPassLabel => '当前密码';
+
+  @override
+  String get settingsNewPassLabel => '新密码（至少 8 位）';
+
+  @override
+  String get settingsConfirmPassLabel => '确认新密码';
+
+  @override
+  String get settingsPassMinLenErr => '密码长度至少需要 8 位';
+
+  @override
+  String get settingsPassMismatchErr => '两次输入的新密码不一致';
+
+  @override
+  String settingsChangePassErr(String error) {
+    return '修改密码失败：$error';
+  }
+
+  @override
+  String get settingsChangePassDone => '密码已修改，其他设备会话已退出';
+
+  @override
+  String get settingsResetPassBtn => '重置密码';
+
+  @override
+  String settingsResetPassTitle(String username) {
+    return '重置 $username 的密码';
+  }
+
+  @override
+  String settingsResetPassErr(String error) {
+    return '重置密码失败：$error';
+  }
+
+  @override
+  String settingsResetPassDone(String username) {
+    return '已重置 $username 的密码';
+  }
 }

@@ -3686,7 +3686,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 品牌顶栏与收起按钮
-    expect(find.text('TetraSync'), findsOneWidget);
+    expect(find.text('AGY Remote'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('sidebar_collapse_btn')));
     expect(collapsed, isTrue);
 

@@ -19,22 +19,42 @@ enum _EngineType { ide, cli }
 Future<void> showOnboardingWizardDialog(
   BuildContext context, {
   Future<void> Function(String prompt)? onLaunchCliInstallSession,
+  bool allowAdminBootstrap = true,
+  int initialStep = 0,
+  Future<String?> Function({
+    required String username,
+    required String password,
+    String displayName,
+  })? onBootstrapAdmin,
 }) {
   return showDialog<void>(
     context: context,
     barrierDismissible: true,
     builder: (_) => OnboardingWizardDialog(
       onLaunchCliInstallSession: onLaunchCliInstallSession,
+      allowAdminBootstrap: allowAdminBootstrap,
+      initialStep: initialStep,
+      onBootstrapAdmin: onBootstrapAdmin,
     ),
   );
 }
 
 class OnboardingWizardDialog extends StatefulWidget {
   final Future<void> Function(String prompt)? onLaunchCliInstallSession;
+  final bool allowAdminBootstrap;
+  final int initialStep;
+  final Future<String?> Function({
+    required String username,
+    required String password,
+    String displayName,
+  })? onBootstrapAdmin;
 
   const OnboardingWizardDialog({
     super.key,
     this.onLaunchCliInstallSession,
+    this.allowAdminBootstrap = true,
+    this.initialStep = 0,
+    this.onBootstrapAdmin,
   });
 
   @override
@@ -42,19 +62,55 @@ class OnboardingWizardDialog extends StatefulWidget {
 }
 
 class _OnboardingWizardDialogState extends State<OnboardingWizardDialog> {
-  int _step = 0;
+  late int _step = widget.initialStep.clamp(0, 4);
   _DeployTopology _topology = _DeployTopology.single;
   _TargetOs _os = _TargetOs.windows;
   _EngineType _engine = _EngineType.ide;
   final TextEditingController _userCtrl = TextEditingController(text: 'admin');
+  final TextEditingController _displayNameCtrl = TextEditingController();
   final TextEditingController _passCtrl = TextEditingController();
   bool _obscurePass = true;
+  bool _bootstrapping = false;
+  String _bootstrapError = '';
 
   @override
   void dispose() {
     _userCtrl.dispose();
+    _displayNameCtrl.dispose();
     _passCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _submitBootstrapAdmin() async {
+    final cb = widget.onBootstrapAdmin;
+    if (cb == null || _bootstrapping) return;
+    final username = _userCtrl.text.trim();
+    final password = _passCtrl.text;
+    if (username.isEmpty || password.length < 8) {
+      setState(() => _bootstrapError = context.l10n.settingsCreateUserValidation);
+      return;
+    }
+    setState(() {
+      _bootstrapping = true;
+      _bootstrapError = '';
+    });
+    final err = await cb(
+      username: username,
+      password: password,
+      displayName: _displayNameCtrl.text.trim(),
+    );
+    if (!mounted) return;
+    if (err != null && err.isNotEmpty) {
+      setState(() {
+        _bootstrapping = false;
+        _bootstrapError = err;
+      });
+      return;
+    }
+    await OnboardingPrefs.markSeen();
+    if (mounted) {
+      Navigator.of(context).pop();
+    }
   }
 
   void _generatePassword() {
@@ -440,6 +496,42 @@ class _OnboardingWizardDialogState extends State<OnboardingWizardDialog> {
     }
 
     if (_step == 2) {
+      if (!widget.allowAdminBootstrap) {
+        return Container(
+          key: const ValueKey('onboarding_bootstrap_locked_notice'),
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: primary.withValues(alpha: 0.35)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.lock_outline_rounded, size: 18, color: primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.onboardingBootstrapLockedTitle,
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: textPrimary),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      l10n.onboardingBootstrapLockedDesc,
+                      style: TextStyle(fontSize: 12, height: 1.45, color: textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -462,7 +554,27 @@ class _OnboardingWizardDialogState extends State<OnboardingWizardDialog> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          TextField(
+            key: const ValueKey('onboarding_account_display_field'),
+            controller: _displayNameCtrl,
+            style: TextStyle(fontSize: 13.5, color: textPrimary),
+            decoration: InputDecoration(
+              labelText: l10n.settingsCreateUserDisplay,
+              filled: true,
+              fillColor: cardBg,
+              isDense: true,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: border),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: border),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -512,6 +624,31 @@ class _OnboardingWizardDialogState extends State<OnboardingWizardDialog> {
               ),
             ],
           ),
+          if (_bootstrapError.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              _bootstrapError,
+              style: TextStyle(fontSize: 11.5, color: AppColors.statusRed(isDark)),
+            ),
+          ],
+          if (widget.onBootstrapAdmin != null) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                key: const ValueKey('onboarding_bootstrap_submit_btn'),
+                onPressed: _bootstrapping ? null : _submitBootstrapAdmin,
+                icon: _bootstrapping
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.admin_panel_settings_outlined, size: 16),
+                label: Text(l10n.onboardingBootstrapSubmitBtn),
+              ),
+            ),
+          ],
         ],
       );
     }
@@ -658,12 +795,15 @@ class _OnboardingWizardDialogState extends State<OnboardingWizardDialog> {
     );
 
     if (_topology == _DeployTopology.single && _os == _TargetOs.windows) {
+      final cmd = widget.allowAdminBootstrap
+          ? '${_buildUserAddCommand()}\npython server.py gateway --port 8768'
+          : 'python server.py gateway --port 8768';
       return [
         netStep,
         (
           title: l10n.onboardingPlanGwTitle as String,
           desc: l10n.onboardingPlanGwDesc as String,
-          cmd: '${_buildUserAddCommand()}\npython server.py gateway --port 8768',
+          cmd: cmd,
         ),
         (
           title: l10n.onboardingPlanWinSingleTitle as String,
@@ -673,12 +813,15 @@ class _OnboardingWizardDialogState extends State<OnboardingWizardDialog> {
       ];
     }
     if (_topology == _DeployTopology.single && _os == _TargetOs.linux) {
+      final cmd = widget.allowAdminBootstrap
+          ? '${_buildUserAddCommand()}\npython server.py gateway & python server.py agent --platform linux --engine $engFlag'
+          : 'python server.py gateway & python server.py agent --platform linux --engine $engFlag';
       return [
         netStep,
         (
           title: l10n.onboardingPlanLinuxSingleTitle as String,
           desc: l10n.onboardingPlanLinuxSingleDesc as String,
-          cmd: '${_buildUserAddCommand()}\npython server.py gateway & python server.py agent --platform linux --engine $engFlag',
+          cmd: cmd,
         ),
         (
           title: l10n.onboardingPlanLinuxSingleLoginTitle as String,

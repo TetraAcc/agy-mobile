@@ -296,6 +296,107 @@ class ApiClient {
     );
   }
 
+  Future<bool> getBootstrapStatus() async {
+    return _exec(
+      () => _dio.get<dynamic>('/api/v2/auth/bootstrap/status'),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return map['needs_bootstrap'] == true;
+      },
+    );
+  }
+
+  Future<LoginResult> bootstrapInitialAdmin({
+    required String username,
+    required String password,
+    String displayName = '',
+    String deviceInfo = '',
+  }) async {
+    final res = await _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/auth/bootstrap',
+        data: {
+          'username': username,
+          'password': password,
+          'display_name': displayName,
+          'device_info': deviceInfo,
+        },
+      ),
+      (data) => LoginResult.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+    await tokenStore.saveTokens(
+      accessToken: res.tokens.accessToken,
+      refreshToken: res.tokens.refreshToken,
+    );
+    if (!isWebPlatform) {
+      await tokenStore.saveCachedUserJson(jsonEncode(res.user.toJson()));
+    }
+    _lastTokenSuccessAt = DateTime.now();
+    return res;
+  }
+
+  Future<UserProfile> updateMyProfile({
+    String? username,
+    String? displayName,
+  }) async {
+    final body = <String, dynamic>{};
+    if (username != null) body['username'] = username;
+    if (displayName != null) body['display_name'] = displayName;
+    return _exec(
+      () => _dio.patch<dynamic>('/api/v2/auth/me/profile', data: body),
+      (data) => UserProfile.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<LoginResult> changeMyPassword({
+    required String currentPassword,
+    required String newPassword,
+    bool revokeOtherSessions = true,
+    String deviceInfo = '',
+  }) async {
+    final res = await _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/auth/me/password',
+        data: {
+          'current_password': currentPassword,
+          'new_password': newPassword,
+          'revoke_other_sessions': revokeOtherSessions,
+          'device_info': deviceInfo,
+        },
+      ),
+      (data) => LoginResult.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+    await tokenStore.saveTokens(
+      accessToken: res.tokens.accessToken,
+      refreshToken: res.tokens.refreshToken,
+    );
+    if (!isWebPlatform) {
+      await tokenStore.saveCachedUserJson(jsonEncode(res.user.toJson()));
+    }
+    _lastTokenSuccessAt = DateTime.now();
+    return res;
+  }
+
+  Future<HostNode?> renameNode({
+    required String nodeId,
+    required String name,
+  }) async {
+    return _exec(
+      () => _dio.patch<dynamic>(
+        '/api/v2/nodes/${Uri.encodeComponent(nodeId)}/name',
+        data: {'name': name},
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        final rawNode = map['node'];
+        if (rawNode is Map) {
+          return HostNode.fromJson(Map<String, dynamic>.from(rawNode));
+        }
+        return null;
+      },
+    );
+  }
+
   Future<
       ({
         bool discordConfigured,
@@ -549,6 +650,26 @@ class ApiClient {
     return _exec(
       () => _dio.post<dynamic>(
         '/api/v2/admin/users/${Uri.encodeComponent(username)}/revoke-sessions',
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (map['revoked_count'] as num?)?.toInt() ?? 0;
+      },
+    );
+  }
+
+  Future<int> resetAdminUserPassword({
+    required String username,
+    required String password,
+    bool revokeSessions = true,
+  }) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/admin/users/${Uri.encodeComponent(username)}/password',
+        data: {
+          'password': password,
+          'revoke_sessions': revokeSessions,
+        },
       ),
       (data) {
         final map = Map<String, dynamic>.from(data as Map);

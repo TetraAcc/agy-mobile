@@ -4739,4 +4739,101 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onboardingAccountGenPass => 'Generate';
+
+  @override
+  String get onboardingBootstrapLockedTitle =>
+      'Initial administrator already created';
+
+  @override
+  String get onboardingBootstrapLockedDesc =>
+      'This gateway has already been initialized. Creating admin accounts through onboarding is disabled. Sign in as an admin and use Settings → Nodes & Power → User Management to add accounts.';
+
+  @override
+  String get onboardingBootstrapSubmitBtn => 'Create Admin & Sign In';
+
+  @override
+  String get loginBootstrapBannerBtn =>
+      'First-time setup? Create initial admin account';
+
+  @override
+  String get settingsRenameNodeTitle => 'Rename Node';
+
+  @override
+  String get settingsRenameNodeLabel => 'Node name';
+
+  @override
+  String get settingsRenameNodeEmptyErr => 'Node name cannot be empty';
+
+  @override
+  String settingsRenameNodeErr(String error) {
+    return 'Failed to rename node: $error';
+  }
+
+  @override
+  String get settingsRenameNodeDone => 'Node name updated';
+
+  @override
+  String get settingsEditProfileBtn => 'Edit Account';
+
+  @override
+  String get settingsEditProfileTitle => 'Edit Account Profile';
+
+  @override
+  String get settingsEditProfileEmptyErr => 'Username cannot be empty';
+
+  @override
+  String settingsEditProfileErr(String error) {
+    return 'Failed to update account: $error';
+  }
+
+  @override
+  String get settingsEditProfileDone => 'Account profile updated';
+
+  @override
+  String get settingsChangePassBtn => 'Change Password';
+
+  @override
+  String get settingsChangePassTitle => 'Change Password';
+
+  @override
+  String get settingsCurrentPassLabel => 'Current password';
+
+  @override
+  String get settingsNewPassLabel => 'New password (min 8 chars)';
+
+  @override
+  String get settingsConfirmPassLabel => 'Confirm new password';
+
+  @override
+  String get settingsPassMinLenErr => 'Password must be at least 8 characters';
+
+  @override
+  String get settingsPassMismatchErr => 'New passwords do not match';
+
+  @override
+  String settingsChangePassErr(String error) {
+    return 'Failed to change password: $error';
+  }
+
+  @override
+  String get settingsChangePassDone =>
+      'Password updated; other sessions were signed out';
+
+  @override
+  String get settingsResetPassBtn => 'Reset Password';
+
+  @override
+  String settingsResetPassTitle(String username) {
+    return 'Reset password for $username';
+  }
+
+  @override
+  String settingsResetPassErr(String error) {
+    return 'Failed to reset password: $error';
+  }
+
+  @override
+  String settingsResetPassDone(String username) {
+    return 'Password reset for $username';
+  }
 }

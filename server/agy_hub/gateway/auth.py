@@ -79,6 +79,10 @@ class AuthService:
         tokens = self._issue_token_pair(profile, device_info=device_info)
         return profile, tokens
 
+    def issue_tokens_for_profile(self, profile: UserProfile, device_info: str = "") -> TokenPair:
+        """Issue a fresh access + refresh token pair for an authenticated profile."""
+        return self._issue_token_pair(profile, device_info=device_info)
+
     def _issue_token_pair(self, profile: UserProfile, device_info: str = "") -> TokenPair:
         access_token = issue_access_token(
             user_id=profile.id,

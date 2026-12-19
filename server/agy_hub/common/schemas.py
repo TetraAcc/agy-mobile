@@ -61,6 +61,38 @@ class UserPermissionsUpdateRequest(BaseModel):
     nodes: list[UserPermissionGrant] = Field(default_factory=list)
 
 
+class BootstrapStatusResponse(BaseModel):
+    needs_bootstrap: bool
+
+
+class BootstrapAdminRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9._-]+$")
+    password: str = Field(..., min_length=8, max_length=256)
+    display_name: str = Field(default="", max_length=128)
+    device_info: str = Field(default="", max_length=256)
+
+
+class NodeRenameRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+
+
+class UpdateMyProfileRequest(BaseModel):
+    username: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9._-]+$")
+    display_name: str | None = Field(default=None, max_length=128)
+
+
+class ChangeMyPasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=256)
+    new_password: str = Field(..., min_length=8, max_length=256)
+    revoke_other_sessions: bool = True
+    device_info: str = Field(default="", max_length=256)
+
+
+class AdminResetPasswordRequest(BaseModel):
+    password: str = Field(..., min_length=8, max_length=256)
+    revoke_sessions: bool = True
+
+
 class SessionRecordResponse(BaseModel):
     id: str
     user_id: int
