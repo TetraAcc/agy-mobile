@@ -222,7 +222,7 @@ class _AgyRemoteAppState extends ConsumerState<AgyRemoteApp> {
 
     return MaterialApp(
       navigatorKey: _navKey,
-      title: 'TetraSync',
+      title: 'AGY Remote',
       debugShowCheckedModeBanner: false,
       locale: appLang.resolvedLocale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
