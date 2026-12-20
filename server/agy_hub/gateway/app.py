@@ -34,6 +34,10 @@ from agy_hub.common.schemas import (
     ChangeMyPasswordRequest,
     DownloadTicketRequest,
     DownloadTicketResponse,
+    GatewayAutoUpdateConfigRequest,
+    GatewayUpdateApplyRequest,
+    GatewayUpdateApplyResponse,
+    GatewayUpdateStatusResponse,
     LoginRequest,
     LoginResponse,
     NodeFileTransferRequest,
@@ -67,6 +71,7 @@ from agy_hub.gateway.db import HubDatabase
 from agy_hub.gateway.notifier import DiscordNotificationMonitor
 from agy_hub.gateway.proxy import proxy_http_to_node, proxy_ws_to_node
 from agy_hub.gateway.registry import NodeRegistryManager
+from agy_hub.gateway.updater import GatewayUpdater
 
 _NO_CACHE_FILES = {
     "index.html",
@@ -163,6 +168,14 @@ def create_gateway_app(
 
     server_dir = Path(__file__).resolve().parents[2]
     web_dir = resolve_web_dir(config.web_dir, server_dir)
+    gateway_updater = GatewayUpdater(
+        config=config,
+        registry=registry,
+        http_client=client,
+        server_dir=server_dir,
+        web_dir=web_dir,
+        release_http_client=release_http_client,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -171,9 +184,11 @@ def create_gateway_app(
             registry.start()
             if notifier.is_enabled:
                 notifier.start()
+            gateway_updater.start()
         try:
             yield
         finally:
+            await gateway_updater.stop()
             await notifier.stop()
             await registry.stop()
             if owned_client:
@@ -188,7 +203,7 @@ def create_gateway_app(
             CORSMiddleware,
             allow_origins=config.allowed_origins,
             allow_credentials=True,
-            allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type"],
         )
 
@@ -863,6 +878,27 @@ def create_gateway_app(
             await registry.probe_all()
         nodes = registry.get_all_nodes() if include_all else registry.get_visible_nodes(_admin)
         return NodesResponse(nodes=nodes, default_node=_admin.default_node)
+
+    @app.get("/api/v2/admin/gateway/update/status", response_model=GatewayUpdateStatusResponse)
+    async def admin_gateway_update_status(
+        force: bool = Query(default=False),
+        _admin: UserProfile = Depends(require_admin),
+    ) -> GatewayUpdateStatusResponse:
+        return await gateway_updater.get_status(force=force)
+
+    @app.post("/api/v2/admin/gateway/update/apply", response_model=GatewayUpdateApplyResponse)
+    async def admin_gateway_update_apply(
+        payload: GatewayUpdateApplyRequest | None = None,
+        _admin: UserProfile = Depends(require_admin),
+    ) -> GatewayUpdateApplyResponse:
+        return await gateway_updater.apply_update(force=bool(payload.force) if payload else False)
+
+    @app.put("/api/v2/admin/gateway/update/config", response_model=GatewayUpdateStatusResponse)
+    async def admin_gateway_update_config(
+        payload: GatewayAutoUpdateConfigRequest,
+        _admin: UserProfile = Depends(require_admin),
+    ) -> GatewayUpdateStatusResponse:
+        return await gateway_updater.update_auto_config(payload)
 
     @app.get("/api/v2/admin/nodes/{node_id}/update/status")
     async def admin_node_update_status(

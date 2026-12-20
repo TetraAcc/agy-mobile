@@ -4719,4 +4719,101 @@ class AppLocalizationsZh extends AppLocalizations {
   String settingsResetPassDone(String username) {
     return '已重置 $username 的密码';
   }
+
+  @override
+  String get settingsGatewayUpdateTitle => '网关自更新';
+
+  @override
+  String get settingsGatewayApplyBtn => '一键更新网关';
+
+  @override
+  String get settingsGatewayIdleHint => '点击「检查更新」获取最新 Release 网关更新包';
+
+  @override
+  String get settingsGatewayForceTitle => '强制更新网关？';
+
+  @override
+  String get settingsGatewayForceDesc =>
+      '当前仍有运行中的会话，强制重启网关会短暂断开连接（约 2 秒后自动恢复）。';
+
+  @override
+  String settingsGatewayUpdateErr(String error) {
+    return '网关更新操作失败：$error';
+  }
+
+  @override
+  String get settingsGatewayAutoTitle => '闲时自动更新';
+
+  @override
+  String get settingsGatewayAutoDesc => '发现新版且所有节点连续 5 分钟无运行中会话时，自动拉取校验并重启生效。';
+
+  @override
+  String get settingsGatewayAutoOnToast => '已开启网关闲时自动更新';
+
+  @override
+  String get settingsGatewayAutoOffToast => '已关闭网关闲时自动更新';
+
+  @override
+  String get sidebarBatchSelect => '批量选择';
+
+  @override
+  String sidebarSelectedCount(int count) {
+    return '已选 $count 项';
+  }
+
+  @override
+  String get sidebarSelectAll => '全选';
+
+  @override
+  String get sidebarDeselectAll => '取消全选';
+
+  @override
+  String get sidebarSelectGroup => '全选本组';
+
+  @override
+  String get sidebarDeselectGroup => '取消本组';
+
+  @override
+  String get sidebarDone => '完成';
+
+  @override
+  String sidebarBatchArchiveBtn(int count) {
+    return '归档 ($count)';
+  }
+
+  @override
+  String sidebarBatchDeleteBtn(int count) {
+    return '删除 ($count)';
+  }
+
+  @override
+  String sidebarBatchDeleteTitle(int count) {
+    return '永久删除 $count 个会话？';
+  }
+
+  @override
+  String get sidebarBatchDeleteDesc => '此操作将从磁盘永久清除所选会话记录与附件，无法通过「已归档」恢复。';
+
+  @override
+  String sidebarBatchDeleteMore(int count) {
+    return '……等共 $count 个会话';
+  }
+
+  @override
+  String get hubArchiveFailedFallback => '归档失败';
+
+  @override
+  String hubBatchArchivedToast(int count) {
+    return '已归档 $count 个会话';
+  }
+
+  @override
+  String hubBatchRestoredToast(int count) {
+    return '已恢复 $count 个会话';
+  }
+
+  @override
+  String hubBatchDeletedToast(int count) {
+    return '已永久删除 $count 个会话';
+  }
 }

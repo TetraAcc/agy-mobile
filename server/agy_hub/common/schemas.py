@@ -148,6 +148,45 @@ class NodeUpdateApplyResponse(BaseModel):
     message: str = ""
 
 
+class GatewayUpdateStatusResponse(BaseModel):
+    current_version: str = ""
+    latest_version: str = ""
+    tag_name: str = ""
+    bundle_name: str = ""
+    bundle_size: int = 0
+    update_available: bool = False
+    can_update: bool = False
+    running_sessions: int = 0
+    auto_update_enabled: bool = False
+    auto_update_check_interval_seconds: int = 3600
+    auto_update_idle_seconds: int = 300
+    idle_seconds: int = 0
+    last_checked_at: float = 0.0
+    html_url: str = ""
+    published_at: str = ""
+    message: str = ""
+    error: str = ""
+
+
+class GatewayUpdateApplyRequest(BaseModel):
+    force: bool = False
+
+
+class GatewayUpdateApplyResponse(BaseModel):
+    ok: bool = False
+    updated: bool = False
+    restarting: bool = False
+    from_version: str = ""
+    to_version: str = ""
+    message: str = ""
+
+
+class GatewayAutoUpdateConfigRequest(BaseModel):
+    auto_update_enabled: bool
+    auto_update_check_interval_seconds: int | None = Field(default=None, ge=300, le=86400)
+    auto_update_idle_seconds: int | None = Field(default=None, ge=30, le=7200)
+
+
 class NodePowerScheduleRequest(BaseModel):
     action: Literal["shutdown", "sleep", "reboot"] = "shutdown"
     settle_seconds: int = Field(default=20, ge=0, le=600)

@@ -2575,6 +2575,137 @@ class HubController extends Notifier<HubState> {
     }
   }
 
+  Future<({List<String> succeededIds, int failedCount, String? firstError})> batchDeleteSessions(
+    List<String> sessionIds, {
+    bool purgeDisk = false,
+  }) async {
+    final nodeId = state.selectedNodeId;
+    if (nodeId.isEmpty) {
+      return (succeededIds: <String>[], failedCount: 0, firstError: null);
+    }
+    if (!state.canDelete) {
+      return (
+        succeededIds: <String>[],
+        failedCount: sessionIds.length,
+        firstError: '当前账户无删除权限',
+      );
+    }
+    final uniqueIds = <String>[];
+    final seen = <String>{};
+    for (final raw in sessionIds) {
+      final sid = raw.trim();
+      if (sid.isNotEmpty && seen.add(sid)) {
+        uniqueIds.add(sid);
+      }
+    }
+    if (uniqueIds.isEmpty) {
+      return (succeededIds: <String>[], failedCount: 0, firstError: null);
+    }
+
+    final authState = ref.read(authControllerProvider);
+    final user = authState.user;
+    final scope = user != null
+        ? SessionCacheStore.scopeKeyFor(
+            baseUrl: authState.serverConfig.baseUrl,
+            userId: '${user.id}',
+          )
+        : null;
+
+    final succeeded = <String>[];
+    var failedCount = 0;
+    String? firstError;
+
+    for (final sid in uniqueIds) {
+      try {
+        final (ok, msg) = await _api.deleteSession(nodeId, sid, purgeDisk: purgeDisk);
+        if (ok) {
+          succeeded.add(sid);
+        } else {
+          failedCount++;
+          firstError ??= msg;
+        }
+      } on ApiException catch (e) {
+        failedCount++;
+        firstError ??= e.message;
+      } catch (e) {
+        failedCount++;
+        firstError ??= purgeDisk ? '删除失败: $e' : '归档失败: $e';
+      }
+    }
+
+    if (succeeded.isNotEmpty) {
+      final nextSessions = Map<String, CachedSessionMessages>.from(_cacheSnapshot.sessionsByKey);
+      for (final sid in succeeded) {
+        nextSessions.remove(CachedHubSnapshot.sessionKey(nodeId, sid));
+        unawaited(SessionCacheStore.removeSession(nodeId, sid, scopeKey: scope));
+      }
+      _cacheSnapshot = CachedHubSnapshot(
+        nodes: _cacheSnapshot.nodes,
+        lastNodeId: _cacheSnapshot.lastNodeId,
+        lastSessionIdByNode: _cacheSnapshot.lastSessionIdByNode,
+        treesByNode: _cacheSnapshot.treesByNode,
+        sessionsByKey: nextSessions,
+      );
+      if (succeeded.contains(state.activeSessionId)) {
+        _socket?.unsubscribe(state.activeSessionId);
+        state = state.copyWith(
+          activeSessionId: '',
+          activeSessionTitle: '请选择会话或新建',
+          messages: const [],
+          hasMoreMessages: false,
+          clearNextBeforeStep: true,
+          activeSessionModel: '',
+          clearPendingSwitchModel: true,
+          isShowingCachedData: false,
+          clearActiveCacheUpdatedAt: true,
+        );
+      }
+      await refreshSessionTree(autoSelectFirst: state.activeSessionId.isEmpty);
+    }
+
+    return (
+      succeededIds: succeeded,
+      failedCount: failedCount,
+      firstError: firstError,
+    );
+  }
+
+  Future<({int restoredCount, int failedCount, String? firstError})> batchRestoreSessions(
+    List<String> sessionIds,
+  ) async {
+    final nodeId = state.selectedNodeId;
+    if (nodeId.isEmpty) {
+      return (restoredCount: 0, failedCount: 0, firstError: null);
+    }
+    final uniqueIds = <String>[];
+    final seen = <String>{};
+    for (final raw in sessionIds) {
+      final sid = raw.trim();
+      if (sid.isNotEmpty && seen.add(sid)) {
+        uniqueIds.add(sid);
+      }
+    }
+    var restored = 0;
+    var failed = 0;
+    String? firstError;
+    for (final sid in uniqueIds) {
+      try {
+        await _api.restoreSession(nodeId, sid);
+        restored++;
+      } on ApiException catch (e) {
+        failed++;
+        firstError ??= e.message;
+      } catch (e) {
+        failed++;
+        firstError ??= '恢复失败: $e';
+      }
+    }
+    if (restored > 0) {
+      await refreshSessionTree(autoSelectFirst: false);
+    }
+    return (restoredCount: restored, failedCount: failed, firstError: firstError);
+  }
+
   List<SessionItem> _applyRename(List<SessionItem> items, String sid, String title) {
     var changed = false;
     final mapped = items.map((s) {

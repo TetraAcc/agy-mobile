@@ -4836,4 +4836,104 @@ class AppLocalizationsEn extends AppLocalizations {
   String settingsResetPassDone(String username) {
     return 'Password reset for $username';
   }
+
+  @override
+  String get settingsGatewayUpdateTitle => 'Gateway Self-Update';
+
+  @override
+  String get settingsGatewayApplyBtn => 'Update Gateway';
+
+  @override
+  String get settingsGatewayIdleHint =>
+      'Tap Check Updates to inspect the latest gateway Release bundle';
+
+  @override
+  String get settingsGatewayForceTitle => 'Force update gateway?';
+
+  @override
+  String get settingsGatewayForceDesc =>
+      'There are active running sessions. Restarting the gateway will briefly disconnect clients (~2s).';
+
+  @override
+  String settingsGatewayUpdateErr(String error) {
+    return 'Gateway update failed: $error';
+  }
+
+  @override
+  String get settingsGatewayAutoTitle => 'Auto-update when idle';
+
+  @override
+  String get settingsGatewayAutoDesc =>
+      'Automatically download, verify SHA256, and restart when a new version is available and all nodes stay idle for 5 min.';
+
+  @override
+  String get settingsGatewayAutoOnToast => 'Gateway idle auto-update enabled';
+
+  @override
+  String get settingsGatewayAutoOffToast => 'Gateway idle auto-update disabled';
+
+  @override
+  String get sidebarBatchSelect => 'Select multiple';
+
+  @override
+  String sidebarSelectedCount(int count) {
+    return '$count selected';
+  }
+
+  @override
+  String get sidebarSelectAll => 'Select all';
+
+  @override
+  String get sidebarDeselectAll => 'Deselect all';
+
+  @override
+  String get sidebarSelectGroup => 'Select group';
+
+  @override
+  String get sidebarDeselectGroup => 'Clear group';
+
+  @override
+  String get sidebarDone => 'Done';
+
+  @override
+  String sidebarBatchArchiveBtn(int count) {
+    return 'Archive ($count)';
+  }
+
+  @override
+  String sidebarBatchDeleteBtn(int count) {
+    return 'Delete ($count)';
+  }
+
+  @override
+  String sidebarBatchDeleteTitle(int count) {
+    return 'Permanently delete $count sessions?';
+  }
+
+  @override
+  String get sidebarBatchDeleteDesc =>
+      'This permanently removes selected session records and attachments from disk and cannot be undone.';
+
+  @override
+  String sidebarBatchDeleteMore(int count) {
+    return '... and $count more';
+  }
+
+  @override
+  String get hubArchiveFailedFallback => 'Failed to archive';
+
+  @override
+  String hubBatchArchivedToast(int count) {
+    return 'Archived $count sessions';
+  }
+
+  @override
+  String hubBatchRestoredToast(int count) {
+    return 'Restored $count sessions';
+  }
+
+  @override
+  String hubBatchDeletedToast(int count) {
+    return 'Permanently deleted $count sessions';
+  }
 }

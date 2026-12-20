@@ -133,6 +133,9 @@ class GatewayConfig(BaseModel):
     notify_poll_interval_seconds: float = Field(default=4.0, ge=0.5, le=60.0)
     public_base_url: str = ""
     github_repo: str = "TetraAcc/agy-mobile"
+    auto_update_enabled: bool = False
+    auto_update_check_interval_seconds: int = Field(default=3600, ge=300, le=86400)
+    auto_update_idle_seconds: int = Field(default=300, ge=30, le=7200)
     config_file_path: str | None = Field(default=None, exclude=True)
 
     @field_validator("discord_webhook_url")
@@ -213,6 +216,12 @@ _ALLOWED_NOTIFY_CONFIG_KEYS = {
     "notify_ask_question_delay_seconds",
 }
 
+_ALLOWED_UPDATE_CONFIG_KEYS = {
+    "auto_update_enabled",
+    "auto_update_check_interval_seconds",
+    "auto_update_idle_seconds",
+}
+
 
 def write_restricted_json(path: Path, payload: dict[str, object]) -> None:
     """Atomically write JSON config with owner-only (0600) permissions."""
@@ -258,6 +267,24 @@ def persist_gateway_notification_settings(config: GatewayConfig, updates: dict[s
         return False
     for key, value in updates.items():
         if key in _ALLOWED_NOTIFY_CONFIG_KEYS:
+            data[key] = value
+    write_restricted_json(cfg_path, data)
+    return True
+
+
+def persist_gateway_update_settings(config: GatewayConfig, updates: dict[str, object]) -> bool:
+    """Persist whitelisted auto-update fields to the active gateway_config.json file atomically with 0600 mode."""
+    raw_path = (config.config_file_path or "").strip()
+    if not raw_path:
+        return False
+    cfg_path = Path(raw_path)
+    if not cfg_path.is_file():
+        return False
+    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        return False
+    for key, value in updates.items():
+        if key in _ALLOWED_UPDATE_CONFIG_KEYS:
             data[key] = value
     write_restricted_json(cfg_path, data)
     return True

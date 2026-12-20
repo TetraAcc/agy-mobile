@@ -55,6 +55,8 @@ class QuotaDrawer extends StatefulWidget {
   final Future<String?> Function(SessionItem session, String newTitle)? onRenameSession;
   final ValueChanged<String> onDeleteSession;
   final ValueChanged<String>? onPermanentDeleteSession;
+  final Future<void> Function(List<SessionItem> sessions)? onBatchArchiveSessions;
+  final Future<void> Function(List<SessionItem> sessions)? onBatchPermanentDeleteSessions;
   final bool isDark;
   final ValueChanged<bool> onToggleTheme;
   final String currentAccentThemeId;
@@ -113,6 +115,8 @@ class QuotaDrawer extends StatefulWidget {
     this.onRenameSession,
     required this.onDeleteSession,
     this.onPermanentDeleteSession,
+    this.onBatchArchiveSessions,
+    this.onBatchPermanentDeleteSessions,
     required this.isDark,
     required this.onToggleTheme,
     this.currentAccentThemeId = 'emerald',
@@ -171,6 +175,10 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
   bool _isRemoteSearching = false;
   SessionSearchResult? _remoteSearchResult;
   String _remoteSearchError = '';
+  bool _isMultiSelectMode = false;
+  final Set<String> _selectedSessionIds = <String>{};
+  String? _selectionAnchorId;
+  bool _isBatchWorking = false;
 
   @override
   void initState() {
@@ -190,8 +198,21 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
       _remoteSearchResult = null;
       _remoteSearchError = '';
       _isRemoteSearching = false;
+      _isMultiSelectMode = false;
+      _selectedSessionIds.clear();
+      _selectionAnchorId = null;
       if (_searchQuery.isNotEmpty) {
         _scheduleRemoteSearch(_searchQuery);
+      }
+    } else if (!widget.canDelete && _isMultiSelectMode) {
+      _isMultiSelectMode = false;
+      _selectedSessionIds.clear();
+      _selectionAnchorId = null;
+    } else if (_selectedSessionIds.isNotEmpty) {
+      final validIds = _collectAllEntries().map((e) => e.session.id).toSet();
+      _selectedSessionIds.removeWhere((id) => !validIds.contains(id));
+      if (_selectionAnchorId != null && !validIds.contains(_selectionAnchorId)) {
+        _selectionAnchorId = null;
       }
     }
   }
@@ -256,6 +277,11 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     final next = !_isSearchExpanded;
     setState(() {
       _isSearchExpanded = next;
+      if (next && _isMultiSelectMode) {
+        _isMultiSelectMode = false;
+        _selectedSessionIds.clear();
+        _selectionAnchorId = null;
+      }
       if (!next) {
         _searchController.clear();
         _searchQuery = '';
@@ -757,6 +783,441 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     );
   }
 
+  List<String> _visibleOrderedSessionIds() {
+    final ordered = <String>[];
+    final seen = <String>{};
+    void push(String id) {
+      if (seen.add(id)) ordered.add(id);
+    }
+
+    if (_groupBy == SidebarGroupBy.activity) {
+      final allEntries = _collectAllEntries();
+      final now = (widget.nowProvider ?? DateTime.now)();
+      final todayStart = DateTime(now.year, now.month, now.day);
+      final recent7Start = todayStart.subtract(const Duration(days: 6));
+      final running = <_DrawerSessionEntry>[];
+      final today = <_DrawerSessionEntry>[];
+      final recent7 = <_DrawerSessionEntry>[];
+      final older = <_DrawerSessionEntry>[];
+      for (final entry in allEntries) {
+        if (_isSessionRunning(entry.session)) {
+          running.add(entry);
+        } else {
+          final t = entry.activityTime;
+          if (t != null && !t.isBefore(todayStart)) {
+            today.add(entry);
+          } else if (t != null && !t.isBefore(recent7Start)) {
+            recent7.add(entry);
+          } else {
+            older.add(entry);
+          }
+        }
+      }
+      running.sort(_compareEntriesByRecency);
+      today.sort(_compareEntriesByRecency);
+      recent7.sort(_compareEntriesByRecency);
+      older.sort(_compareEntriesByRecency);
+      for (final list in [running, today, recent7, older]) {
+        for (final e in list) {
+          push(e.session.id);
+        }
+      }
+      return ordered;
+    }
+
+    for (final item in _collectPinnedEntries()) {
+      push(item.session.id);
+    }
+    for (final entry in widget.projects.entries) {
+      for (final s in _sortPinnedFirst(entry.value)) {
+        push(s.id);
+      }
+    }
+    for (final s in _sortPinnedFirst(widget.generalSessions)) {
+      push(s.id);
+    }
+    return ordered;
+  }
+
+  List<SessionItem> _selectedSessionsInOrder() {
+    final byId = <String, SessionItem>{};
+    for (final e in _collectAllEntries()) {
+      byId[e.session.id] = e.session;
+    }
+    final result = <SessionItem>[];
+    for (final id in _visibleOrderedSessionIds()) {
+      if (_selectedSessionIds.contains(id) && byId.containsKey(id)) {
+        result.add(byId[id]!);
+      }
+    }
+    return result;
+  }
+
+  void _enterMultiSelect([String? initialId]) {
+    if (!widget.canDelete) return;
+    setState(() {
+      _isMultiSelectMode = true;
+      if (initialId != null && initialId.isNotEmpty) {
+        _selectedSessionIds.add(initialId);
+        _selectionAnchorId = initialId;
+      }
+    });
+  }
+
+  void _exitMultiSelect() {
+    if (!_isMultiSelectMode && _selectedSessionIds.isEmpty) return;
+    setState(() {
+      _isMultiSelectMode = false;
+      _selectedSessionIds.clear();
+      _selectionAnchorId = null;
+    });
+  }
+
+  void _toggleSelectSession(String sid, {bool range = false}) {
+    setState(() {
+      if (range) {
+        final ordered = _visibleOrderedSessionIds();
+        final anchor = _selectionAnchorId ??
+            (widget.activeSessionId != null && widget.activeSessionId!.isNotEmpty
+                ? widget.activeSessionId!
+                : sid);
+        final iA = ordered.indexOf(anchor);
+        final iB = ordered.indexOf(sid);
+        if (iA >= 0 && iB >= 0) {
+          final start = iA < iB ? iA : iB;
+          final end = iA > iB ? iA : iB;
+          for (var i = start; i <= end; i++) {
+            _selectedSessionIds.add(ordered[i]);
+          }
+        } else {
+          _selectedSessionIds.add(sid);
+        }
+        _selectionAnchorId = anchor;
+      } else {
+        if (!_selectedSessionIds.remove(sid)) {
+          _selectedSessionIds.add(sid);
+        }
+        _selectionAnchorId = sid;
+      }
+    });
+  }
+
+  void _toggleSelectGroup(List<SessionItem> groupSessions) {
+    final ids = groupSessions.map((s) => s.id).toList();
+    if (ids.isEmpty) return;
+    final allSelected = ids.every(_selectedSessionIds.contains);
+    setState(() {
+      if (allSelected) {
+        _selectedSessionIds.removeAll(ids);
+      } else {
+        _selectedSessionIds.addAll(ids);
+      }
+    });
+  }
+
+  void _toggleSelectAll() {
+    final allEntries = _collectAllEntries();
+    final nonRunningIds = allEntries
+        .where((e) => !_isSessionRunning(e.session))
+        .map((e) => e.session.id)
+        .toList();
+    final targetIds = nonRunningIds.isNotEmpty
+        ? nonRunningIds
+        : allEntries.map((e) => e.session.id).toList();
+    if (targetIds.isEmpty) return;
+    final allSelected = targetIds.every(_selectedSessionIds.contains);
+    setState(() {
+      if (allSelected) {
+        _selectedSessionIds.clear();
+      } else {
+        _selectedSessionIds
+          ..clear()
+          ..addAll(targetIds);
+      }
+    });
+  }
+
+  Future<void> _runBatchArchive(BuildContext context) async {
+    if (_isBatchWorking || _selectedSessionIds.isEmpty) return;
+    final sessions = _selectedSessionsInOrder();
+    if (sessions.isEmpty) return;
+    setState(() => _isBatchWorking = true);
+    try {
+      if (widget.onBatchArchiveSessions != null) {
+        await widget.onBatchArchiveSessions!(sessions);
+      } else {
+        for (final s in sessions) {
+          widget.onDeleteSession(s.id);
+        }
+      }
+      if (mounted) _exitMultiSelect();
+    } finally {
+      if (mounted) setState(() => _isBatchWorking = false);
+    }
+  }
+
+  Future<void> _confirmAndRunBatchDelete(BuildContext context) async {
+    if (_isBatchWorking || _selectedSessionIds.isEmpty) return;
+    final sessions = _selectedSessionsInOrder();
+    if (sessions.isEmpty) return;
+    final l10n = context.l10n;
+    final previewItems = sessions.take(5).toList();
+    final extraCount = sessions.length - previewItems.length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.sidebarBatchDeleteTitle(sessions.length)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              l10n.sidebarBatchDeleteDesc,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: isDark ? Colors.white70 : Colors.black87,
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                color: isDark ? Colors.black26 : Colors.black.withValues(alpha: 0.04),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final s in previewItems)
+                    Text(
+                      '• ${s.title}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark ? Colors.white70 : Colors.black87,
+                      ),
+                    ),
+                  if (extraCount > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        l10n.sidebarBatchDeleteMore(extraCount),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: isDark ? Colors.white54 : Colors.black54,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(l10n.commonCancel),
+          ),
+          FilledButton(
+            key: const ValueKey('sidebar_batch_delete_confirm_btn'),
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(l10n.sidebarBatchDeleteBtn(sessions.length)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _isBatchWorking = true);
+    try {
+      if (widget.onBatchPermanentDeleteSessions != null) {
+        await widget.onBatchPermanentDeleteSessions!(sessions);
+      } else if (widget.onPermanentDeleteSession != null) {
+        for (final s in sessions) {
+          widget.onPermanentDeleteSession!(s.id);
+        }
+      }
+      if (mounted) _exitMultiSelect();
+    } finally {
+      if (mounted) setState(() => _isBatchWorking = false);
+    }
+  }
+
+  Widget _buildMultiSelectHeaderBar(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final allEntries = _collectAllEntries();
+    final nonRunningIds = allEntries
+        .where((e) => !_isSessionRunning(e.session))
+        .map((e) => e.session.id)
+        .toList();
+    final targetIds = nonRunningIds.isNotEmpty
+        ? nonRunningIds
+        : allEntries.map((e) => e.session.id).toList();
+    final allSelected = targetIds.isNotEmpty && targetIds.every(_selectedSessionIds.contains);
+    return Container(
+      key: const ValueKey('sidebar_multi_select_bar'),
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: primary.withValues(alpha: isDark ? 0.14 : 0.09),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: primary.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              context.l10n.sidebarSelectedCount(_selectedSessionIds.length),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: primary,
+              ),
+            ),
+          ),
+          TextButton(
+            key: const ValueKey('sidebar_multi_select_all_btn'),
+            onPressed: _isBatchWorking ? null : _toggleSelectAll,
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              allSelected ? context.l10n.sidebarDeselectAll : context.l10n.sidebarSelectAll,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: isDark ? Colors.white70 : Colors.black87,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          TextButton(
+            key: const ValueKey('sidebar_multi_select_done_btn'),
+            onPressed: _isBatchWorking ? null : _exitMultiSelect,
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              context.l10n.sidebarDone,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: primary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGroupSelectPill(BuildContext context, List<SessionItem> groupSessions) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final allSelected =
+        groupSessions.isNotEmpty && groupSessions.every((s) => _selectedSessionIds.contains(s.id));
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: _isBatchWorking ? null : () => _toggleSelectGroup(groupSessions),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
+        decoration: BoxDecoration(
+          color: primary.withValues(alpha: allSelected ? 0.22 : 0.10),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: primary.withValues(alpha: 0.35), width: 0.8),
+        ),
+        child: Text(
+          allSelected ? context.l10n.sidebarDeselectGroup : context.l10n.sidebarSelectGroup,
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            color: primary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBatchActionBar(BuildContext context) {
+    final count = _selectedSessionIds.length;
+    final hasSelection = count > 0 && !_isBatchWorking;
+    final canPermDelete = widget.onBatchPermanentDeleteSessions != null ||
+        widget.onPermanentDeleteSession != null;
+    final primary = Theme.of(context).colorScheme.primary;
+    final danger = AppColors.statusRed(isDark);
+    return Container(
+      key: const ValueKey('sidebar_batch_action_bar'),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF131822) : const Color(0xFFF3F6FA),
+        border: Border(top: BorderSide(color: primary.withValues(alpha: 0.3), width: 0.9)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              key: const ValueKey('sidebar_batch_archive_btn'),
+              onPressed: hasSelection ? () => _runBatchArchive(context) : null,
+              icon: _isBatchWorking
+                  ? const SizedBox(
+                      width: 13,
+                      height: 13,
+                      child: CircularProgressIndicator(strokeWidth: 1.8),
+                    )
+                  : const Icon(Icons.archive_outlined, size: 15),
+              label: Text(
+                context.l10n.sidebarBatchArchiveBtn(count),
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: primary,
+                side: BorderSide(color: hasSelection ? primary.withValues(alpha: 0.55) : Colors.grey.withValues(alpha: 0.3)),
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+              ),
+            ),
+          ),
+          if (canPermDelete) ...[
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const ValueKey('sidebar_batch_delete_btn'),
+                onPressed: hasSelection ? () => _confirmAndRunBatchDelete(context) : null,
+                icon: const Icon(Icons.delete_outline_rounded, size: 15),
+                label: Text(
+                  context.l10n.sidebarBatchDeleteBtn(count),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: danger,
+                  side: BorderSide(color: hasSelection ? danger.withValues(alpha: 0.55) : Colors.grey.withValues(alpha: 0.3)),
+                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildGroupBySwitcher(BuildContext context) {
     final runningCount = _collectAllEntries().where((e) => _isSessionRunning(e.session)).length;
     final trackBg = isDark ? AppColors.darkSurface : const Color(0xFFE8ECF1);
@@ -1014,7 +1475,9 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (widget.canWrite && widget.allowNewSession && entry.value.isNotEmpty)
+                        if (_isMultiSelectMode)
+                          _buildGroupSelectPill(context, entry.value)
+                        else if (widget.canWrite && widget.allowNewSession && entry.value.isNotEmpty)
                           IconButton(
                             icon: const Icon(Icons.add_rounded, size: 17),
                             color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
@@ -1056,13 +1519,20 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
         if (sortedGeneral.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
-            child: Text(
-              context.l10n.sidebarSessionsTitle,
-              style: TextStyle(
-                color: isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-              ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    context.l10n.sidebarSessionsTitle,
+                    style: TextStyle(
+                      color: isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                if (_isMultiSelectMode) _buildGroupSelectPill(context, sortedGeneral),
+              ],
             ),
           ),
           for (final s in sortedGeneral)
@@ -1183,6 +1653,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                     title: sec.title,
                     leading: sec.leading,
                     isExpanded: isExpanded,
+                    groupSessions: sec.items.map((e) => e.session).toList(),
                     onToggle: () {
                       setState(() {
                         _activitySectionExpanded[sec.key] = !isExpanded;
@@ -1212,6 +1683,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     required String title,
     required Widget leading,
     required bool isExpanded,
+    List<SessionItem> groupSessions = const [],
     required VoidCallback onToggle,
   }) {
     return InkWell(
@@ -1235,6 +1707,10 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 ),
               ),
             ),
+            if (_isMultiSelectMode && groupSessions.isNotEmpty) ...[
+              _buildGroupSelectPill(context, groupSessions),
+              const SizedBox(width: 4),
+            ],
             Icon(
               isExpanded ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_right_rounded,
               size: 16,
@@ -1546,7 +2022,45 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                   ),
                 ],
                 const SizedBox(height: 7),
-                _buildGroupBySwitcher(context),
+                if (_isMultiSelectMode)
+                  _buildMultiSelectHeaderBar(context)
+                else if (widget.isPermanentSidebar && widget.canDelete && _collectAllEntries().isNotEmpty)
+                  Row(
+                    children: [
+                      Expanded(child: _buildGroupBySwitcher(context)),
+                      const SizedBox(width: 6),
+                      Tooltip(
+                        message: context.l10n.sidebarBatchSelect,
+                        child: Material(
+                          color: isDark ? AppColors.darkSurface : const Color(0xFFE8ECF1),
+                          borderRadius: BorderRadius.circular(9),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            key: const ValueKey('sidebar_multi_select_btn'),
+                            onTap: _enterMultiSelect,
+                            child: Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(9),
+                                border: Border.all(
+                                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                                  width: 1.0,
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.checklist_rounded,
+                                size: 17,
+                                color: secondaryText,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  _buildGroupBySwitcher(context),
               ],
             ),
           ),
@@ -1557,6 +2071,9 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                     ? _buildActivityGroupedList(context)
                     : _buildProjectGroupedList(context)),
           ),
+          if (_isMultiSelectMode)
+            _buildBatchActionBar(context)
+          else
           Container(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
             decoration: BoxDecoration(
@@ -1708,6 +2225,17 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
       ),
     );
 
+    final wrappedContent = CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_isMultiSelectMode) {
+            _exitMultiSelect();
+          }
+        },
+      },
+      child: content,
+    );
+
     if (widget.isPermanentSidebar) {
       return SizedBox(
         width: ResponsiveLayout.permanentSidebarWidth,
@@ -1722,7 +2250,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 ),
               ),
             ),
-            child: content,
+            child: wrappedContent,
           ),
         ),
       );
@@ -1730,7 +2258,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
 
     return Drawer(
       backgroundColor: railBg,
-      child: content,
+      child: wrappedContent,
     );
   }
 
@@ -2464,17 +2992,25 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     final hasProjectTag = projectTag != null && projectTag.isNotEmpty;
     final showMetaRow = isRunning || hasProjectTag || showTimestamp;
 
+    final isSelected = _isMultiSelectMode && _selectedSessionIds.contains(s.id);
     final canSwipePin = !widget.isPermanentSidebar &&
+        !_isMultiSelectMode &&
         widget.canWrite &&
         widget.onTogglePinSession != null;
-    final canSwipeArchive = !widget.isPermanentSidebar && widget.canDelete;
+    final canSwipeArchive =
+        !widget.isPermanentSidebar && !_isMultiSelectMode && widget.canDelete;
 
     Widget tileCard = AnimatedContainer(
       duration: const Duration(milliseconds: 160),
       curve: Curves.easeOutCubic,
       decoration: BoxDecoration(
-        color: isCurrent ? activeBg : Colors.transparent,
+        color: isSelected
+            ? primary.withValues(alpha: isDark ? 0.14 : 0.10)
+            : (isCurrent ? activeBg : Colors.transparent),
         borderRadius: BorderRadius.circular(8),
+        border: isSelected
+            ? Border.all(color: primary.withValues(alpha: 0.38), width: 0.9)
+            : null,
       ),
       clipBehavior: Clip.antiAlias,
       child: Material(
@@ -2483,11 +3019,28 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () {
+            final isShift = widget.isPermanentSidebar && HardwareKeyboard.instance.isShiftPressed;
+            final isCtrlOrMeta = widget.isPermanentSidebar &&
+                (HardwareKeyboard.instance.isControlPressed ||
+                    HardwareKeyboard.instance.isMetaPressed);
+            if (widget.canDelete && (_isMultiSelectMode || isShift || isCtrlOrMeta)) {
+              HapticFeedback.selectionClick();
+              if (!_isMultiSelectMode) {
+                setState(() => _isMultiSelectMode = true);
+              }
+              _toggleSelectSession(s.id, range: isShift);
+              return;
+            }
             HapticFeedback.selectionClick();
             _closeIfDrawer(context);
             widget.onSwitchSession(s);
           },
-          onLongPress: () => _showSessionActionSheet(context, s),
+          onLongPress: _isMultiSelectMode
+              ? () {
+                  HapticFeedback.selectionClick();
+                  _toggleSelectSession(s.id);
+                }
+              : () => _showSessionActionSheet(context, s),
           child: Stack(
             children: [
               Positioned(
@@ -2496,7 +3049,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 bottom: 7,
                 child: AnimatedOpacity(
                   duration: const Duration(milliseconds: 160),
-                  opacity: isCurrent ? 1.0 : 0.0,
+                  opacity: (isCurrent && !_isMultiSelectMode) ? 1.0 : 0.0,
                   child: Container(
                     width: 2.5,
                     decoration: BoxDecoration(
@@ -2507,10 +3060,40 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                 ),
               ),
               Padding(
-                padding: EdgeInsets.fromLTRB(10, 7.5, widget.isPermanentSidebar ? 4 : 10, 7.5),
+                padding: EdgeInsets.fromLTRB(
+                  10,
+                  7.5,
+                  (widget.isPermanentSidebar && !_isMultiSelectMode) ? 4 : 10,
+                  7.5,
+                ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
+                    if (_isMultiSelectMode) ...[
+                      Container(
+                        key: ValueKey('session_check_${s.id}'),
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: isSelected ? primary : Colors.transparent,
+                          border: Border.all(
+                            color: isSelected
+                                ? primary
+                                : (isDark ? Colors.white30 : Colors.black26),
+                            width: 1.5,
+                          ),
+                        ),
+                        child: isSelected
+                            ? Icon(
+                                Icons.check_rounded,
+                                size: 12.5,
+                                color: isDark ? Colors.black : Colors.white,
+                              )
+                            : null,
+                      ),
+                      const SizedBox(width: 9),
+                    ],
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2620,7 +3203,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                         ],
                       ),
                     ),
-                    if (widget.isPermanentSidebar)
+                    if (widget.isPermanentSidebar && !_isMultiSelectMode)
                       _buildSessionPopupMenuButton(context, s),
                   ],
                 ),
@@ -2726,10 +3309,12 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
 
     return Padding(
       padding: EdgeInsets.only(left: isIndented ? 18 : 8, right: 8, bottom: 2),
-      child: AppContextMenuRegion(
-        onOpenMenu: (pos) => _showSessionContextMenu(context, s, pos),
-        child: tileCard,
-      ),
+      child: _isMultiSelectMode
+          ? tileCard
+          : AppContextMenuRegion(
+              onOpenMenu: (pos) => _showSessionContextMenu(context, s, pos),
+              child: tileCard,
+            ),
     );
   }
 
@@ -2789,6 +3374,9 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
     }
     entries.add(buildItem('copy_title', Icons.content_copy_rounded, context.l10n.sidebarCopyTitle));
     entries.add(buildItem('copy_id', Icons.tag_rounded, context.l10n.sidebarCopySessionId));
+    if (canArchive) {
+      entries.add(buildItem('batch_select', Icons.checklist_rounded, context.l10n.sidebarBatchSelect));
+    }
     if (canArchive || canPermDelete) {
       entries.add(const PopupMenuDivider(height: 8));
     }
@@ -2878,6 +3466,9 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
           context.l10n.sidebarCopiedSessionId,
           duration: const Duration(milliseconds: 1500),
         );
+        break;
+      case 'batch_select':
+        _enterMultiSelect(s.id);
         break;
       case 'archive':
         _confirmDeleteSession(context, s);
@@ -2972,6 +3563,13 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                   title: Text(context.l10n.sidebarCopySessionId),
                   onTap: () => runAction('copy_id'),
                 ),
+                if (canArchive)
+                  ListTile(
+                    key: const ValueKey('session_sheet_multi_select'),
+                    leading: Icon(Icons.checklist_rounded, color: Theme.of(context).colorScheme.primary),
+                    title: Text(context.l10n.sidebarBatchSelect),
+                    onTap: () => runAction('batch_select'),
+                  ),
                 if (canArchive || canPermDelete) const Divider(height: 1),
                 if (canArchive)
                   ListTile(

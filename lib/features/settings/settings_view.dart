@@ -211,6 +211,11 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   final Map<String, String> _nodeUpdateErrors = {};
   final Set<String> _checkingNodeIds = {};
   final Set<String> _updatingNodeIds = {};
+  GatewayUpdateStatus? _gatewayUpdateStatus;
+  bool _loadingGatewayUpdate = false;
+  bool _applyingGatewayUpdate = false;
+  bool _savingGatewayAutoUpdate = false;
+  String _gatewayUpdateError = '';
   String _selectedPowerAction = 'shutdown';
   bool? _ignoringBatteryOpt;
 
@@ -266,6 +271,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     _loadAdminNodes();
     if (_isAdmin) {
       _loadAdminUsers();
+      if (!WidgetsBinding.instance.runtimeType.toString().contains('TestWidgetsFlutterBinding')) {
+        unawaited(_loadGatewayUpdateStatus(force: false));
+      }
     }
     if (DesktopWindowService.isWindowsDesktop) {
       _defaultTransferInboxDir = DesktopWindowService.instance.defaultTransferInboxDir();
@@ -2628,6 +2636,211 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     );
   }
 
+  Future<void> _loadGatewayUpdateStatus({bool force = false}) async {
+    if (_loadingGatewayUpdate) return;
+    setState(() {
+      _loadingGatewayUpdate = true;
+      _gatewayUpdateError = '';
+    });
+    try {
+      final st = await ref.read(apiClientProvider).getGatewayUpdateStatus(force: force);
+      if (!mounted) return;
+      setState(() {
+        _gatewayUpdateStatus = st;
+        _gatewayUpdateError = st.error;
+        _loadingGatewayUpdate = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _gatewayUpdateError = e.toString();
+        _loadingGatewayUpdate = false;
+      });
+    }
+  }
+
+  Future<void> _applyGatewayUpdate({bool force = false}) async {
+    if (_applyingGatewayUpdate) return;
+    if (force) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(ctx.l10n.settingsGatewayForceTitle),
+          content: Text(ctx.l10n.settingsGatewayForceDesc),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(ctx.l10n.commonCancel)),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(ctx.l10n.settingsForceUpdateBtn)),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    setState(() => _applyingGatewayUpdate = true);
+    try {
+      final res = await ref.read(apiClientProvider).applyGatewayUpdate(force: force);
+      if (!mounted) return;
+      AppTopToast.show(context, res.message, isError: !res.ok);
+      if (res.ok && res.restarting) {
+        await Future<void>.delayed(const Duration(seconds: 3));
+        if (mounted) {
+          unawaited(_loadGatewayUpdateStatus(force: false));
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        AppTopToast.show(context, context.l10n.settingsGatewayUpdateErr('$e'), isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _applyingGatewayUpdate = false);
+    }
+  }
+
+  Future<void> _toggleGatewayAutoUpdate(bool enabled) async {
+    if (_savingGatewayAutoUpdate) return;
+    setState(() => _savingGatewayAutoUpdate = true);
+    try {
+      final st = await ref.read(apiClientProvider).updateGatewayAutoUpdateConfig(enabled: enabled);
+      if (!mounted) return;
+      setState(() {
+        _gatewayUpdateStatus = st;
+        _savingGatewayAutoUpdate = false;
+      });
+      AppTopToast.show(
+        context,
+        enabled ? context.l10n.settingsGatewayAutoOnToast : context.l10n.settingsGatewayAutoOffToast,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _savingGatewayAutoUpdate = false);
+      AppTopToast.show(context, context.l10n.settingsGatewayUpdateErr('$e'), isError: true);
+    }
+  }
+
+  Widget _buildGatewayUpdateSection(bool isDark, Color primary) {
+    final st = _gatewayUpdateStatus;
+    final hasUpdate = st != null && st.updateAvailable && st.canUpdate;
+    final versionText = st != null && st.currentVersion.isNotEmpty
+        ? 'v${st.currentVersion}'
+        : context.l10n.settingsNodeVersionUnknown;
+    final noteText = _gatewayUpdateError.isNotEmpty
+        ? _gatewayUpdateError
+        : (st?.message ?? context.l10n.settingsGatewayIdleHint);
+    return Container(
+      key: const ValueKey('settings_gateway_update_card'),
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF111113) : const Color(0xFFF8F8F9),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isDark ? const Color(0xFF2C2C32) : const Color(0xFFE4E4E7),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.system_update_alt_rounded, size: 15, color: primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${context.l10n.settingsGatewayUpdateTitle} ($versionText)',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? Colors.white : Colors.black87,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              TextButton(
+                key: const ValueKey('settings_gateway_check_btn'),
+                onPressed: (_loadingGatewayUpdate || _applyingGatewayUpdate)
+                    ? null
+                    : () => _loadGatewayUpdateStatus(force: true),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Text(
+                  _loadingGatewayUpdate
+                      ? context.l10n.settingsCheckingBtn
+                      : context.l10n.settingsCheckUpdateBtn,
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+              ),
+              if (hasUpdate) ...[
+                const SizedBox(width: 4),
+                FilledButton(
+                  key: const ValueKey('settings_gateway_apply_btn'),
+                  onPressed: _applyingGatewayUpdate
+                      ? null
+                      : () => _applyGatewayUpdate(force: st.runningSessions > 0),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    _applyingGatewayUpdate
+                        ? context.l10n.settingsUpdatingBtn
+                        : (st.runningSessions > 0
+                            ? context.l10n.settingsForceUpdateBtn
+                            : context.l10n.settingsGatewayApplyBtn),
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            noteText,
+            style: TextStyle(
+              fontSize: 11,
+              color: _gatewayUpdateError.isNotEmpty
+                  ? AppColors.statusAmber(isDark)
+                  : (isDark ? Colors.white60 : Colors.black54),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.l10n.settingsGatewayAutoTitle,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: isDark ? Colors.white : Colors.black87,
+                      ),
+                    ),
+                    Text(
+                      context.l10n.settingsGatewayAutoDesc,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: isDark ? Colors.white54 : Colors.black54,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Switch.adaptive(
+                key: const ValueKey('settings_gateway_auto_switch'),
+                value: st?.autoUpdateEnabled ?? false,
+                onChanged: _savingGatewayAutoUpdate ? null : _toggleGatewayAutoUpdate,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildNodeSection(bool isDark, Color primary) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2642,6 +2855,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
               unawaited(ref.read(hubControllerProvider.notifier).refreshNodes());
             },
           ),
+          const SizedBox(height: 18),
+          Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
+          const SizedBox(height: 14),
+          _buildGatewayUpdateSection(isDark, primary),
           const SizedBox(height: 18),
           Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
           const SizedBox(height: 14),

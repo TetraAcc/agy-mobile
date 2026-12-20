@@ -161,6 +161,99 @@ class NodeUpdateApplyResult {
   }
 }
 
+class GatewayUpdateStatus {
+  final String currentVersion;
+  final String latestVersion;
+  final String tagName;
+  final String bundleName;
+  final int bundleSize;
+  final bool updateAvailable;
+  final bool canUpdate;
+  final int runningSessions;
+  final bool autoUpdateEnabled;
+  final int autoUpdateCheckIntervalSeconds;
+  final int autoUpdateIdleSeconds;
+  final int idleSeconds;
+  final double lastCheckedAt;
+  final String htmlUrl;
+  final String publishedAt;
+  final String message;
+  final String error;
+
+  const GatewayUpdateStatus({
+    this.currentVersion = '',
+    this.latestVersion = '',
+    this.tagName = '',
+    this.bundleName = '',
+    this.bundleSize = 0,
+    this.updateAvailable = false,
+    this.canUpdate = false,
+    this.runningSessions = 0,
+    this.autoUpdateEnabled = false,
+    this.autoUpdateCheckIntervalSeconds = 3600,
+    this.autoUpdateIdleSeconds = 300,
+    this.idleSeconds = 0,
+    this.lastCheckedAt = 0.0,
+    this.htmlUrl = '',
+    this.publishedAt = '',
+    this.message = '',
+    this.error = '',
+  });
+
+  factory GatewayUpdateStatus.fromJson(Map<String, dynamic> json) {
+    return GatewayUpdateStatus(
+      currentVersion: json['current_version']?.toString() ?? '',
+      latestVersion: json['latest_version']?.toString() ?? '',
+      tagName: json['tag_name']?.toString() ?? '',
+      bundleName: json['bundle_name']?.toString() ?? '',
+      bundleSize: (json['bundle_size'] as num?)?.toInt() ?? 0,
+      updateAvailable: json['update_available'] == true,
+      canUpdate: json['can_update'] == true,
+      runningSessions: (json['running_sessions'] as num?)?.toInt() ?? 0,
+      autoUpdateEnabled: json['auto_update_enabled'] == true,
+      autoUpdateCheckIntervalSeconds:
+          (json['auto_update_check_interval_seconds'] as num?)?.toInt() ?? 3600,
+      autoUpdateIdleSeconds:
+          (json['auto_update_idle_seconds'] as num?)?.toInt() ?? 300,
+      idleSeconds: (json['idle_seconds'] as num?)?.toInt() ?? 0,
+      lastCheckedAt: (json['last_checked_at'] as num?)?.toDouble() ?? 0.0,
+      htmlUrl: json['html_url']?.toString() ?? '',
+      publishedAt: json['published_at']?.toString() ?? '',
+      message: json['message']?.toString() ?? '',
+      error: json['error']?.toString() ?? '',
+    );
+  }
+}
+
+class GatewayUpdateApplyResult {
+  final bool ok;
+  final bool updated;
+  final bool restarting;
+  final String fromVersion;
+  final String toVersion;
+  final String message;
+
+  const GatewayUpdateApplyResult({
+    this.ok = false,
+    this.updated = false,
+    this.restarting = false,
+    this.fromVersion = '',
+    this.toVersion = '',
+    this.message = '',
+  });
+
+  factory GatewayUpdateApplyResult.fromJson(Map<String, dynamic> json) {
+    return GatewayUpdateApplyResult(
+      ok: json['ok'] == true,
+      updated: json['updated'] == true,
+      restarting: json['restarting'] == true,
+      fromVersion: json['from_version']?.toString() ?? '',
+      toVersion: json['to_version']?.toString() ?? '',
+      message: json['message']?.toString() ?? '',
+    );
+  }
+}
+
 class NodePowerStatus {
   final bool supported;
   final bool enabled;

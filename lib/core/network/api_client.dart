@@ -678,6 +678,44 @@ class ApiClient {
     );
   }
 
+  Future<GatewayUpdateStatus> getGatewayUpdateStatus({bool force = false}) async {
+    return _exec(
+      () => _dio.get<dynamic>(
+        '/api/v2/admin/gateway/update/status',
+        queryParameters: {'force': force},
+      ),
+      (data) => GatewayUpdateStatus.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<GatewayUpdateApplyResult> applyGatewayUpdate({bool force = false}) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/admin/gateway/update/apply',
+        data: {'force': force},
+        options: Options(receiveTimeout: const Duration(minutes: 3)),
+      ),
+      (data) => GatewayUpdateApplyResult.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<GatewayUpdateStatus> updateGatewayAutoUpdateConfig({
+    required bool enabled,
+    int? checkIntervalSeconds,
+    int? idleSeconds,
+  }) async {
+    final body = <String, dynamic>{
+      'auto_update_enabled': enabled,
+      if (checkIntervalSeconds != null)
+        'auto_update_check_interval_seconds': checkIntervalSeconds,
+      if (idleSeconds != null) 'auto_update_idle_seconds': idleSeconds,
+    };
+    return _exec(
+      () => _dio.put<dynamic>('/api/v2/admin/gateway/update/config', data: body),
+      (data) => GatewayUpdateStatus.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
   Future<NodeUpdateStatus> getNodeUpdateStatus(
     String nodeId, {
     bool fetch = true,

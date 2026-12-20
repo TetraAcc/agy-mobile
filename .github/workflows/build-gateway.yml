@@ -1,0 +1,94 @@
+name: Build Gateway Bundle
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-gateway:
+    name: Build Gateway Web + Backend Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Extract app version
+        id: version
+        shell: bash
+        run: |
+          LINE=$(grep -E '^version:[[:space:]]*' pubspec.yaml | head -n1 | awk '{print $2}')
+          APP_VERSION=$(echo "$LINE" | cut -d'+' -f1)
+          BASE_BUILD=$(echo "$LINE" | cut -s -d'+' -f2)
+          if [ -z "$APP_VERSION" ]; then APP_VERSION="2.9.13"; fi
+          if ! [[ "$BASE_BUILD" =~ ^[0-9]+$ ]]; then BASE_BUILD=5000; fi
+          BUILD_NUMBER=$((BASE_BUILD + GITHUB_RUN_NUMBER))
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: v${APP_VERSION}+${BUILD_NUMBER}"
+
+      - name: Build Flutter Web Release
+        shell: bash
+        run: |
+          flutter pub get
+          flutter build web --release \
+            --build-name="${{ steps.version.outputs.app_version }}" \
+            --build-number="${{ steps.version.outputs.build_number }}" \
+            --dart-define=APP_VERSION="v${{ steps.version.outputs.app_version }}+${{ steps.version.outputs.build_number }}"
+
+      - name: Package gateway bundle and generate checksum
+        shell: bash
+        run: |
+          mkdir -p dist/gateway
+          VERSION="${{ steps.version.outputs.app_version }}"
+          BUILD_NUMBER="${{ steps.version.outputs.build_number }}"
+          BUNDLE_NAME="gateway-bundle-v${VERSION}-b${BUILD_NUMBER}.tar.gz"
+          BUNDLE_PATH="dist/gateway/${BUNDLE_NAME}"
+          python3 - <<PY
+          import tarfile
+          from pathlib import Path
+
+          bundle_path = Path("${BUNDLE_PATH}")
+          agy_hub_dir = Path("server/agy_hub")
+          pyproject = Path("server/pyproject.toml")
+          web_dir = Path("build/web")
+
+          def _exclude(info: tarfile.TarInfo):
+              parts = Path(info.name).parts
+              if "__pycache__" in parts or info.name.endswith((".pyc", ".pyo")):
+                  return None
+              return info
+
+          with tarfile.open(bundle_path, "w:gz") as tf:
+              tf.add(agy_hub_dir, arcname="server/agy_hub", filter=_exclude)
+              tf.add(pyproject, arcname="server/pyproject.toml")
+              for item in sorted(web_dir.iterdir()):
+                  tf.add(item, arcname=f"web/{item.name}")
+          print(f"Packed {bundle_path} ({bundle_path.stat().st_size} bytes)")
+          PY
+          (cd dist/gateway && sha256sum "${BUNDLE_NAME}" > SHA256SUMS-gateway.txt)
+          ls -lh dist/gateway
+
+      - name: Upload Gateway artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gateway-bundle-v${{ steps.version.outputs.app_version }}-b${{ steps.version.outputs.build_number }}
+          path: dist/gateway/**
+          retention-days: 30
+
+      - name: Publish GitHub Release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/gateway/*
+          generate_release_notes: true

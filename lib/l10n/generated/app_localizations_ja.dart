@@ -4732,4 +4732,102 @@ class AppLocalizationsJa extends AppLocalizations {
   String settingsResetPassDone(String username) {
     return '$username のパスワードを再設定しました';
   }
+
+  @override
+  String get settingsGatewayUpdateTitle => 'ゲートウェイ自動更新';
+
+  @override
+  String get settingsGatewayApplyBtn => 'ゲートウェイを更新';
+
+  @override
+  String get settingsGatewayIdleHint => '「更新を確認」から最新の Release パッケージを取得します';
+
+  @override
+  String get settingsGatewayForceTitle => 'ゲートウェイを強制更新しますか？';
+
+  @override
+  String get settingsGatewayForceDesc => '実行中のセッションがあります。再起動すると数秒間接続が切れます。';
+
+  @override
+  String settingsGatewayUpdateErr(String error) {
+    return 'ゲートウェイ更新に失敗しました：$error';
+  }
+
+  @override
+  String get settingsGatewayAutoTitle => 'アイドル時に自動更新';
+
+  @override
+  String get settingsGatewayAutoDesc =>
+      '新バージョン公開後、全ノードで 5 分間実行中セッションがない場合に自動更新・再起動します。';
+
+  @override
+  String get settingsGatewayAutoOnToast => 'アイドル時自動更新を有効にしました';
+
+  @override
+  String get settingsGatewayAutoOffToast => 'アイドル時自動更新を無効にしました';
+
+  @override
+  String get sidebarBatchSelect => '複数選択';
+
+  @override
+  String sidebarSelectedCount(int count) {
+    return '$count 件選択';
+  }
+
+  @override
+  String get sidebarSelectAll => 'すべて選択';
+
+  @override
+  String get sidebarDeselectAll => '選択解除';
+
+  @override
+  String get sidebarSelectGroup => 'グループ選択';
+
+  @override
+  String get sidebarDeselectGroup => 'グループ解除';
+
+  @override
+  String get sidebarDone => '完了';
+
+  @override
+  String sidebarBatchArchiveBtn(int count) {
+    return 'アーカイブ ($count)';
+  }
+
+  @override
+  String sidebarBatchDeleteBtn(int count) {
+    return '削除 ($count)';
+  }
+
+  @override
+  String sidebarBatchDeleteTitle(int count) {
+    return '$count 件のセッションを完全に削除しますか？';
+  }
+
+  @override
+  String get sidebarBatchDeleteDesc =>
+      '選択したセッションと添付ファイルがディスクから完全に削除され、復元できません。';
+
+  @override
+  String sidebarBatchDeleteMore(int count) {
+    return '…ほか $count 件';
+  }
+
+  @override
+  String get hubArchiveFailedFallback => 'アーカイブに失敗しました';
+
+  @override
+  String hubBatchArchivedToast(int count) {
+    return '$count 件のセッションをアーカイブしました';
+  }
+
+  @override
+  String hubBatchRestoredToast(int count) {
+    return '$count 件のセッションを復元しました';
+  }
+
+  @override
+  String hubBatchDeletedToast(int count) {
+    return '$count 件のセッションを完全に削除しました';
+  }
 }

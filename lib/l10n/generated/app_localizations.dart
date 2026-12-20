@@ -8493,6 +8493,162 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'已重置 {username} 的密码'**
   String settingsResetPassDone(String username);
+
+  /// No description provided for @settingsGatewayUpdateTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'网关自更新'**
+  String get settingsGatewayUpdateTitle;
+
+  /// No description provided for @settingsGatewayApplyBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'一键更新网关'**
+  String get settingsGatewayApplyBtn;
+
+  /// No description provided for @settingsGatewayIdleHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'点击「检查更新」获取最新 Release 网关更新包'**
+  String get settingsGatewayIdleHint;
+
+  /// No description provided for @settingsGatewayForceTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'强制更新网关？'**
+  String get settingsGatewayForceTitle;
+
+  /// No description provided for @settingsGatewayForceDesc.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前仍有运行中的会话，强制重启网关会短暂断开连接（约 2 秒后自动恢复）。'**
+  String get settingsGatewayForceDesc;
+
+  /// No description provided for @settingsGatewayUpdateErr.
+  ///
+  /// In zh, this message translates to:
+  /// **'网关更新操作失败：{error}'**
+  String settingsGatewayUpdateErr(String error);
+
+  /// No description provided for @settingsGatewayAutoTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'闲时自动更新'**
+  String get settingsGatewayAutoTitle;
+
+  /// No description provided for @settingsGatewayAutoDesc.
+  ///
+  /// In zh, this message translates to:
+  /// **'发现新版且所有节点连续 5 分钟无运行中会话时，自动拉取校验并重启生效。'**
+  String get settingsGatewayAutoDesc;
+
+  /// No description provided for @settingsGatewayAutoOnToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'已开启网关闲时自动更新'**
+  String get settingsGatewayAutoOnToast;
+
+  /// No description provided for @settingsGatewayAutoOffToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'已关闭网关闲时自动更新'**
+  String get settingsGatewayAutoOffToast;
+
+  /// No description provided for @sidebarBatchSelect.
+  ///
+  /// In zh, this message translates to:
+  /// **'批量选择'**
+  String get sidebarBatchSelect;
+
+  /// No description provided for @sidebarSelectedCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'已选 {count} 项'**
+  String sidebarSelectedCount(int count);
+
+  /// No description provided for @sidebarSelectAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'全选'**
+  String get sidebarSelectAll;
+
+  /// No description provided for @sidebarDeselectAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消全选'**
+  String get sidebarDeselectAll;
+
+  /// No description provided for @sidebarSelectGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'全选本组'**
+  String get sidebarSelectGroup;
+
+  /// No description provided for @sidebarDeselectGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消本组'**
+  String get sidebarDeselectGroup;
+
+  /// No description provided for @sidebarDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'完成'**
+  String get sidebarDone;
+
+  /// No description provided for @sidebarBatchArchiveBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'归档 ({count})'**
+  String sidebarBatchArchiveBtn(int count);
+
+  /// No description provided for @sidebarBatchDeleteBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除 ({count})'**
+  String sidebarBatchDeleteBtn(int count);
+
+  /// No description provided for @sidebarBatchDeleteTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'永久删除 {count} 个会话？'**
+  String sidebarBatchDeleteTitle(int count);
+
+  /// No description provided for @sidebarBatchDeleteDesc.
+  ///
+  /// In zh, this message translates to:
+  /// **'此操作将从磁盘永久清除所选会话记录与附件，无法通过「已归档」恢复。'**
+  String get sidebarBatchDeleteDesc;
+
+  /// No description provided for @sidebarBatchDeleteMore.
+  ///
+  /// In zh, this message translates to:
+  /// **'……等共 {count} 个会话'**
+  String sidebarBatchDeleteMore(int count);
+
+  /// No description provided for @hubArchiveFailedFallback.
+  ///
+  /// In zh, this message translates to:
+  /// **'归档失败'**
+  String get hubArchiveFailedFallback;
+
+  /// No description provided for @hubBatchArchivedToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'已归档 {count} 个会话'**
+  String hubBatchArchivedToast(int count);
+
+  /// No description provided for @hubBatchRestoredToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'已恢复 {count} 个会话'**
+  String hubBatchRestoredToast(int count);
+
+  /// No description provided for @hubBatchDeletedToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'已永久删除 {count} 个会话'**
+  String hubBatchDeletedToast(int count);
 }
 
 class _AppLocalizationsDelegate

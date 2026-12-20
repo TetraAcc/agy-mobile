@@ -1669,6 +1669,56 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     }
   }
 
+  Future<void> _handleBatchArchiveSessions(List<SessionItem> sessions) async {
+    final ids = sessions.map((s) => s.id).toList();
+    if (ids.isEmpty) return;
+    final res = await ref.read(hubControllerProvider.notifier).batchDeleteSessions(
+          ids,
+          purgeDisk: false,
+        );
+    if (!mounted) return;
+    for (final sid in res.succeededIds) {
+      ref.read(splitWorkspaceProvider.notifier).closeIfSecondaryMatches(sid);
+    }
+    if (res.failedCount > 0 && res.succeededIds.isEmpty) {
+      _showSnack(res.firstError ?? context.l10n.hubArchiveFailedFallback, isError: true);
+      return;
+    }
+    final succeededIds = List<String>.from(res.succeededIds);
+    _showSnack(
+      context.l10n.hubBatchArchivedToast(succeededIds.length),
+      actionLabel: context.l10n.hubUndo,
+      onAction: () async {
+        final restoreRes =
+            await ref.read(hubControllerProvider.notifier).batchRestoreSessions(succeededIds);
+        if (!mounted) return;
+        if (restoreRes.failedCount > 0 && restoreRes.restoredCount == 0) {
+          _showSnack(restoreRes.firstError ?? '', isError: true);
+        } else {
+          _showSnack(context.l10n.hubBatchRestoredToast(restoreRes.restoredCount));
+        }
+      },
+    );
+  }
+
+  Future<void> _handleBatchPermanentDeleteSessions(List<SessionItem> sessions) async {
+    final ids = sessions.map((s) => s.id).toList();
+    if (ids.isEmpty) return;
+    final res = await ref.read(hubControllerProvider.notifier).batchDeleteSessions(
+          ids,
+          purgeDisk: true,
+        );
+    if (!mounted) return;
+    for (final sid in res.succeededIds) {
+      ref.read(splitWorkspaceProvider.notifier).closeIfSecondaryMatches(sid);
+    }
+    if (res.failedCount > 0 && res.succeededIds.isEmpty) {
+      _showSnack(res.firstError ?? '', isError: true);
+      return;
+    }
+    _showSnack(context.l10n.hubBatchDeletedToast(res.succeededIds.length));
+  }
+
   Future<String?> _handleRenameSession(SessionItem session, String newTitle) async {
     final res = await ref.read(hubControllerProvider.notifier).renameSession(session, newTitle);
     if (res.error != null) {
@@ -3765,6 +3815,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       onDeleteSession: _handleDeleteSession,
       onQuickArchiveSession: _handleQuickArchiveSession,
       onPermanentDeleteSession: _handlePermanentDeleteSession,
+      onBatchArchiveSessions: _handleBatchArchiveSessions,
+      onBatchPermanentDeleteSessions: _handleBatchPermanentDeleteSessions,
       isDark: isDark,
       onToggleTheme: (val) {
         HapticFeedback.lightImpact();
