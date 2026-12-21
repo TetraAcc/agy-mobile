@@ -500,6 +500,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   filename: target.windowsName.isNotEmpty
                       ? target.windowsName
                       : 'tetrasync-windows-x64-v${target.latestVersion}.zip',
+                  expectedSha256: target.windowsSha256,
                   onProgress: onProgress,
                   cancelToken: cancelToken,
                 )
@@ -508,6 +509,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   filename: target.apkName.isNotEmpty
                       ? target.apkName
                       : 'tetrasync-v${target.latestVersion}.apk',
+                  expectedSha256: target.apkSha256,
                   onProgress: onProgress,
                   cancelToken: cancelToken,
                 ),

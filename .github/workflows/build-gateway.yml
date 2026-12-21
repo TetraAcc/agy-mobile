@@ -10,8 +10,40 @@ permissions:
   contents: write
 
 jobs:
+  test:
+    name: Test Server & PII Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Scan for personal emails or local username paths
+        shell: bash
+        run: |
+          if git grep -InE '[A-Za-z0-9._%+-]+@(gmail|outlook|hotmail|qq|163|126|icloud)\.' -- . ':!*.arb'; then
+            echo "::error::Found non-placeholder personal email address in repository."
+            exit 1
+          fi
+          CN_USER=$(printf '\xe4\xbe\xaf')
+          if git grep -InE "Users[\\\\/]${CN_USER}|\"${CN_USER}\"" -- .; then
+            echo "::error::Found personal local username path in repository."
+            exit 1
+          fi
+
+      - name: Install server dependencies & run pytest
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "./server[dev]"
+          python -m pytest server/tests -q
+
   build-gateway:
     name: Build Gateway Web + Backend Bundle
+    needs: [test]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -21,6 +53,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: "stable"
+          flutter-version: "3.50.0"
           cache: true
 
       - name: Extract app version

@@ -1,7 +1,7 @@
 name: agy_remote
 description: "Cross-platform remote hub for Google Antigravity"
 publish_to: 'none'
-version: 2.9.15+5086
+version: 2.9.16+5087
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -14,6 +14,7 @@ dependencies:
   intl: any
   flutter_riverpod: ^2.6.1
   dio: ^5.7.0
+  crypto: ^3.0.6
   web_socket_channel: ^3.0.1
   shared_preferences: ^2.3.2
   flutter_secure_storage: ^11.2.0

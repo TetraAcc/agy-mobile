@@ -18,6 +18,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: "stable"
+          flutter-version: "3.50.0"
           cache: true
 
       - name: Install dependencies
@@ -48,3 +49,23 @@ jobs:
 
       - name: Run pytest
         run: python -m pytest server/tests -q
+
+  pii-guard:
+    name: PII & Personal Path Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Scan for personal emails or local username paths
+        shell: bash
+        run: |
+          if git grep -InE '[A-Za-z0-9._%+-]+@(gmail|outlook|hotmail|qq|163|126|icloud)\.' -- . ':!*.arb'; then
+            echo "::error::Found non-placeholder personal email address in repository."
+            exit 1
+          fi
+          CN_USER=$(printf '\xe4\xbe\xaf')
+          if git grep -InE "Users[\\\\/]${CN_USER}|\"${CN_USER}\"" -- .; then
+            echo "::error::Found personal local username path in repository."
+            exit 1
+          fi

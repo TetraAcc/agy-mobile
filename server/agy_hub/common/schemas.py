@@ -222,9 +222,11 @@ class AppReleaseResponse(BaseModel):
     apk_url: str = ""
     apk_name: str = ""
     apk_size: int = 0
+    apk_sha256: str = ""
     windows_url: str = ""
     windows_name: str = ""
     windows_size: int = 0
+    windows_sha256: str = ""
     html_url: str = ""
     published_at: str = ""
     source: str = "github"

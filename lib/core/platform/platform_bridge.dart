@@ -47,6 +47,9 @@ class PlatformBridge {
   static Future<void> deleteLocalFile(String path) =>
       impl.implDeleteLocalFile(path);
 
+  static Future<String?> computeFileSha256(String path) =>
+      impl.implComputeFileSha256(path);
+
   static Future<({bool ok, bool cancelled, String? error})> downloadUrlToLocalFile({
     required String url,
     required String savePath,

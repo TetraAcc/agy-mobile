@@ -8,7 +8,7 @@ import '../platform/android_native_bridge.dart';
 import '../platform/platform_bridge.dart';
 import '../platform/windows_updater.dart';
 
-const String kFallbackAppVersion = '2.9.15';
+const String kFallbackAppVersion = '2.9.16';
 const String kAppVersionDefine = String.fromEnvironment('APP_VERSION', defaultValue: '');
 
 class AppReleaseInfo {
@@ -19,9 +19,11 @@ class AppReleaseInfo {
   final String apkUrl;
   final String apkName;
   final int apkSize;
+  final String apkSha256;
   final String windowsUrl;
   final String windowsName;
   final int windowsSize;
+  final String windowsSha256;
   final String htmlUrl;
   final String publishedAt;
   final String source;
@@ -35,9 +37,11 @@ class AppReleaseInfo {
     this.apkUrl = '',
     this.apkName = '',
     this.apkSize = 0,
+    this.apkSha256 = '',
     this.windowsUrl = '',
     this.windowsName = '',
     this.windowsSize = 0,
+    this.windowsSha256 = '',
     this.htmlUrl = '',
     this.publishedAt = '',
     this.source = 'github',
@@ -53,9 +57,11 @@ class AppReleaseInfo {
       apkUrl: json['apk_url']?.toString() ?? '',
       apkName: json['apk_name']?.toString() ?? '',
       apkSize: (json['apk_size'] as num?)?.toInt() ?? 0,
+      apkSha256: json['apk_sha256']?.toString().trim().toLowerCase() ?? '',
       windowsUrl: json['windows_url']?.toString() ?? '',
       windowsName: json['windows_name']?.toString() ?? '',
       windowsSize: (json['windows_size'] as num?)?.toInt() ?? 0,
+      windowsSha256: json['windows_sha256']?.toString().trim().toLowerCase() ?? '',
       htmlUrl: json['html_url']?.toString() ?? '',
       publishedAt: json['published_at']?.toString() ?? '',
       source: json['source']?.toString() ?? 'github',
@@ -233,6 +239,7 @@ class AppUpdateService {
   static Future<({String? path, String? error, bool cancelled})> downloadApkToCache({
     required String apkUrl,
     required String filename,
+    String expectedSha256 = '',
     void Function(int received, int total)? onProgress,
     Object? cancelToken,
   }) async {
@@ -262,12 +269,21 @@ class AppUpdateService {
     if (!dl.ok) {
       return (path: null, error: dl.error ?? '下载安装包失败', cancelled: false);
     }
+    final expectedHash = expectedSha256.trim().toLowerCase();
+    if (expectedHash.isNotEmpty) {
+      final actualHash = await PlatformBridge.computeFileSha256(savePath);
+      if (actualHash == null || actualHash != expectedHash) {
+        await PlatformBridge.deleteLocalFile(savePath);
+        return (path: null, error: '安装包 SHA256 校验失败，已删除损坏文件，请重试', cancelled: false);
+      }
+    }
     return (path: savePath, error: null, cancelled: false);
   }
 
   static Future<({String? path, String? error, bool cancelled})> downloadWindowsZipToTemp({
     required String windowsUrl,
     required String filename,
+    String expectedSha256 = '',
     void Function(int received, int total)? onProgress,
     Object? cancelToken,
   }) async {
@@ -295,6 +311,14 @@ class AppUpdateService {
     }
     if (!dl.ok) {
       return (path: null, error: dl.error ?? '下载更新包失败', cancelled: false);
+    }
+    final expectedHash = expectedSha256.trim().toLowerCase();
+    if (expectedHash.isNotEmpty) {
+      final actualHash = await PlatformBridge.computeFileSha256(savePath);
+      if (actualHash == null || actualHash != expectedHash) {
+        await PlatformBridge.deleteLocalFile(savePath);
+        return (path: null, error: '安装包 SHA256 校验失败，已删除损坏文件，请重试', cancelled: false);
+      }
     }
     return (path: savePath, error: null, cancelled: false);
   }

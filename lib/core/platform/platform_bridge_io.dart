@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'platform_bridge.dart';
 
 const _imageExts = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
+const _allowedExternalSchemes = {'http', 'https', 'mailto'};
 
 Future<List<PickedLocalFile>> implPickFiles({required bool imagesOnly}) async {
   final files = await FilePicker.pickFiles(
@@ -31,7 +33,9 @@ Future<PickedLocalFile?> implPickFile({required bool imagesOnly}) async {
 
 Future<void> implOpenExternalUrl(String url) async {
   final uri = Uri.tryParse(url);
-  if (uri == null) return;
+  if (uri == null || !_allowedExternalSchemes.contains(uri.scheme.toLowerCase())) {
+    return;
+  }
   await launchUrl(uri, mode: LaunchMode.externalApplication);
 }
 
@@ -73,6 +77,18 @@ Future<void> implDeleteLocalFile(String path) async {
       await file.delete();
     }
   } catch (_) {}
+}
+
+Future<String?> implComputeFileSha256(String path) async {
+  if (path.trim().isEmpty) return null;
+  try {
+    final file = File(path);
+    if (!await file.exists()) return null;
+    final digest = await sha256.bind(file.openRead()).first;
+    return digest.toString().toLowerCase();
+  } catch (_) {
+    return null;
+  }
 }
 
 Future<({bool ok, bool cancelled, String? error})> implDownloadUrlToLocalFile({

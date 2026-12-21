@@ -7,6 +7,7 @@ import 'package:web/web.dart' as web;
 import 'platform_bridge.dart';
 
 const _imageExts = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
+const _allowedExternalSchemes = {'http', 'https', 'mailto'};
 
 Future<List<PickedLocalFile>> implPickFiles({required bool imagesOnly}) async {
   final files = await FilePicker.pickFiles(
@@ -30,7 +31,9 @@ Future<PickedLocalFile?> implPickFile({required bool imagesOnly}) async {
 
 Future<void> implOpenExternalUrl(String url) async {
   final uri = Uri.tryParse(url);
-  if (uri == null) return;
+  if (uri == null || !_allowedExternalSchemes.contains(uri.scheme.toLowerCase())) {
+    return;
+  }
   final anchor = web.document.createElement('a') as web.HTMLAnchorElement;
   anchor.href = url;
   anchor.target = '_blank';
@@ -193,6 +196,8 @@ VoidCallback implRegisterWebOnlineListener(VoidCallback onOnline) {
 Future<Uint8List?> implReadLocalFileBytes(String path) async => null;
 
 Future<void> implDeleteLocalFile(String path) async {}
+
+Future<String?> implComputeFileSha256(String path) async => null;
 
 Future<({bool ok, bool cancelled, String? error})> implDownloadUrlToLocalFile({
   required String url,

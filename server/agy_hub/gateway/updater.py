@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import os
 import re
 import shutil
@@ -94,8 +95,6 @@ def _is_protected_server_rel(rel_posix: str, dest_path: Path) -> bool:
     if low.startswith(".venv/") or low == ".venv":
         return True
     if low.endswith("_config.json") or ".db" in Path(low).name:
-        return True
-    if norm == "agy_hub/common/sandbox.py" and dest_path.exists():
         return True
     return False
 
@@ -331,9 +330,29 @@ class GatewayUpdater:
         else:
             url = fallback_url
             headers = {"User-Agent": f"agy-remote-gateway/{__version__}"}
-        resp = await self._gh_get(url, headers=headers, timeout=120.0, follow_redirects=True)
-        resp.raise_for_status()
-        dest.write_bytes(resp.content)
+
+        async def _stream_to_file(client: httpx.AsyncClient) -> None:
+            async with client.stream(
+                "GET",
+                url,
+                headers=headers,
+                timeout=120.0,
+                follow_redirects=True,
+            ) as resp:
+                resp.raise_for_status()
+                handle = await asyncio.to_thread(open, dest, "wb")
+                try:
+                    async for chunk in resp.aiter_bytes(chunk_size=65536):
+                        if chunk:
+                            await asyncio.to_thread(handle.write, chunk)
+                finally:
+                    await asyncio.to_thread(handle.close)
+
+        if self.release_http_client is not None:
+            await _stream_to_file(self.release_http_client)
+        else:
+            async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as gh_client:
+                await _stream_to_file(gh_client)
 
     def _extract_and_apply(self, bundle_path: Path) -> None:
         with tempfile.TemporaryDirectory(prefix="agy_gw_apply_") as staging_raw:
@@ -346,13 +365,14 @@ class GatewayUpdater:
                 tf.extractall(staging, members=members)
 
             staged_web = staging / "web"
-            staged_hub = staging / "server" / "agy_hub"
+            staged_server = staging / "server"
+            staged_hub = staged_server / "agy_hub"
             if not (staged_web / "index.html").is_file() or not (staged_web / "main.dart.js").is_file():
                 raise ValueError("Gateway bundle missing web/index.html or web/main.dart.js")
             if not (staged_hub / "__init__.py").is_file():
                 raise ValueError("Gateway bundle missing server/agy_hub/__init__.py")
 
-            # 1. Atomically swap web directory
+            # 1. Stage both web and agy_hub directories before swapping either live target
             target_web = self.web_dir or (self.server_dir / "web_dist")
             target_web.parent.mkdir(parents=True, exist_ok=True)
             web_new = target_web.parent / f".{target_web.name}_new"
@@ -360,32 +380,86 @@ class GatewayUpdater:
             if web_new.exists():
                 shutil.rmtree(web_new)
             shutil.copytree(staged_web, web_new)
-            if web_bak.exists():
-                shutil.rmtree(web_bak)
-            if target_web.exists():
-                shutil.move(str(target_web), str(web_bak))
-            try:
-                shutil.move(str(web_new), str(target_web))
-            except Exception:
-                if web_bak.exists() and not target_web.exists():
-                    shutil.move(str(web_bak), str(target_web))
-                raise
-            if web_bak.exists():
-                shutil.rmtree(web_bak, ignore_errors=True)
 
-            # 2. Copy server/agy_hub and server/pyproject.toml while respecting protected paths
-            staged_server = staging / "server"
+            target_hub = self.server_dir / "agy_hub"
+            target_hub.parent.mkdir(parents=True, exist_ok=True)
+            hub_new = self.server_dir / ".agy_hub_new"
+            hub_bak = self.server_dir / ".agy_hub_bak"
+            if hub_new.exists():
+                shutil.rmtree(hub_new)
+            hub_new.mkdir(parents=True, exist_ok=True)
+
             for src in staged_hub.rglob("*"):
                 if not src.is_file():
                     continue
-                rel = src.relative_to(staged_server).as_posix()
-                dest = self.server_dir / rel
-                if _is_protected_server_rel(rel, dest):
+                rel_in_hub = src.relative_to(staged_hub)
+                rel_posix = f"agy_hub/{rel_in_hub.as_posix()}"
+                if _is_protected_server_rel(rel_posix, target_hub / rel_in_hub):
                     continue
+                dest = hub_new / rel_in_hub
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                tmp_dest = dest.with_suffix(dest.suffix + ".tmp_gw")
-                shutil.copy2(src, tmp_dest)
-                os.replace(tmp_dest, dest)
+                shutil.copy2(src, dest)
+
+            # Preserve local protected entries inside existing agy_hub/
+            if target_hub.exists():
+                existing_bridge = target_hub / "im_bridge"
+                if existing_bridge.exists():
+                    dest_bridge = hub_new / "im_bridge"
+                    if dest_bridge.exists():
+                        shutil.rmtree(dest_bridge)
+                    shutil.copytree(existing_bridge, dest_bridge)
+                for src in target_hub.rglob("*"):
+                    if not src.is_file():
+                        continue
+                    rel_in_hub = src.relative_to(target_hub)
+                    if rel_in_hub.parts and rel_in_hub.parts[0].lower() == "im_bridge":
+                        continue
+                    fname_low = src.name.lower()
+                    if fname_low.endswith("_config.json") or ".db" in fname_low:
+                        dest = hub_new / rel_in_hub
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src, dest)
+
+            # 2. Atomically swap web and agy_hub directories with paired rollback
+            if web_bak.exists():
+                shutil.rmtree(web_bak)
+            if hub_bak.exists():
+                shutil.rmtree(hub_bak)
+
+            web_swapped = False
+            try:
+                if target_web.exists():
+                    shutil.move(str(target_web), str(web_bak))
+                shutil.move(str(web_new), str(target_web))
+                web_swapped = True
+
+                if target_hub.exists():
+                    shutil.move(str(target_hub), str(hub_bak))
+                shutil.move(str(hub_new), str(target_hub))
+            except Exception:
+                if hub_bak.exists() and not target_hub.exists():
+                    shutil.move(str(hub_bak), str(target_hub))
+                elif hub_bak.exists() and target_hub.exists():
+                    shutil.rmtree(target_hub, ignore_errors=True)
+                    shutil.move(str(hub_bak), str(target_hub))
+                if web_swapped:
+                    if target_web.exists():
+                        shutil.rmtree(target_web, ignore_errors=True)
+                    if web_bak.exists():
+                        shutil.move(str(web_bak), str(target_web))
+                elif web_bak.exists() and not target_web.exists():
+                    shutil.move(str(web_bak), str(target_web))
+                raise
+            finally:
+                if web_new.exists():
+                    shutil.rmtree(web_new, ignore_errors=True)
+                if hub_new.exists():
+                    shutil.rmtree(hub_new, ignore_errors=True)
+
+            if web_bak.exists():
+                shutil.rmtree(web_bak, ignore_errors=True)
+            if hub_bak.exists():
+                shutil.rmtree(hub_bak, ignore_errors=True)
 
             staged_pyproject = staged_server / "pyproject.toml"
             if staged_pyproject.is_file():
@@ -440,23 +514,35 @@ class GatewayUpdater:
             with tempfile.TemporaryDirectory(prefix="agy_gw_dl_") as dl_dir:
                 bundle_path = Path(dl_dir) / (self._bundle_name or "gateway-bundle.tar.gz")
                 try:
-                    await self._download_asset(self._bundle_asset_id, self._bundle_url, bundle_path)
-                    if self._checksum_url:
-                        checksum_path = Path(dl_dir) / "SHA256SUMS-gateway.txt"
-                        await self._download_asset(self._checksum_asset_id, self._checksum_url, checksum_path)
-                        expected = _parse_checksum_for_asset(
-                            checksum_path.read_text(encoding="utf-8", errors="replace"),
-                            self._bundle_name,
+                    if not self._checksum_url:
+                        return GatewayUpdateApplyResponse(
+                            ok=False,
+                            from_version=__version__,
+                            to_version=status.latest_version,
+                            message="Release 缺少 SHA256SUMS-gateway.txt 校验文件，已中止更新",
                         )
-                        if expected:
-                            actual = _sha256_file(bundle_path)
-                            if actual != expected:
-                                return GatewayUpdateApplyResponse(
-                                    ok=False,
-                                    from_version=__version__,
-                                    to_version=status.latest_version,
-                                    message="网关更新包 SHA256 校验失败，已中止更新",
-                                )
+                    await self._download_asset(self._bundle_asset_id, self._bundle_url, bundle_path)
+                    checksum_path = Path(dl_dir) / "SHA256SUMS-gateway.txt"
+                    await self._download_asset(self._checksum_asset_id, self._checksum_url, checksum_path)
+                    expected = _parse_checksum_for_asset(
+                        checksum_path.read_text(encoding="utf-8", errors="replace"),
+                        self._bundle_name,
+                    )
+                    if not expected:
+                        return GatewayUpdateApplyResponse(
+                            ok=False,
+                            from_version=__version__,
+                            to_version=status.latest_version,
+                            message="SHA256SUMS-gateway.txt 缺少对应更新包校验条目，已中止更新",
+                        )
+                    actual = await asyncio.to_thread(_sha256_file, bundle_path)
+                    if not hmac.compare_digest(actual, expected):
+                        return GatewayUpdateApplyResponse(
+                            ok=False,
+                            from_version=__version__,
+                            to_version=status.latest_version,
+                            message="网关更新包 SHA256 校验失败，已中止更新",
+                        )
                     await asyncio.to_thread(self._extract_and_apply, bundle_path)
                 except Exception as exc:
                     return GatewayUpdateApplyResponse(

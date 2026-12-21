@@ -47,28 +47,43 @@ def _build_bundle_bytes(
     return buf.getvalue()
 
 
-def _make_release_client(bundle_bytes: bytes, *, version: str = "9.9.9", checksum_override: str | None = None) -> httpx.AsyncClient:
+def _make_release_client(
+    bundle_bytes: bytes,
+    *,
+    version: str = "9.9.9",
+    checksum_override: str | None = None,
+    include_checksum: bool = True,
+    checksum_text_override: str | None = None,
+) -> httpx.AsyncClient:
     bundle_name = f"gateway-bundle-v{version}-b9999.tar.gz"
     digest = checksum_override if checksum_override is not None else hashlib.sha256(bundle_bytes).hexdigest()
-    checksum_text = f"{digest}  {bundle_name}\n".encode("utf-8")
-    release_json = {
-        "tag_name": f"v{version}",
-        "html_url": f"https://github.com/TetraAcc/TetraSync/releases/tag/v{version}",
-        "published_at": "2026-12-19T12:00:00Z",
-        "assets": [
-            {
-                "id": 101,
-                "name": bundle_name,
-                "size": len(bundle_bytes),
-                "browser_download_url": f"https://example.invalid/dl/{bundle_name}",
-            },
+    checksum_text = (
+        checksum_text_override.encode("utf-8")
+        if checksum_text_override is not None
+        else f"{digest}  {bundle_name}\n".encode("utf-8")
+    )
+    assets = [
+        {
+            "id": 101,
+            "name": bundle_name,
+            "size": len(bundle_bytes),
+            "browser_download_url": f"https://example.invalid/dl/{bundle_name}",
+        },
+    ]
+    if include_checksum:
+        assets.append(
             {
                 "id": 102,
                 "name": "SHA256SUMS-gateway.txt",
                 "size": len(checksum_text),
                 "browser_download_url": "https://example.invalid/dl/SHA256SUMS-gateway.txt",
-            },
-        ],
+            }
+        )
+    release_json = {
+        "tag_name": f"v{version}",
+        "html_url": f"https://github.com/TetraAcc/TetraSync/releases/tag/v{version}",
+        "published_at": "2026-12-19T12:00:00Z",
+        "assets": assets,
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -104,6 +119,7 @@ def _seed_server_dir(tmp_path: Path) -> tuple[Path, Path]:
     (server_dir / "server.py").write_text("# ORIGINAL_SERVER_PY\n", encoding="utf-8")
     (server_dir / "agy_hub" / "common" / "sandbox.py").write_text("# ORIGINAL_SANDBOX\n", encoding="utf-8")
     (server_dir / "agy_hub" / "im_bridge" / "secret.py").write_text("# ORIGINAL_BRIDGE\n", encoding="utf-8")
+    (server_dir / "agy_hub" / "gateway" / "obsolete_module.py").write_text("# STALE\n", encoding="utf-8")
     (server_dir / "agy_hub" / "__init__.py").write_text('__version__ = "2.9.13"\n', encoding="utf-8")
     (web_dir / "index.html").write_text("<html>OLD_WEB</html>", encoding="utf-8")
     (web_dir / "main.dart.js").write_text("// OLD_WEB", encoding="utf-8")
@@ -145,6 +161,42 @@ async def test_gateway_updater_apply_protects_private_files_and_validates_sha256
     assert restarted["count"] == 0
     assert "OLD_WEB" in (web_dir / "index.html").read_text(encoding="utf-8")
 
+    # 1b. Missing SHA256SUMS asset must fail-closed
+    no_sum_gh = _make_release_client(bundle, version="9.9.9", include_checksum=False)
+    updater_no_sum = GatewayUpdater(
+        config=cfg,
+        registry=registry,
+        http_client=node_client,
+        server_dir=server_dir,
+        web_dir=web_dir,
+        release_http_client=no_sum_gh,
+        restart_callback=lambda: restarted.__setitem__("count", restarted["count"] + 1),
+    )
+    res_no_sum = await updater_no_sum.apply_update(force=False)
+    assert res_no_sum.ok is False
+    assert "SHA256SUMS" in res_no_sum.message
+    assert restarted["count"] == 0
+
+    # 1c. Missing entry in SHA256SUMS must fail-closed
+    empty_sum_gh = _make_release_client(
+        bundle,
+        version="9.9.9",
+        checksum_text_override="a" * 64 + "  other-asset.tar.gz\n",
+    )
+    updater_empty_sum = GatewayUpdater(
+        config=cfg,
+        registry=registry,
+        http_client=node_client,
+        server_dir=server_dir,
+        web_dir=web_dir,
+        release_http_client=empty_sum_gh,
+        restart_callback=lambda: restarted.__setitem__("count", restarted["count"] + 1),
+    )
+    res_empty_sum = await updater_empty_sum.apply_update(force=False)
+    assert res_empty_sum.ok is False
+    assert "校验条目" in res_empty_sum.message
+    assert restarted["count"] == 0
+
     # 2. Path traversal archive must be rejected
     evil_bundle = _build_bundle_bytes(version="9.9.9", include_bad_traversal=True)
     evil_gh = _make_release_client(evil_bundle, version="9.9.9")
@@ -181,10 +233,13 @@ async def test_gateway_updater_apply_protects_private_files_and_validates_sha256
     assert "V999" in (web_dir / "index.html").read_text(encoding="utf-8")
     assert "V999" in (server_dir / "agy_hub" / "gateway" / "marker.py").read_text(encoding="utf-8")
     assert "ORIGINAL_SERVER_PY" in (server_dir / "server.py").read_text(encoding="utf-8")
-    assert "ORIGINAL_SANDBOX" in (server_dir / "agy_hub" / "common" / "sandbox.py").read_text(encoding="utf-8")
+    assert "OVERWRITTEN_SANDBOX" in (server_dir / "agy_hub" / "common" / "sandbox.py").read_text(encoding="utf-8")
     assert "ORIGINAL_BRIDGE" in (server_dir / "agy_hub" / "im_bridge" / "secret.py").read_text(encoding="utf-8")
+    assert not (server_dir / "agy_hub" / "gateway" / "obsolete_module.py").exists()
 
     await bad_gh.aclose()
+    await no_sum_gh.aclose()
+    await empty_sum_gh.aclose()
     await evil_gh.aclose()
     await good_gh.aclose()
     await node_client.aclose()
@@ -320,3 +375,55 @@ def test_gateway_update_routes_rbac_and_config_persistence(tmp_path: Path) -> No
         saved = json.loads(cfg_path.read_text(encoding="utf-8"))
         assert saved["auto_update_enabled"] is True
         assert saved["auto_update_idle_seconds"] == 600
+
+
+def test_app_latest_populates_apk_and_windows_sha256(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "gateway_config.json"
+    db_path = tmp_path / "hub.db"
+    write_restricted_json(
+        cfg_path,
+        {
+            "db_path": str(db_path),
+            "signing_secret": TEST_SIGNING_SECRET,
+            "internal_secret": TEST_INTERNAL_SECRET,
+            "cookie_secure": False,
+            "nodes": {},
+        },
+    )
+    cfg = load_gateway_config(cfg_path)
+    db = HubDatabase(db_path)
+    db.create_user(username="admin_u", password="AdminPassword!123", role="admin")
+    apk_hash = "a" * 64
+    win_hash = "b" * 64
+    release_json = {
+        "tag_name": "v2.9.16",
+        "html_url": "https://github.com/TetraAcc/agy-mobile/releases/tag/v2.9.16",
+        "assets": [
+            {"id": 1, "name": "app-v2.9.16.apk", "size": 100, "browser_download_url": "https://example.invalid/app.apk"},
+            {"id": 2, "name": "agy-remote-windows-v2.9.16.zip", "size": 200, "browser_download_url": "https://example.invalid/win.zip"},
+            {"id": 3, "name": "SHA256SUMS-android.txt", "size": 80, "browser_download_url": "https://example.invalid/SHA256SUMS-android.txt"},
+            {"id": 4, "name": "SHA256SUMS-windows.txt", "size": 90, "browser_download_url": "https://example.invalid/SHA256SUMS-windows.txt"},
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/releases/latest"):
+            return httpx.Response(200, json=release_json)
+        if request.url.path.endswith("SHA256SUMS-android.txt") or request.url.path.endswith("/releases/assets/3"):
+            return httpx.Response(200, text=f"{apk_hash}  app-v2.9.16.apk\n")
+        if request.url.path.endswith("SHA256SUMS-windows.txt") or request.url.path.endswith("/releases/assets/4"):
+            return httpx.Response(200, text=f"{win_hash}  agy-remote-windows-v2.9.16.zip\n")
+        return httpx.Response(404)
+
+    gh_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    app = create_gateway_app(cfg, db=db, enable_monitor=False, release_http_client=gh_client)
+    with TestClient(app) as client:
+        tok = client.post(
+            "/api/v2/auth/login",
+            json={"username": "admin_u", "password": "AdminPassword!123"},
+        ).json()["tokens"]["access_token"]
+        resp = client.get("/api/v2/app/latest?force=true", headers={"Authorization": f"Bearer {tok}"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["apk_sha256"] == apk_hash
+        assert body["windows_sha256"] == win_hash

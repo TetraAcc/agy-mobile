@@ -71,7 +71,7 @@ from agy_hub.gateway.db import HubDatabase
 from agy_hub.gateway.notifier import DiscordNotificationMonitor
 from agy_hub.gateway.proxy import proxy_http_to_node, proxy_ws_to_node
 from agy_hub.gateway.registry import NodeRegistryManager
-from agy_hub.gateway.updater import GatewayUpdater
+from agy_hub.gateway.updater import GatewayUpdater, _parse_checksum_for_asset
 
 _NO_CACHE_FILES = {
     "index.html",
@@ -300,10 +300,13 @@ def create_gateway_app(
             apk_name = ""
             apk_size = 0
             apk_asset_id = 0
+            apk_checksum_asset: tuple[int, str] | None = None
             windows_url = ""
             windows_name = ""
             windows_size = 0
             windows_asset_id = 0
+            win_checksum_asset: tuple[int, str] | None = None
+            generic_checksum_asset: tuple[int, str] | None = None
             assets = payload.get("assets")
             if isinstance(assets, list):
                 for asset in assets:
@@ -314,6 +317,10 @@ def create_gateway_app(
                     dl_url = str(asset.get("browser_download_url") or "").strip()
                     if not dl_url:
                         continue
+                    try:
+                        asset_id_val = int(asset.get("id") or 0)
+                    except (TypeError, ValueError):
+                        asset_id_val = 0
                     if low.endswith(".apk") and not apk_url:
                         apk_name = name
                         apk_url = dl_url
@@ -321,10 +328,7 @@ def create_gateway_app(
                             apk_size = int(asset.get("size") or 0)
                         except (TypeError, ValueError):
                             apk_size = 0
-                        try:
-                            apk_asset_id = int(asset.get("id") or 0)
-                        except (TypeError, ValueError):
-                            apk_asset_id = 0
+                        apk_asset_id = asset_id_val
                     elif low.endswith(".zip") and "windows" in low and not windows_url:
                         windows_name = name
                         windows_url = dl_url
@@ -332,10 +336,50 @@ def create_gateway_app(
                             windows_size = int(asset.get("size") or 0)
                         except (TypeError, ValueError):
                             windows_size = 0
-                        try:
-                            windows_asset_id = int(asset.get("id") or 0)
-                        except (TypeError, ValueError):
-                            windows_asset_id = 0
+                        windows_asset_id = asset_id_val
+                    elif low == "sha256sums-android.txt":
+                        apk_checksum_asset = (asset_id_val, dl_url)
+                    elif low == "sha256sums-windows.txt":
+                        win_checksum_asset = (asset_id_val, dl_url)
+                    elif low.startswith("sha256sums") and low.endswith(".txt") and generic_checksum_asset is None:
+                        generic_checksum_asset = (asset_id_val, dl_url)
+
+            async def _fetch_checksum_text(asset_ref: tuple[int, str] | None) -> str:
+                if asset_ref is None:
+                    return ""
+                c_id, c_url = asset_ref
+                if gh_token and c_id > 0:
+                    fetch_url = f"https://api.github.com/repos/{repo}/releases/assets/{c_id}"
+                    fetch_headers = {
+                        "Accept": "application/octet-stream",
+                        "Authorization": f"Bearer {gh_token}",
+                        "User-Agent": f"agy-remote-gateway/{__version__}",
+                    }
+                else:
+                    fetch_url = c_url
+                    fetch_headers = {"User-Agent": f"agy-remote-gateway/{__version__}"}
+                try:
+                    if release_http_client is not None:
+                        c_resp = await release_http_client.get(fetch_url, headers=fetch_headers, timeout=6.0, follow_redirects=True)
+                    else:
+                        async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as gh_client:
+                            c_resp = await gh_client.get(fetch_url, headers=fetch_headers)
+                    c_resp.raise_for_status()
+                    return c_resp.text
+                except Exception:
+                    return ""
+
+            apk_sha256 = ""
+            if apk_name:
+                apk_sum_text = await _fetch_checksum_text(apk_checksum_asset or generic_checksum_asset)
+                if apk_sum_text:
+                    apk_sha256 = _parse_checksum_for_asset(apk_sum_text, apk_name)
+
+            windows_sha256 = ""
+            if windows_name:
+                win_sum_text = await _fetch_checksum_text(win_checksum_asset or generic_checksum_asset)
+                if win_sum_text:
+                    windows_sha256 = _parse_checksum_for_asset(win_sum_text, windows_name)
 
             release_notes = str(payload.get("body") or "").strip()
             if len(release_notes) > 2000:
@@ -349,9 +393,11 @@ def create_gateway_app(
                 apk_url=apk_url,
                 apk_name=apk_name,
                 apk_size=apk_size,
+                apk_sha256=apk_sha256,
                 windows_url=windows_url,
                 windows_name=windows_name,
                 windows_size=windows_size,
+                windows_sha256=windows_sha256,
                 html_url=str(payload.get("html_url") or f"https://github.com/{repo}/releases").strip(),
                 published_at=str(payload.get("published_at") or "").strip(),
                 source="github",

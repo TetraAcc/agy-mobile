@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:agy_remote/core/config/app_update_service.dart';
 import 'package:agy_remote/core/config/session_cache_store.dart';
 import 'package:agy_remote/core/platform/android_native_bridge.dart';
+import 'package:agy_remote/core/platform/platform_bridge.dart';
 import 'package:agy_remote/core/theme/app_colors.dart';
 import 'package:agy_remote/core/theme/app_fonts.dart';
 import 'package:agy_remote/core/theme/theme_provider.dart';
@@ -905,6 +908,26 @@ void main() {
       expect(AppFonts.getLatinById('latin_pixel'), AppFonts.latinPixel);
       expect(AppFonts.latinPixel.fontFamily, AppFonts.pixel.fontFamily);
       expect(AppFonts.latinPixel.remoteFile, AppFonts.pixel.remoteFile);
+    });
+
+    test('AppReleaseInfo parses sha256 fields and PlatformBridge.computeFileSha256 matches digest', () async {
+      final info = AppReleaseInfo.fromJson({
+        'latest_version': '2.9.16',
+        'apk_sha256': 'AA' * 32,
+        'windows_sha256': 'bb' * 32,
+      });
+      expect(info.apkSha256, 'aa' * 32);
+      expect(info.windowsSha256, 'bb' * 32);
+
+      final tmpDir = await Directory.systemTemp.createTemp('agy_sha_test_');
+      try {
+        final f = File('${tmpDir.path}/sample.bin');
+        await f.writeAsString('hello');
+        final hash = await PlatformBridge.computeFileSha256(f.path);
+        expect(hash, '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824');
+      } finally {
+        await tmpDir.delete(recursive: true);
+      }
     });
   });
 }
