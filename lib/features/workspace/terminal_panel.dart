@@ -271,6 +271,18 @@ class _TerminalPanelState extends State<TerminalPanel> {
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
 
+  /// On desktop platforms (Windows/macOS/Linux), xterm 4.0.0's CustomTextEdit
+  /// calls TextInput.attach without `viewId`, which Flutter 3.32+ rejects with
+  /// "Could not set client, view ID is null." while still reporting
+  /// `hasInputConnection == true` — silently dropping printable keys.
+  /// Use hardware keyboard mode directly on desktop so physical keystrokes
+  /// never depend on the broken TextInputClient path or IME composing state.
+  bool get _useHardwareKeyboardOnly =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.macOS);
+
   @override
   void initState() {
     super.initState();
@@ -296,9 +308,11 @@ class _TerminalPanelState extends State<TerminalPanel> {
     if (!_termFocusNode.hasFocus) {
       _termFocusNode.requestFocus();
     }
-    final tvState = _terminalViewKey.currentState;
-    if (tvState != null && !tvState.hasInputConnection) {
-      tvState.requestKeyboard();
+    if (!_useHardwareKeyboardOnly) {
+      final tvState = _terminalViewKey.currentState;
+      if (tvState != null && !tvState.hasInputConnection) {
+        tvState.requestKeyboard();
+      }
     }
   }
 
@@ -661,7 +675,19 @@ class _TerminalPanelState extends State<TerminalPanel> {
   }
 
   KeyEventResult _handleTerminalKeyEvent(FocusNode node, KeyEvent event) {
-    if (!_connected || (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
+    if (!_connected) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyUpEvent) {
+      // Prevent CustomKeyboardListener from emitting stray characters on KeyUp.
+      if (_useHardwareKeyboardOnly &&
+          event.character != null &&
+          event.character!.isNotEmpty) {
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
     final kb = HardwareKeyboard.instance;
@@ -678,8 +704,10 @@ class _TerminalPanelState extends State<TerminalPanel> {
 
     final tvState = _terminalViewKey.currentState;
     final hadInputConn = tvState?.hasInputConnection ?? false;
-    if (!hadInputConn) {
-      tvState?.requestKeyboard();
+    if (_useHardwareKeyboardOnly || !hadInputConn) {
+      if (!_useHardwareKeyboardOnly) {
+        tvState?.requestKeyboard();
+      }
       if (!kb.isControlPressed && !kb.isAltPressed && !kb.isMetaPressed) {
         final ch = event.character;
         if (ch != null && ch.isNotEmpty && ch.runes.first >= 0x20 && ch.runes.first != 0x7f) {
@@ -1415,7 +1443,8 @@ class _TerminalPanelState extends State<TerminalPanel> {
                 behavior: HitTestBehavior.translucent,
                 onPointerDown: (_) {
                   if (!_termFocusNode.hasFocus ||
-                      !(_terminalViewKey.currentState?.hasInputConnection ?? false)) {
+                      (!_useHardwareKeyboardOnly &&
+                          !(_terminalViewKey.currentState?.hasInputConnection ?? false))) {
                     _ensureTerminalInputReady();
                   }
                 },
@@ -1430,7 +1459,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                   controller: _termController,
                   focusNode: _termFocusNode,
                   autofocus: widget.isActive,
-                  hardwareKeyboardOnly: false,
+                  hardwareKeyboardOnly: _useHardwareKeyboardOnly,
                   onKeyEvent: _handleTerminalKeyEvent,
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                   theme: _agyDarkTerminalTheme,

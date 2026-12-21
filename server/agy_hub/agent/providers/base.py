@@ -109,6 +109,7 @@ class BaseEngineProvider(ABC):
     def __init__(self, config: AgentConfig, registry: RootRegistry) -> None:
         self.config = config
         self.registry = registry
+        self._reverted_step_ceiling: dict[str, tuple[int, int]] = {}
         self._register_initial_roots()
 
     @property
@@ -234,10 +235,43 @@ class BaseEngineProvider(ABC):
                 return alt
         return primary
 
-    def read_authoritative_max_step_index_sync(self, session_id: str) -> int | None:
-        """Return authoritative MAX(step_index) from conversations/<sid>.db, or None if unavailable."""
+    def record_revert_ceiling(self, session_id: str, step_index: int) -> None:
+        """Record an upper step ceiling immediately after a rewind so stale DB/JSONL flushes never resurrect reverted steps."""
         sid = self.validate_session_id(session_id)
-        return read_conversation_db_max_step_index(self.get_conversation_db_path(sid))
+        tpath = self.get_transcript_path(sid)
+        try:
+            saved_size = tpath.stat().st_size if tpath.is_file() else 0
+        except OSError:
+            saved_size = 0
+        self._reverted_step_ceiling[sid] = (int(step_index) - 1, saved_size)
+
+    def clear_revert_ceiling(self, session_id: str) -> None:
+        """Clear any recorded rewind ceiling when a new turn is sent."""
+        try:
+            sid = self.validate_session_id(session_id)
+        except InvalidSessionIdError:
+            return
+        self._reverted_step_ceiling.pop(sid, None)
+
+    def read_authoritative_max_step_index_sync(self, session_id: str) -> int | None:
+        """Return authoritative MAX(step_index) from conversations/<sid>.db, bounded by any pending rewind ceiling."""
+        sid = self.validate_session_id(session_id)
+        db_max = read_conversation_db_max_step_index(self.get_conversation_db_path(sid))
+        entry = self._reverted_step_ceiling.get(sid)
+        if entry is None:
+            return db_max
+        ceiling, saved_size = entry
+        tpath = self.get_transcript_path(sid)
+        try:
+            cur_size = tpath.stat().st_size if tpath.is_file() else 0
+        except OSError:
+            cur_size = saved_size
+        if cur_size > saved_size:
+            self._reverted_step_ceiling.pop(sid, None)
+            return db_max
+        if db_max is not None and db_max <= ceiling:
+            return db_max
+        return ceiling
 
     def get_synthetic_error_steps(
         self,

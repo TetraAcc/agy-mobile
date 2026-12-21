@@ -28,7 +28,7 @@ from agy_hub.agent.providers.base import (
     mask_account_email,
 )
 from agy_hub.common.sandbox import RootRegistry
-from agy_hub.common.transcript import parse_all_workspace_paths
+from agy_hub.common.transcript import parse_all_workspace_paths, read_conversation_db_max_step_index
 from agy_hub.common.schemas import (
     ActionAckResponse,
     ApprovalDecisionRequest,
@@ -660,6 +660,7 @@ class WindowsEngineProvider(BaseEngineProvider):
         execution_model: str | None = None,
     ) -> ActionAckResponse:
         sid = self.validate_session_id(session_id)
+        self.clear_revert_ceiling(sid)
         if not await self.is_engine_alive():
             await self.ensure_engine_started(wait_ready=True, reason="on_demand")
         base_payload: dict[str, Any] = {
@@ -2344,6 +2345,13 @@ class WindowsEngineProvider(BaseEngineProvider):
             )
             self._context_gm_offsets.pop(valid_sid, None)
             self._context_cache.pop(valid_sid, None)
+            conv_db = self.get_conversation_db_path(valid_sid)
+            for _ in range(12):
+                db_max = await asyncio.to_thread(read_conversation_db_max_step_index, conv_db)
+                if db_max is not None and db_max < int(step_index):
+                    break
+                await asyncio.sleep(0.1)
+            self.record_revert_ceiling(valid_sid, int(step_index))
             return RevertSessionResponse(
                 ok=True,
                 session_id=valid_sid,

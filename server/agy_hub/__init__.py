@@ -1,3 +1,3 @@
 """AGY Remote Hub package."""
 
-__version__ = "2.9.14"
+__version__ = "2.9.15"

@@ -4162,7 +4162,7 @@ diff --git a/lib/b.dart b/lib/b.dart
   });
 
   testWidgets(
-    '桌面端 Deck 终端在焦点切换后点击终端可通过物理键盘与 TextInput 输入且不双发',
+    '桌面端终端使用 hardwareKeyboardOnly 绕过 xterm viewId 缺陷，支持物理键盘输入与 KeyUp 防双发',
     (tester) async {
       final incoming = StreamController<dynamic>.broadcast();
       final sentFrames = <Map<String, dynamic>>[];
@@ -4191,8 +4191,8 @@ diff --git a/lib/b.dart b/lib/b.dart
                   child: TerminalPanel(
                     serverConfig: const ServerConfig('https://hub.example.com'),
                     tokenStore: MemoryTokenStore(initialAccess: 'tok-test'),
-                    nodeId: 'deck',
-                    nodeName: 'Steam Deck',
+                    nodeId: 'windows',
+                    nodeName: 'Windows PC',
                     isEmbedded: true,
                     wsConnectOverride: (uri, {headers}) => fakeChannel,
                   ),
@@ -4206,9 +4206,9 @@ diff --git a/lib/b.dart b/lib/b.dart
 
       incoming.add(jsonEncode({
         'type': 'ready',
-        'shell': 'bash',
-        'platform': 'deck',
-        'cwd': '/home/deck',
+        'shell': 'powershell',
+        'platform': 'windows',
+        'cwd': r'D:\Projects\TetraSync',
       }));
       await tester.pumpAndSettle();
 
@@ -4219,13 +4219,14 @@ diff --git a/lib/b.dart b/lib/b.dart
       await tester.pump(const Duration(milliseconds: 350));
 
       final termView = tester.widget<TerminalView>(find.byType(TerminalView));
-      expect(termView.hardwareKeyboardOnly, isFalse);
+      expect(termView.hardwareKeyboardOnly, isTrue);
       expect(termView.deleteDetection, isFalse);
 
       sentFrames.clear();
-      // 模拟 TextInput 插入文本 + 硬件回车
-      tester.testTextInput.enterText('ls');
-      await tester.pump();
+      // 模拟物理键盘输入 `/ls` + 回车（经由 CustomKeyboardListener + TerminalView 完整管线）
+      await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
 
@@ -4233,7 +4234,7 @@ diff --git a/lib/b.dart b/lib/b.dart
           .where((f) => f['type'] == 'input')
           .map((f) => f['data']?.toString() ?? '')
           .join();
-      expect(inputs, 'ls\r');
+      expect(inputs, '/ls\r');
     },
     variant: const TargetPlatformVariant({TargetPlatform.windows}),
   );

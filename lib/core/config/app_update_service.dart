@@ -8,7 +8,7 @@ import '../platform/android_native_bridge.dart';
 import '../platform/platform_bridge.dart';
 import '../platform/windows_updater.dart';
 
-const String kFallbackAppVersion = '2.9.14';
+const String kFallbackAppVersion = '2.9.15';
 const String kAppVersionDefine = String.fromEnvironment('APP_VERSION', defaultValue: '');
 
 class AppReleaseInfo {

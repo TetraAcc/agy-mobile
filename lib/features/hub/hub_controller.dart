@@ -13,9 +13,92 @@ import '../../core/network/token_store.dart';
 import '../../core/platform/android_native_bridge.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/realtime/node_event_socket.dart';
+import '../../core/utils/file_utils.dart';
 import '../../core/utils/text_utils.dart';
 import '../../models/models.dart';
 import '../auth/auth_controller.dart';
+
+String _normalizeDraftAttachmentPath(String raw) {
+  var cleaned = raw.trim();
+  if (cleaned.isEmpty) return '';
+  if (cleaned.toLowerCase().startsWith('file://')) {
+    var stripped = cleaned.substring('file://'.length);
+    if (stripped.startsWith('///')) {
+      stripped = stripped.substring(2);
+    } else if (stripped.startsWith('/') &&
+        stripped.length >= 3 &&
+        stripped[2] == ':' &&
+        RegExp(r'^[A-Za-z]').hasMatch(stripped[1])) {
+      stripped = stripped.substring(1);
+    }
+    try {
+      stripped = Uri.decodeFull(stripped);
+    } catch (_) {}
+    cleaned = stripped;
+  }
+  return cleaned.trim();
+}
+
+String _attachmentDedupKey(String rawPath) {
+  final slash = rawPath.replaceAll('\\', '/');
+  final isWinDrive = slash.length >= 2 &&
+      slash[1] == ':' &&
+      RegExp(r'^[A-Za-z]').hasMatch(slash[0]);
+  return isWinDrive ? slash.toLowerCase() : slash;
+}
+
+/// Extracts clean composer text and deduplicated, non-destructive attachments
+/// (both inline `[用户上传图片/文件: ...]` markers and native `msg.media` items)
+/// from a user message so rewinding restores the full draft without deleting
+/// existing files on disk if the user removes a chip before re-sending.
+({String text, List<UploadedAttachment> attachments}) extractComposerDraftFromMessage(
+  AgentMessage msg,
+) {
+  final attachments = <UploadedAttachment>[];
+  final seenKeys = <String>{};
+
+  final markerRe = RegExp(r'\[用户上传(图片|文件):\s*([^\]]+)\]');
+  for (final match in markerRe.allMatches(msg.content)) {
+    final kind = match.group(1) ?? '';
+    final rawPath = (match.group(2) ?? '').trim();
+    final cleanPath = _normalizeDraftAttachmentPath(rawPath);
+    if (cleanPath.isEmpty) continue;
+    final key = _attachmentDedupKey(cleanPath);
+    if (!seenKeys.add(key)) continue;
+    attachments.add(
+      UploadedAttachment(
+        filename: FileUtils.extractFilename(cleanPath),
+        isImage: kind == '图片' || FileUtils.isImageFile(cleanPath),
+        absPath: cleanPath,
+        serverPath: null,
+        isUploading: false,
+      ),
+    );
+  }
+
+  for (final media in msg.media) {
+    final cleanPath = _normalizeDraftAttachmentPath(media.uri);
+    if (cleanPath.isEmpty) continue;
+    final key = _attachmentDedupKey(cleanPath);
+    if (!seenKeys.add(key)) continue;
+    final name = media.displayName.trim().isNotEmpty
+        ? media.displayName.trim()
+        : FileUtils.extractFilename(cleanPath);
+    attachments.add(
+      UploadedAttachment(
+        filename: name,
+        isImage: media.isImage || FileUtils.isImageFile(cleanPath),
+        absPath: cleanPath,
+        serverPath: null,
+        isUploading: false,
+      ),
+    );
+  }
+
+  var text = msg.content.replaceAll(RegExp(r'\[用户上传图片:\s*.*?\]\n?'), '');
+  text = text.replaceAll(RegExp(r'\[用户上传文件:\s*.*?\]\n?'), '').trim();
+  return (text: text, attachments: attachments);
+}
 
 typedef EventSocketFactory = EventSocketClient Function({
   required ServerConfig serverConfig,
@@ -2941,6 +3024,12 @@ class HubController extends Notifier<HubState> {
     }
   }
 
+  void restorePendingAttachments(List<UploadedAttachment> attachments) {
+    state = state.copyWith(
+      pendingAttachments: List<UploadedAttachment>.from(attachments),
+    );
+  }
+
   void removePendingAttachment(int index) {
     final next = List<UploadedAttachment>.from(state.pendingAttachments);
     if (index >= 0 && index < next.length) {
@@ -3163,7 +3252,30 @@ class HubController extends Notifier<HubState> {
       if (!ok) {
         return msg.isNotEmpty ? msg : '回退失败';
       }
+      // Optimistically drop reverted target step and all trailing steps immediately
+      final trimmed = state.messages
+          .where((m) => m.stepIndex >= 0 && m.stepIndex < stepIndex)
+          .toList();
+      final nextRunning = Set<String>.from(state.runningSessionIds)..remove(sid);
+      state = state.copyWith(
+        messages: trimmed,
+        pendingApprovals: const [],
+        runningSessionIds: nextRunning,
+        isShowingCachedData: false,
+        clearActiveCacheUpdatedAt: true,
+      );
+      _schedulePersistActiveSessionCache(immediate: true);
       await _syncActiveSessionSilent(ensureSubscribed: true, replaceMessages: true);
+      // Defensive guard against stale server snapshot racing the DB truncation
+      if (!_disposed &&
+          state.activeSessionId == sid &&
+          state.messages.any((m) => m.stepIndex >= stepIndex)) {
+        final filtered = state.messages
+            .where((m) => m.stepIndex >= 0 && m.stepIndex < stepIndex)
+            .toList();
+        state = state.copyWith(messages: filtered, pendingApprovals: const []);
+        _schedulePersistActiveSessionCache(immediate: true);
+      }
       unawaited(refreshSessionChanges());
       unawaited(refreshSessionTree(autoSelectFirst: false));
       return null;

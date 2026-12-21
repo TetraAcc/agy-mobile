@@ -5651,6 +5651,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                                             conversationOnly: conversationOnly,
                                                           );
                                                           if (err == null && mounted) {
+                                                            final draft = extractComposerDraftFromMessage(targetMsg);
+                                                            _inputController.text = draft.text;
+                                                            _inputController.selection = TextSelection.collapsed(
+                                                              offset: draft.text.length,
+                                                            );
+                                                            hubNotifier.restorePendingAttachments(draft.attachments);
                                                             _showSnack(
                                                               conversationOnly
                                                                   ? context.l10n.hubRewoundChatOnly
@@ -7530,8 +7536,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       _showSnack(revertErr, isError: true);
       return;
     }
+    final draft = extractComposerDraftFromMessage(userMsg);
+    hubNotifier.restorePendingAttachments(draft.attachments);
     final sendErr = await hubNotifier.sendMessage(
-      userMsg.content,
+      draft.text,
       deliveryMode: 'immediate',
     );
     if (sendErr != null && mounted) {
