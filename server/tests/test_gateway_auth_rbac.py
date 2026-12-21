@@ -245,7 +245,10 @@ def test_gateway_app_latest_release_cache_and_fallback(tmp_path: Path) -> None:
 
     def _gh_handler(request: httpx.Request) -> httpx.Response:
         nonlocal gh_calls
-        gh_calls += 1
+        if request.url.path.endswith("SHA256SUMS.txt"):
+            return httpx.Response(200, text="")
+        if request.url.path.endswith("/releases/latest"):
+            gh_calls += 1
         if gh_fail:
             return httpx.Response(503, json={"message": "GitHub unavailable"})
         return httpx.Response(
