@@ -8,6 +8,23 @@
 
 ---
 
+## [3.0.0] - 2026-12-22
+
+> **稳定版里程碑（进入维护期）**：随着 Google 官方推出 Antigravity 移动端，本项目以 `v3.0.0` 作为稳定收官基线，进入以安全修复与兼容性维护为主的阶段，定位为自托管多节点网关、多用户 RBAC 权限管理、跨节点传送门、远程 PTY 终端与 Tailscale / FRP 自定义组网方案。
+
+### Added & Changed（汇总 `v2.9.2` – `v3.0.0`）
+- **多语言、排版与数学公式**：原生支持简中 / 日 / 英三语界面与按语言匹配字体（统一/混排切换），接入 `flutter_math_fork` 渲染块级与行内 LaTeX 公式。
+- **交互与会话工作流**：Orchestrator 编排/执行双模型二级级联菜单与 Turbo 模式、原生 `/btw` 旁路分支持久化、会话多选批量归档（可撤销）/永久删除（二次确认）、回退节点原文与去重附件非破坏回填（配合后端回退上限消除 DB 截断竞态）、设置分类重组与节点远程重启/关机。
+- **自托管账号治理**：新增节点重命名、用户自助修改账号名称与密码、管理员重置密码，以及仅首次新手引导可原子创建唯一初始管理员（后续 `403` 锁死）。
+- **网关与客户端自更新**：新增网关自更新与闲时自动更新（`.github/workflows/build-gateway.yml`），全面加固为 SHA256 fail-closed 校验（`hmac.compare_digest`）、放开 `sandbox.py` 更新、`web_dist` 与 `agy_hub` 成对原子目录替换及异常回滚、分块流式下载；客户端下载安装包（Windows ZIP / APK）接入流式 SHA256 校验（`crypto: ^3.0.6`）。
+
+### Fixed & Hardened
+- **桌面端终端输入**：Windows / macOS / Linux 启用 `hardwareKeyboardOnly` 绕过 `xterm 4.0.0` 缺少 `viewId` 导致的物理键盘吞键问题，并拦截带残留字符的 `KeyUp` 事件防双发。
+- **安全与 CI 门禁**：全量清理测试夹具与注释中的个人邮箱/本地用户名（含 `git-filter-repo` 历史清理）并新增 `pii-guard` CI 门禁；`build-gateway.yml` 与 `build-windows.yml` 前置测试门禁；底层限制外链打开仅放行 `http` / `https` / `mailto`；4 个工作流锁定 `flutter-version: "3.50.0"` 并升级撤回依赖 `jni 1.2.0` → `1.3.0`。
+- **桌面兼容性与品牌隔离**：剥离开源版 UI/图标残留，完成 `AGY Remote` 品牌独立；新增 Inno Setup 安装包流水线与 VC++ 运行时 DLL 随包分发。
+
+---
+
 ## [2.9.0] - 2026-12-15
 
 ### Added

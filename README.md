@@ -1,20 +1,22 @@
 **English** | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
-# AGY Remote (`agy_remote` · v2.9.12)
+# AGY Remote (`agy_remote` · v3.0.0)
 
 > **Cross-platform remote control hub for Google Antigravity**  
 > Separated **Edge Gateway + Stateless Node Agents** backend with a **trilingual (EN / JA / ZH) Flutter workspace** across Windows Desktop, Android, and Web / iOS PWA.
+
+> **Status — v3.0.0 Stable (Maintenance Mode)**: With Google's official Antigravity mobile app now released, AGY Remote enters stable maintenance mode as an independent self-hosted solution focused on multi-node routing, multi-user RBAC, cross-node Transfer Capsule, remote PTY terminal, and custom-network (Tailscale / FRP) deployments.
 
 [Interactive Showcase & Live Demo (docs/index.html)](docs/index.html)
 
 ---
 
-## What's New in v2.9.12
+## What's New in v3.0.0
 
-- **Trilingual UI & Locale-Aware Typography**: Native English, Japanese, and Simplified Chinese localization with locale-matched font presets and optional Unified / Mixed font pairing.
-- **Native LaTeX Math Rendering**: Block (`$$...$$`, `\[...\]`) and inline (`$...$`, `\(...\)`) formulas rendered via `flutter_math_fork`, with currency/code isolation and automatic text fallback.
-- **5-Step Decision-Tree Setup Wizard**: Accessible from the Login screen before signing in, auto-shown once on first launch, and replayable from Settings — dynamically generating commands for Single-PC or Multi-PC deployments.
-- **Native `/btw` Branches & 4D Diff Review**: Non-blocking side threads backed by native branches, plus turn-level diffs, inline review comments, remote PTY terminal, and Windows Transfer Capsule.
+- **Trilingual UI, Fonts & Math Rendering**: Native English, Japanese, and Simplified Chinese UI with locale-matched font presets and `flutter_math_fork` LaTeX rendering.
+- **Orchestrator Dual-Model Picker & Session Controls**: Cascading Planner/Executor model menus with Turbo mode, native `/btw` branches, multi-select batch archive/delete, rewind draft & attachment restoration, and desktop terminal `hardwareKeyboardOnly` fix.
+- **Self-Hosted Governance & Account Safety**: First-run-only atomic admin bootstrap (`403` lock after init), node rename, self-service profile/password management, and non-invasive official `agy` CLI OAuth account switching.
+- **Hardened Self-Updates & CI**: Gateway self-update + idle auto-update with fail-closed SHA256 verification and atomic directory swap, client download SHA256 verification, external URL scheme allowlist, PII scan CI gates, release workflow test gates, Flutter `3.50.0` pin, and `jni 1.3.0`.
 
 ---
 
