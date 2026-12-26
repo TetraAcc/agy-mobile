@@ -75,6 +75,10 @@ class AppColors {
   static Color statusRed(bool isDark) => isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
   static Color diffAddFg(bool isDark) => isDark ? const Color(0xFF6EE7B7) : const Color(0xFF047857);
   static Color diffDelFg(bool isDark) => isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C);
+  /// 行内代码底色必须保持半透明，避免覆盖 Flutter RenderParagraph 底层绘制的文本选区高亮。
+  static Color inlineCodeBg(bool isDark) => isDark
+      ? Colors.white.withValues(alpha: 0.08)
+      : Colors.black.withValues(alpha: 0.06);
   static Color accentForeground(bool isDark, [Color? background]) {
     if (background != null) {
       for (final theme in accentThemes) {

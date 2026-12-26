@@ -4816,4 +4816,25 @@ class AppLocalizationsZh extends AppLocalizations {
   String hubBatchDeletedToast(int count) {
     return '已永久删除 $count 个会话';
   }
+
+  @override
+  String get settingsInAppNotifySection => '应用内通知';
+
+  @override
+  String get settingsInAppTaskBannerTitle => '非焦点任务完成横幅';
+
+  @override
+  String get settingsInAppTaskBannerDesc => '查看其他会话时，后台任务完成后在顶部弹出横幅并支持一键跳转';
+
+  @override
+  String get settingsPreviewBtn => '预览';
+
+  @override
+  String get bannerTaskCompleted => '任务已完成';
+
+  @override
+  String get bannerViewBtn => '查看';
+
+  @override
+  String get bannerPreviewSampleTitle => '示例：后台代码分析与测试验证已完成';
 }

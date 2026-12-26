@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_update_service.dart';
 import '../../core/config/composer_prefs.dart';
+import '../../core/config/notification_prefs.dart';
 import '../../core/config/onboarding_prefs.dart';
 import '../../core/config/responsive_layout.dart';
 import '../../core/config/sidebar_prefs.dart';
@@ -28,6 +29,7 @@ import '../onboarding/onboarding_wizard_dialog.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../core/widgets/resizable_pill_handle.dart';
 import '../../core/widgets/selection_quote_area.dart';
+import '../../core/widgets/task_completion_banner.dart';
 import '../../core/widgets/tactile_scale.dart';
 import '../../models/models.dart';
 import '../auth/auth_controller.dart';
@@ -1263,6 +1265,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       isError: isError,
       actionLabel: actionLabel,
       onAction: onAction,
+    );
+  }
+
+  Future<void> _jumpToCompletedSession(BackgroundTaskCompletionEvent event) async {
+    if (!mounted) return;
+    if (_showAutomationsView) {
+      setState(() {
+        _showAutomationsView = false;
+      });
+    }
+    final hubNotifier = ref.read(hubControllerProvider.notifier);
+    final currentNodeId = ref.read(hubControllerProvider).selectedNodeId;
+    if (event.nodeId.isNotEmpty && event.nodeId != currentNodeId) {
+      await hubNotifier.switchNode(event.nodeId);
+    }
+    if (!mounted) return;
+    await hubNotifier.selectSession(
+      SessionItem(
+        id: event.sessionId,
+        title: event.sessionTitle,
+        rootId: event.rootId.isNotEmpty ? event.rootId : 'scratch',
+      ),
     );
   }
 
@@ -4624,6 +4648,52 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         unawaited(_drainQueuedShares());
       }
       _handleHubMessagesChanged(prev, next);
+      if (!widget.isSecondaryPane &&
+          next.pendingBackgroundCompletions.isNotEmpty) {
+        final events = List<BackgroundTaskCompletionEvent>.from(
+          next.pendingBackgroundCompletions,
+        );
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ref
+              .read(hubControllerProvider.notifier)
+              .consumeBackgroundCompletions(events.last.seq);
+          if (!ref
+              .read(notificationPrefsProvider)
+              .inAppTaskDoneBannerEnabled) {
+            return;
+          }
+          final split = ref.read(splitWorkspaceProvider);
+          final curHub = ref.read(hubControllerProvider);
+          for (final event in events) {
+            if (event.nodeId == curHub.selectedNodeId &&
+                event.sessionId == curHub.activeSessionId) {
+              continue;
+            }
+            if (split.isOpen) {
+              final inPrimary = split.primaryNodeId == event.nodeId &&
+                  split.primarySessionId == event.sessionId;
+              final inSecondary = split.secondaryNodeId == event.nodeId &&
+                  split.secondarySessionId == event.sessionId;
+              if (inPrimary || inSecondary) continue;
+            }
+            TaskCompletionBanner.show(
+              context,
+              notice: TaskCompletionNotice(
+                nodeId: event.nodeId,
+                nodeName: event.nodeName,
+                sessionId: event.sessionId,
+                sessionTitle: event.sessionTitle,
+                rootId: event.rootId,
+                projectName: event.projectName,
+              ),
+              statusLabel: context.l10n.bannerTaskCompleted,
+              actionLabel: context.l10n.bannerViewBtn,
+              onJump: () => unawaited(_jumpToCompletedSession(event)),
+            );
+          }
+        });
+      }
       if (widget.isSecondaryPane) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;

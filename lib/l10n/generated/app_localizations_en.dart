@@ -4936,4 +4936,28 @@ class AppLocalizationsEn extends AppLocalizations {
   String hubBatchDeletedToast(int count) {
     return 'Permanently deleted $count sessions';
   }
+
+  @override
+  String get settingsInAppNotifySection => 'In-App Notifications';
+
+  @override
+  String get settingsInAppTaskBannerTitle =>
+      'Background Task Completion Banner';
+
+  @override
+  String get settingsInAppTaskBannerDesc =>
+      'Show a top banner with quick-jump when a non-focused task finishes';
+
+  @override
+  String get settingsPreviewBtn => 'Preview';
+
+  @override
+  String get bannerTaskCompleted => 'Task Completed';
+
+  @override
+  String get bannerViewBtn => 'View';
+
+  @override
+  String get bannerPreviewSampleTitle =>
+      'Sample: Background analysis & tests finished';
 }

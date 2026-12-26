@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/config/notification_prefs.dart';
 import '../../core/config/offline_outbox_store.dart';
 import '../../core/config/server_config.dart';
 import '../../core/config/session_cache_store.dart';
@@ -123,6 +124,26 @@ final eventSocketFactoryProvider = Provider<EventSocketFactory>((ref) {
   };
 });
 
+class BackgroundTaskCompletionEvent {
+  final int seq;
+  final String nodeId;
+  final String nodeName;
+  final String sessionId;
+  final String sessionTitle;
+  final String rootId;
+  final String projectName;
+
+  const BackgroundTaskCompletionEvent({
+    required this.seq,
+    required this.nodeId,
+    required this.nodeName,
+    required this.sessionId,
+    required this.sessionTitle,
+    this.rootId = 'scratch',
+    this.projectName = '',
+  });
+}
+
 class HubState {
   final List<HostNode> nodes;
   final String selectedNodeId;
@@ -167,6 +188,7 @@ class HubState {
   final String draftProjectName;
   final String draftWorkspacePath;
   final String draftRootId;
+  final List<BackgroundTaskCompletionEvent> pendingBackgroundCompletions;
 
   const HubState({
     this.nodes = const [],
@@ -212,6 +234,7 @@ class HubState {
     this.draftProjectName = '',
     this.draftWorkspacePath = '',
     this.draftRootId = 'scratch',
+    this.pendingBackgroundCompletions = const [],
   });
 
   String get effectiveSessionModel => pendingSwitchModel.isNotEmpty
@@ -305,6 +328,7 @@ class HubState {
     String? draftProjectName,
     String? draftWorkspacePath,
     String? draftRootId,
+    List<BackgroundTaskCompletionEvent>? pendingBackgroundCompletions,
   }) {
     return HubState(
       nodes: nodes ?? this.nodes,
@@ -357,6 +381,8 @@ class HubState {
       draftProjectName: draftProjectName ?? this.draftProjectName,
       draftWorkspacePath: draftWorkspacePath ?? this.draftWorkspacePath,
       draftRootId: draftRootId ?? this.draftRootId,
+      pendingBackgroundCompletions:
+          pendingBackgroundCompletions ?? this.pendingBackgroundCompletions,
     );
   }
 }
@@ -374,6 +400,14 @@ class HubController extends Notifier<HubState> {
   StreamSubscription<WsConnState>? _wsStateSub;
   Timer? _quotaTimer;
   Timer? _powerPollTimer;
+  Timer? _bgTaskPollTimer;
+  int _bgTaskPollTick = 0;
+  int _bgCompletionSeq = 0;
+  final Map<String, Set<String>> _knownRunningByNode = {};
+  final Set<String> _primedRunningNodes = {};
+  final Map<String, ({String title, String rootId, String projectName})>
+      _sessionMetaByKey = {};
+  final Map<String, DateTime> _suppressedCompletionUntil = {};
   int _powerPollIntervalSec = 0;
   bool _disposed = false;
   DateTime? _pausedAt;
@@ -384,6 +418,9 @@ class HubController extends Notifier<HubState> {
   int _lastAskQuestionStep = -1;
   Future<List<HostNode>>? _inFlightRefreshNodes;
   bool _isFlushingOutbox = false;
+  int _clientMsgSeq = 0;
+
+  String _nextClientMsgId() => 'msg_${DateTime.now().microsecondsSinceEpoch}_${++_clientMsgSeq}';
   CachedHubSnapshot _cacheSnapshot = const CachedHubSnapshot();
   Timer? _cachePersistTimer;
   String _subscribedSessionId = '';
@@ -410,6 +447,7 @@ class HubController extends Notifier<HubState> {
       _disposed = true;
       _quotaTimer?.cancel();
       _powerPollTimer?.cancel();
+      _bgTaskPollTimer?.cancel();
       _cachePersistTimer?.cancel();
       _disposeSocketSync();
       if (!isSecondaryPane && AndroidNativeBridge.isAndroidNative) {
@@ -984,6 +1022,7 @@ class HubController extends Notifier<HubState> {
   }) async {
     _quotaTimer?.cancel();
     _powerPollTimer?.cancel();
+    _bgTaskPollTimer?.cancel();
     _powerPollIntervalSec = 0;
 
     if (!reuseExistingSocket || _socket == null || _socketNodeId != nodeId) {
@@ -1001,6 +1040,7 @@ class HubController extends Notifier<HubState> {
         unawaited(fetchModels());
       }
     });
+    _ensureBgTaskPollTimer();
 
     await Future.wait([
       refreshSessionTree(autoSelectFirst: true).then((_) => refreshFileRoots()),
@@ -1051,6 +1091,177 @@ class HubController extends Notifier<HubState> {
       unawaited(socket.reconnectNow());
     }
     unawaited(refreshNodes());
+  }
+
+  void consumeBackgroundCompletions(int upToSeq) {
+    if (state.pendingBackgroundCompletions.isEmpty) return;
+    final remaining = state.pendingBackgroundCompletions
+        .where((e) => e.seq > upToSeq)
+        .toList();
+    if (remaining.length != state.pendingBackgroundCompletions.length) {
+      state = state.copyWith(pendingBackgroundCompletions: remaining);
+    }
+  }
+
+  void _suppressCompletionFor(String nodeId, String sessionId) {
+    if (nodeId.isEmpty || sessionId.isEmpty) return;
+    final key = '$nodeId::$sessionId';
+    _suppressedCompletionUntil[key] =
+        DateTime.now().add(const Duration(seconds: 30));
+    _knownRunningByNode[nodeId]?.remove(sessionId);
+  }
+
+  void _markSessionRunningLocally(
+    String nodeId,
+    String sessionId, {
+    String? title,
+    String? rootId,
+    String? projectName,
+  }) {
+    if (isSecondaryPane || nodeId.isEmpty || sessionId.isEmpty) return;
+    if (sessionId.startsWith(creatingSessionPrefix)) return;
+    if (_primedRunningNodes.contains(nodeId)) {
+      _knownRunningByNode.putIfAbsent(nodeId, () => <String>{}).add(sessionId);
+    }
+    if (title != null && title.trim().isNotEmpty) {
+      final key = '$nodeId::$sessionId';
+      final prev = _sessionMetaByKey[key];
+      _sessionMetaByKey[key] = (
+        title: title.trim(),
+        rootId: (rootId != null && rootId.trim().isNotEmpty)
+            ? rootId.trim()
+            : (prev?.rootId ?? 'scratch'),
+        projectName: projectName ?? (prev?.projectName ?? ''),
+      );
+    }
+  }
+
+  String _resolveNodeDisplayName(String nodeId) {
+    for (final n in state.nodes) {
+      if (n.id == nodeId) {
+        final name = n.name.trim();
+        if (name.isNotEmpty) return name;
+      }
+    }
+    return nodeId;
+  }
+
+  void _processSessionTreeForCompletions(String nodeId, SessionTreeData tree) {
+    if (isSecondaryPane || _disposed || nodeId.isEmpty) return;
+    final currentSessionsById = <String, SessionItem>{};
+    final nextRunning = Set<String>.from(tree.runningSessionIds);
+
+    for (final entry in tree.projects.entries) {
+      for (final s in entry.value) {
+        currentSessionsById[s.id] = s;
+        _sessionMetaByKey['$nodeId::${s.id}'] = (
+          title: s.title,
+          rootId: s.rootId.isNotEmpty ? s.rootId : 'scratch',
+          projectName: entry.key,
+        );
+        if (s.isRunning) {
+          nextRunning.add(s.id);
+        }
+      }
+    }
+    for (final s in tree.generalSessions) {
+      currentSessionsById[s.id] = s;
+      _sessionMetaByKey['$nodeId::${s.id}'] = (
+        title: s.title,
+        rootId: s.rootId.isNotEmpty ? s.rootId : 'scratch',
+        projectName: '',
+      );
+      if (s.isRunning) {
+        nextRunning.add(s.id);
+      }
+    }
+
+    if (!_primedRunningNodes.contains(nodeId)) {
+      _primedRunningNodes.add(nodeId);
+      _knownRunningByNode[nodeId] = nextRunning;
+      return;
+    }
+
+    final prevRunning = _knownRunningByNode[nodeId] ?? const <String>{};
+    final finished = prevRunning.difference(nextRunning);
+    _knownRunningByNode[nodeId] = nextRunning;
+
+    if (finished.isEmpty || _isAppInBackground) return;
+    if (!ref.read(notificationPrefsProvider).inAppTaskDoneBannerEnabled) return;
+
+    final now = DateTime.now();
+    _suppressedCompletionUntil.removeWhere((_, until) => until.isBefore(now));
+    final nodeName = _resolveNodeDisplayName(nodeId);
+    final newEvents = <BackgroundTaskCompletionEvent>[];
+
+    for (final sid in finished) {
+      if (sid.startsWith(creatingSessionPrefix)) continue;
+      final key = '$nodeId::$sid';
+      final suppressedUntil = _suppressedCompletionUntil[key];
+      if (suppressedUntil != null && suppressedUntil.isAfter(now)) continue;
+      if (nodeId == state.selectedNodeId && sid == state.activeSessionId) {
+        continue;
+      }
+      final current = currentSessionsById[sid];
+      if (current == null) continue;
+      final meta = _sessionMetaByKey[key];
+      final title = current.title.trim().isNotEmpty
+          ? current.title.trim()
+          : (meta?.title.trim().isNotEmpty == true ? meta!.title.trim() : sid);
+      newEvents.add(
+        BackgroundTaskCompletionEvent(
+          seq: ++_bgCompletionSeq,
+          nodeId: nodeId,
+          nodeName: nodeName,
+          sessionId: sid,
+          sessionTitle: title,
+          rootId: current.rootId.isNotEmpty
+              ? current.rootId
+              : (meta?.rootId ?? 'scratch'),
+          projectName: meta?.projectName ?? '',
+        ),
+      );
+    }
+
+    if (newEvents.isNotEmpty) {
+      state = state.copyWith(
+        pendingBackgroundCompletions: [
+          ...state.pendingBackgroundCompletions,
+          ...newEvents,
+        ],
+      );
+    }
+  }
+
+  void _ensureBgTaskPollTimer() {
+    if (isSecondaryPane) return;
+    _bgTaskPollTimer?.cancel();
+    _bgTaskPollTick = 0;
+    _bgTaskPollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (_disposed || _isAppInBackground || state.selectedNodeId.isEmpty) {
+        return;
+      }
+      if (!ref.read(notificationPrefsProvider).inAppTaskDoneBannerEnabled) {
+        return;
+      }
+      unawaited(refreshSessionTree(autoSelectFirst: false));
+      if (++_bgTaskPollTick % 2 == 0) {
+        final activeNodeId = state.selectedNodeId;
+        for (final node in state.nodes) {
+          if (node.id == activeNodeId || !node.isOnline || !node.engineAlive) {
+            continue;
+          }
+          final targetId = node.id;
+          unawaited(() async {
+            try {
+              final otherTree = await _api.getSessionTree(targetId);
+              if (_disposed) return;
+              _processSessionTreeForCompletions(targetId, otherTree);
+            } catch (_) {}
+          }());
+        }
+      }
+    });
   }
 
   void _syncRunningNotification() {
@@ -1230,6 +1441,7 @@ class HubController extends Notifier<HubState> {
         runningSessionIds: mergedRunning,
         archivedSessionsCount: tree.archivedCount,
       );
+      _processSessionTreeForCompletions(nodeId, tree);
       final nextTrees = Map<String, CachedNodeTree>.from(_cacheSnapshot.treesByNode);
       nextTrees[nodeId] = CachedNodeTree(
         nodeId: nodeId,
@@ -1525,6 +1737,7 @@ class HubController extends Notifier<HubState> {
         final nextRunning = Set<String>.from(state.runningSessionIds);
         if (event.isRunning) {
           nextRunning.add(event.sessionId);
+          _markSessionRunningLocally(state.selectedNodeId, event.sessionId);
         } else {
           nextRunning.remove(event.sessionId);
         }
@@ -1597,6 +1810,7 @@ class HubController extends Notifier<HubState> {
         final nextRunning = Set<String>.from(state.runningSessionIds);
         if (event.isRunning) {
           nextRunning.add(event.sessionId);
+          _markSessionRunningLocally(state.selectedNodeId, event.sessionId);
         } else {
           nextRunning.remove(event.sessionId);
         }
@@ -1704,14 +1918,20 @@ class HubController extends Notifier<HubState> {
     required String sessionId,
     required String content,
     required String deliveryMode,
+    String? clientMsgId,
+    int? sentAfterMaxStep,
     String? model,
     String? executionModel,
     String? mode,
     String? effort,
     String lastError = '',
   }) async {
+    final resolvedCid = (clientMsgId != null && clientMsgId.trim().isNotEmpty)
+        ? clientMsgId.trim()
+        : _nextClientMsgId();
     final item = OfflineOutboxItem(
-      id: 'out_${DateTime.now().microsecondsSinceEpoch}',
+      id: 'out_${DateTime.now().microsecondsSinceEpoch}_$_clientMsgSeq',
+      clientMsgId: resolvedCid,
       nodeId: nodeId,
       sessionId: sessionId,
       content: content,
@@ -1722,6 +1942,7 @@ class HubController extends Notifier<HubState> {
       effort: effort,
       createdAt: DateTime.now().toIso8601String(),
       lastError: lastError,
+      sentAfterMaxStep: sentAfterMaxStep,
     );
     final next = [...state.offlineOutbox, item];
     final saved = await OfflineOutboxStore.save(next);
@@ -1777,6 +1998,11 @@ class HubController extends Notifier<HubState> {
 
     final current = state.currentNode;
     final canStageOffline = toSend.isEmpty && !interrupt;
+    final clientMsgId = _nextClientMsgId();
+    final maxStepBeforeSend = state.messages.fold<int>(
+      -1,
+      (acc, m) => m.stepIndex > acc ? m.stepIndex : acc,
+    );
     final String? modelToSend =
         state.pendingSwitchModel.isNotEmpty ? state.pendingSwitchModel : null;
     final String? execModelToSend = state.selectedExecutionModel.isNotEmpty
@@ -1795,6 +2021,7 @@ class HubController extends Notifier<HubState> {
         sessionId: sid,
         content: finalText,
         deliveryMode: deliveryMode,
+        clientMsgId: clientMsgId,
         model: modelToSend,
         executionModel: execModelToSend,
         mode: modeToSend,
@@ -1822,6 +2049,7 @@ class HubController extends Notifier<HubState> {
           mode: state.selectedMode,
           effort: state.selectedEffort,
           deliveryMode: 'queue',
+          clientMsgId: clientMsgId,
         );
         if (!res.ok) {
           if (toSend.isNotEmpty) {
@@ -1848,6 +2076,12 @@ class HubController extends Notifier<HubState> {
           messages: [...state.messages, optimisticMsg],
           runningSessionIds: nextRunning,
         );
+        _markSessionRunningLocally(
+          nodeId,
+          sid,
+          title: state.activeSessionTitle,
+          rootId: state.activeRootId,
+        );
         return null;
       } catch (e) {
         if (canStageOffline && _isTransientNetworkError(e)) {
@@ -1856,6 +2090,8 @@ class HubController extends Notifier<HubState> {
             sessionId: sid,
             content: finalText,
             deliveryMode: deliveryMode,
+            clientMsgId: clientMsgId,
+            sentAfterMaxStep: maxStepBeforeSend,
             model: modelToSend,
             executionModel: execModelToSend,
             mode: modeToSend,
@@ -1895,6 +2131,12 @@ class HubController extends Notifier<HubState> {
       messages: [...state.messages, optimisticMsg],
       runningSessionIds: nextRunning,
     );
+    _markSessionRunningLocally(
+      nodeId,
+      sid,
+      title: state.activeSessionTitle,
+      rootId: state.activeRootId,
+    );
     _syncRunningNotification();
 
     void rollbackOptimistic() {
@@ -1923,6 +2165,7 @@ class HubController extends Notifier<HubState> {
         effort: effortToSend,
         deliveryMode: deliveryMode == 'immediate' ? 'immediate' : 'queue',
         interrupt: interrupt,
+        clientMsgId: clientMsgId,
       );
       if (!res.ok) {
         rollbackOptimistic();
@@ -1943,6 +2186,8 @@ class HubController extends Notifier<HubState> {
           sessionId: sid,
           content: finalText,
           deliveryMode: deliveryMode,
+          clientMsgId: clientMsgId,
+          sentAfterMaxStep: maxStepBeforeSend,
           model: modelToSend,
           executionModel: execModelToSend,
           mode: modeToSend,
@@ -1965,6 +2210,7 @@ class HubController extends Notifier<HubState> {
     try {
       final (ok, msg) = await _api.stopSession(nodeId, sid);
       if (ok) {
+        _suppressCompletionFor(nodeId, sid);
         final next = Set<String>.from(state.runningSessionIds)..remove(sid);
         state = state.copyWith(runningSessionIds: next);
         _syncRunningNotification();
@@ -2179,21 +2425,41 @@ class HubController extends Notifier<HubState> {
 
       for (final item in targets) {
         if (_disposed) break;
+        final isActiveTarget =
+            item.nodeId == state.selectedNodeId && item.sessionId == state.activeSessionId;
+        // Legacy-agent fallback: if this item was staged after a timed-out HTTP attempt
+        // and the active session already contains a newer confirmed USER message with the
+        // exact same text, drop the outbox entry instead of re-sending a duplicate.
+        if (!manual && isActiveTarget && item.sentAfterMaxStep != null) {
+          final alreadyDelivered = state.messages.any(
+            (m) =>
+                m.isUser &&
+                m.stepIndex > item.sentAfterMaxStep! &&
+                m.content.trim() == item.content.trim(),
+          );
+          if (alreadyDelivered) {
+            final remaining = state.offlineOutbox.where((e) => e.id != item.id).toList();
+            await OfflineOutboxStore.save(remaining);
+            if (!_disposed) {
+              state = state.copyWith(offlineOutbox: remaining);
+            }
+            continue;
+          }
+        }
         try {
           final res = await _api.sendMessageWithMode(
             item.nodeId,
             item.sessionId,
             content: item.content,
             model: item.model ??
-                ((item.nodeId == state.selectedNodeId &&
-                        item.sessionId == state.activeSessionId &&
-                        state.pendingSwitchModel.isNotEmpty)
+                ((isActiveTarget && state.pendingSwitchModel.isNotEmpty)
                     ? state.pendingSwitchModel
                     : null),
             executionModel: item.executionModel,
             mode: item.mode ?? state.selectedMode,
             effort: item.effort ?? state.selectedEffort,
             deliveryMode: item.deliveryMode,
+            clientMsgId: item.effectiveClientMsgId,
           );
           if (_disposed) break;
           if (!res.ok) {
@@ -2218,25 +2484,34 @@ class HubController extends Notifier<HubState> {
             firstError ??= '消息已补发，但本地离线记录清理失败，请手动核对';
           }
 
-          if (item.nodeId == state.selectedNodeId && item.sessionId == state.activeSessionId) {
+          if (isActiveTarget) {
             if (res.queued) {
               unawaited(refreshSessionQueue());
             } else {
-              final optimistic = AgentMessage(
-                stepIndex: -1,
-                source: 'USER_EXPLICIT',
-                msgType: 'USER_INPUT',
-                status: 'SENT',
-                content: item.content,
-                thinking: '',
-                toolCalls: const [],
-                timestamp: DateTime.now().toIso8601String(),
-              );
-              final nextRunning = Set<String>.from(state.runningSessionIds)..add(item.sessionId);
-              state = state.copyWith(
-                messages: [...state.messages, optimistic],
-                runningSessionIds: nextRunning,
-              );
+              final alreadyShown = item.sentAfterMaxStep != null &&
+                  state.messages.any(
+                    (m) =>
+                        m.isUser &&
+                        m.stepIndex > item.sentAfterMaxStep! &&
+                        m.content.trim() == item.content.trim(),
+                  );
+              if (!alreadyShown) {
+                final optimistic = AgentMessage(
+                  stepIndex: -1,
+                  source: 'USER_EXPLICIT',
+                  msgType: 'USER_INPUT',
+                  status: 'SENT',
+                  content: item.content,
+                  thinking: '',
+                  toolCalls: const [],
+                  timestamp: DateTime.now().toIso8601String(),
+                );
+                final nextRunning = Set<String>.from(state.runningSessionIds)..add(item.sessionId);
+                state = state.copyWith(
+                  messages: [...state.messages, optimistic],
+                  runningSessionIds: nextRunning,
+                );
+              }
               unawaited(_syncActiveSessionSilent());
             }
           }
@@ -2267,9 +2542,16 @@ class HubController extends Notifier<HubState> {
   Future<void> editOfflineOutboxItem(String itemId, String newContent) async {
     final cleaned = newContent.trim();
     if (cleaned.isEmpty) return;
-    final next = state.offlineOutbox
-        .map((e) => e.id == itemId ? e.copyWith(content: cleaned, lastError: '') : e)
-        .toList();
+    final next = state.offlineOutbox.map((e) {
+      if (e.id != itemId) return e;
+      final contentChanged = cleaned != e.content.trim();
+      return e.copyWith(
+        content: cleaned,
+        clientMsgId: contentChanged ? _nextClientMsgId() : e.clientMsgId,
+        clearSentAfterMaxStep: contentChanged,
+        lastError: '',
+      );
+    }).toList();
     final saved = await OfflineOutboxStore.save(next);
     if (saved) {
       state = state.copyWith(offlineOutbox: next);
@@ -2475,6 +2757,13 @@ class HubController extends Notifier<HubState> {
           ..remove(pendingSid)
           ..add(newSid);
         final stillInPending = state.activeSessionId == pendingSid;
+        _markSessionRunningLocally(
+          nodeId,
+          newSid,
+          title: placeholder.title,
+          rootId: placeholder.rootId,
+          projectName: matchedProject,
+        );
 
         state = state.copyWith(
           projects: inserted.$1,
@@ -2586,6 +2875,12 @@ class HubController extends Notifier<HubState> {
         final nextRunning = Set<String>.from(state.runningSessionIds)
           ..remove(pendingSid)
           ..add(found.id);
+        _markSessionRunningLocally(
+          nodeId,
+          found.id,
+          title: found.title,
+          rootId: found.rootId,
+        );
         state = state.copyWith(
           activeSessionId: found.id,
           activeSessionTitle: found.title.isNotEmpty ? found.title : state.activeSessionTitle,
@@ -2623,6 +2918,7 @@ class HubController extends Notifier<HubState> {
     try {
       final (ok, msg) = await _api.deleteSession(nodeId, sessionId, purgeDisk: purgeDisk);
       if (!ok) return msg;
+      _suppressCompletionFor(nodeId, sessionId);
 
       final nextSessions = Map<String, CachedSessionMessages>.from(_cacheSnapshot.sessionsByKey);
       nextSessions.remove(CachedHubSnapshot.sessionKey(nodeId, sessionId));
@@ -2719,6 +3015,7 @@ class HubController extends Notifier<HubState> {
     if (succeeded.isNotEmpty) {
       final nextSessions = Map<String, CachedSessionMessages>.from(_cacheSnapshot.sessionsByKey);
       for (final sid in succeeded) {
+        _suppressCompletionFor(nodeId, sid);
         nextSessions.remove(CachedHubSnapshot.sessionKey(nodeId, sid));
         unawaited(SessionCacheStore.removeSession(nodeId, sid, scopeKey: scope));
       }

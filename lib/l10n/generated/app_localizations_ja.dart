@@ -4830,4 +4830,26 @@ class AppLocalizationsJa extends AppLocalizations {
   String hubBatchDeletedToast(int count) {
     return '$count 件のセッションを完全に削除しました';
   }
+
+  @override
+  String get settingsInAppNotifySection => 'アプリ内通知';
+
+  @override
+  String get settingsInAppTaskBannerTitle => 'バックグラウンド完了バナー';
+
+  @override
+  String get settingsInAppTaskBannerDesc =>
+      '他のセッション閲覧中に別タスクが完了すると上部バナーで通知し、ワンタップで切替できます';
+
+  @override
+  String get settingsPreviewBtn => 'プレビュー';
+
+  @override
+  String get bannerTaskCompleted => 'タスク完了';
+
+  @override
+  String get bannerViewBtn => '表示';
+
+  @override
+  String get bannerPreviewSampleTitle => 'サンプル：バックグラウンド解析とテストが完了';
 }

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/config/app_update_service.dart';
 import '../../core/config/composer_prefs.dart';
+import '../../core/config/notification_prefs.dart';
 import '../../core/config/widget_prefs.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/l10n/locale_provider.dart';
@@ -21,6 +22,7 @@ import '../../core/theme/app_fonts.dart';
 import '../../core/theme/font_loader_service.dart';
 import '../../core/theme/theme_provider.dart';
 import '../../core/widgets/app_top_toast.dart';
+import '../../core/widgets/task_completion_banner.dart';
 import '../../models/models.dart';
 import '../auth/auth_controller.dart' show apiClientProvider, authControllerProvider;
 import '../onboarding/onboarding_wizard_dialog.dart';
@@ -3347,6 +3349,88 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ),
         ],
         const SizedBox(height: 18),
+        Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
+        const SizedBox(height: 14),
+        Text(
+          context.l10n.settingsInAppNotifySection,
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: primary),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.l10n.settingsInAppTaskBannerTitle,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      context.l10n.settingsInAppTaskBannerDesc,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.35,
+                        color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              OutlinedButton(
+                key: const ValueKey('settings_preview_in_app_banner_btn'),
+                onPressed: () {
+                  final nodeName = ref.read(hubControllerProvider).currentNode?.name.trim();
+                  TaskCompletionBanner.show(
+                    context,
+                    notice: TaskCompletionNotice(
+                      nodeId: 'preview',
+                      nodeName: (nodeName != null && nodeName.isNotEmpty) ? nodeName : 'Windows PC',
+                      sessionId: 'preview_${DateTime.now().millisecondsSinceEpoch}',
+                      sessionTitle: context.l10n.bannerPreviewSampleTitle,
+                    ),
+                    statusLabel: context.l10n.bannerTaskCompleted,
+                    actionLabel: context.l10n.bannerViewBtn,
+                    onJump: () {},
+                  );
+                },
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                ),
+                child: Text(
+                  context.l10n.settingsPreviewBtn,
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Switch.adaptive(
+                key: const ValueKey('settings_switch_in_app_task_banner'),
+                value: ref.watch(notificationPrefsProvider).inAppTaskDoneBannerEnabled,
+                activeTrackColor: primary,
+                onChanged: (val) => ref
+                    .read(notificationPrefsProvider.notifier)
+                    .setInAppTaskDoneBannerEnabled(val),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
         Divider(color: isDark ? Colors.white12 : Colors.black12, height: 1),
         const SizedBox(height: 14),
         Row(

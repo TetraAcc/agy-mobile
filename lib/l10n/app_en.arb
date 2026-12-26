@@ -1501,5 +1501,12 @@
   "hubBatchRestoredToast": "Restored {count} sessions",
   "@hubBatchRestoredToast": { "placeholders": { "count": { "type": "int" } } },
   "hubBatchDeletedToast": "Permanently deleted {count} sessions",
-  "@hubBatchDeletedToast": { "placeholders": { "count": { "type": "int" } } }
+  "@hubBatchDeletedToast": { "placeholders": { "count": { "type": "int" } } },
+  "settingsInAppNotifySection": "In-App Notifications",
+  "settingsInAppTaskBannerTitle": "Background Task Completion Banner",
+  "settingsInAppTaskBannerDesc": "Show a top banner with quick-jump when a non-focused task finishes",
+  "settingsPreviewBtn": "Preview",
+  "bannerTaskCompleted": "Task Completed",
+  "bannerViewBtn": "View",
+  "bannerPreviewSampleTitle": "Sample: Background analysis & tests finished"
 }

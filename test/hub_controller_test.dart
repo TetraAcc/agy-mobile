@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:agy_remote/core/config/notification_prefs.dart';
 import 'package:agy_remote/core/config/server_config.dart';
 import 'package:agy_remote/core/config/session_cache_store.dart';
 import 'package:agy_remote/core/network/api_client.dart';
@@ -90,8 +91,9 @@ class FakeApiClient extends ApiClient {
   SessionTreeData? customWinTree;
   List<HostNode>? customNodes;
   int getNodesCalls = 0;
-  final List<({String nodeId, String sessionId, String content, String deliveryMode, bool interrupt})>
+  final List<({String nodeId, String sessionId, String content, String deliveryMode, bool interrupt, String? clientMsgId})>
       modeMessages = [];
+  final List<String?> attemptedClientMsgIds = [];
   final List<String?> sentModels = [];
   String pageActiveModel = '';
   Map<String, List<OfficialModelOption>>? fakeModelsByNode;
@@ -371,7 +373,9 @@ class FakeApiClient extends ApiClient {
     String? effort,
     String deliveryMode = 'queue',
     bool interrupt = false,
+    String? clientMsgId,
   }) async {
+    attemptedClientMsgIds.add(clientMsgId);
     if (throwNetworkErrorOnSend) {
       throw const ApiException(502, 'Node unavailable: connection timed out');
     }
@@ -382,6 +386,7 @@ class FakeApiClient extends ApiClient {
       content: content,
       deliveryMode: deliveryMode,
       interrupt: interrupt,
+      clientMsgId: clientMsgId,
     ));
     return (ok: true, message: 'ok', queued: false, queuePosition: 0);
   }
@@ -1876,5 +1881,266 @@ void main() {
     expect(pending.length, 3);
     expect(pending.map((a) => a.filename).toList(), ['img1.png', 'img2.jpg', 'img3.webp']);
     expect(pending.every((a) => !a.isUploading && !a.hasError && a.isImage), true);
+  });
+
+  test('HubController 弱网重试保持相同 clientMsgId，编辑离线暂存内容后轮换新 clientMsgId', () async {
+    final createdSockets = <String, FakeEventSocket>{};
+    final fakeApi = FakeApiClient();
+
+    final container = ProviderContainer(
+      overrides: [
+        apiClientProvider.overrideWithValue(fakeApi),
+        tokenStoreProvider.overrideWithValue(MemoryTokenStore(initialAccess: 'tok')),
+        eventSocketFactoryProvider.overrideWithValue(({
+          required ServerConfig serverConfig,
+          required String nodeId,
+          required TokenStore tokenStore,
+          Future<bool> Function()? onRefreshAuth,
+        }) {
+          final sock = FakeEventSocket(nodeId);
+          createdSockets[nodeId] = sock;
+          return sock;
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    const user = UserProfile(
+      id: 1,
+      username: 'tetra',
+      displayName: 'Tetra',
+      role: 'admin',
+      defaultNode: 'win',
+      allowedNodes: ['win'],
+      nodePermissions: {
+        'win': UserPermissionGrant(nodeId: 'win', canWrite: true, canDelete: true),
+      },
+    );
+
+    final hub = container.read(hubControllerProvider.notifier);
+    await hub.initializeForUser(user);
+    await Future<void>.delayed(Duration.zero);
+
+    // 1. 首次弱网发送失败并进入离线暂存，应记录首次 clientMsgId 与 sentAfterMaxStep
+    fakeApi.throwNetworkErrorOnSend = true;
+    final err1 = await hub.sendMessage('弱网幂等测试消息');
+    expect(err1, isNull);
+    expect(fakeApi.attemptedClientMsgIds.length, 1);
+    final firstCid = fakeApi.attemptedClientMsgIds.first;
+    expect(firstCid, isNotNull);
+    expect(firstCid, isNotEmpty);
+
+    var outbox = container.read(hubControllerProvider).activeSessionOutbox;
+    expect(outbox.length, 1);
+    expect(outbox.first.effectiveClientMsgId, firstCid);
+    expect(outbox.first.sentAfterMaxStep, isNotNull);
+
+    // 2. 网络恢复自动补发，必须沿用完全相同的 clientMsgId 以便后端幂等去重
+    fakeApi.throwNetworkErrorOnSend = false;
+    createdSockets['win']!.simulateDisconnect();
+    await Future<void>.delayed(Duration.zero);
+    await createdSockets['win']!.connect();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(container.read(hubControllerProvider).activeSessionOutbox, isEmpty);
+    expect(fakeApi.modeMessages.length, 1);
+    expect(fakeApi.modeMessages.first.clientMsgId, firstCid);
+
+    // 3. 再次弱网失败后编辑正文，clientMsgId 必须轮换且清空 sentAfterMaxStep
+    fakeApi.throwNetworkErrorOnSend = true;
+    await hub.sendMessage('准备修改的弱网消息');
+    outbox = container.read(hubControllerProvider).activeSessionOutbox;
+    expect(outbox.length, 1);
+    final beforeEditCid = outbox.first.effectiveClientMsgId;
+    await hub.editOfflineOutboxItem(outbox.first.id, '修改后的新消息');
+    final editedItem = container.read(hubControllerProvider).activeSessionOutbox.first;
+    expect(editedItem.effectiveClientMsgId, isNot(beforeEditCid));
+    expect(editedItem.sentAfterMaxStep, isNull);
+  });
+
+  test('HubController 旧节点弱网补发前若服务端已确认同文案新消息则自动去重丢弃', () async {
+    final createdSockets = <String, FakeEventSocket>{};
+    final fakeApi = FakeApiClient();
+
+    final container = ProviderContainer(
+      overrides: [
+        apiClientProvider.overrideWithValue(fakeApi),
+        tokenStoreProvider.overrideWithValue(MemoryTokenStore(initialAccess: 'tok')),
+        eventSocketFactoryProvider.overrideWithValue(({
+          required ServerConfig serverConfig,
+          required String nodeId,
+          required TokenStore tokenStore,
+          Future<bool> Function()? onRefreshAuth,
+        }) {
+          final sock = FakeEventSocket(nodeId);
+          createdSockets[nodeId] = sock;
+          return sock;
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    const user = UserProfile(
+      id: 1,
+      username: 'tetra',
+      displayName: 'Tetra',
+      role: 'admin',
+      defaultNode: 'win',
+      allowedNodes: ['win'],
+      nodePermissions: {
+        'win': UserPermissionGrant(nodeId: 'win', canWrite: true, canDelete: true),
+      },
+    );
+
+    final hub = container.read(hubControllerProvider.notifier);
+    await hub.initializeForUser(user);
+    await Future<void>.delayed(Duration.zero);
+
+    // 1. 弱网超时（模拟旧版节点其实已收到并入队，但回包丢失）
+    fakeApi.throwNetworkErrorOnSend = true;
+    await hub.sendMessage('回包丢失但已送达的消息');
+    expect(container.read(hubControllerProvider).activeSessionOutbox.length, 1);
+    final baselineStep = container.read(hubControllerProvider).activeSessionOutbox.first.sentAfterMaxStep!;
+
+    // 2. 服务端随后通过 WS 推送了该条已确认的用户消息（stepIndex > baselineStep）
+    createdSockets['win']!.emitEvent(
+      WsStepUpsertEvent(
+        sessionId: 's1',
+        isRunning: true,
+        step: AgentMessage(
+          stepIndex: baselineStep + 1,
+          source: 'USER_EXPLICIT',
+          msgType: 'USER_INPUT',
+          status: 'DONE',
+          content: '回包丢失但已送达的消息',
+          thinking: '',
+          toolCalls: const [],
+          timestamp: '2026-12-25T12:00:00Z',
+        ),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    // 3. 自动补发检查到服务端已有同文案新消息，直接清理暂存，不再重复调用 API
+    fakeApi.throwNetworkErrorOnSend = false;
+    await hub.flushOfflineOutbox();
+    expect(container.read(hubControllerProvider).activeSessionOutbox, isEmpty);
+    expect(fakeApi.modeMessages, isEmpty);
+  });
+
+  test('HubController 非焦点任务完成发射横幅事件，焦点/首次基线/手动停止/关闭开关均不触发', () async {
+    final fakeApi = FakeApiClient()
+      ..customWinTree = const SessionTreeData(
+        generalSessions: [
+          SessionItem(id: 's1', title: '当前焦点会话', isRunning: true),
+          SessionItem(id: 's2', title: '后台并行任务', isRunning: true),
+        ],
+        runningSessionIds: {'s1', 's2'},
+        engineAlive: true,
+      );
+
+    final container = ProviderContainer(
+      overrides: [
+        apiClientProvider.overrideWithValue(fakeApi),
+        tokenStoreProvider.overrideWithValue(MemoryTokenStore(initialAccess: 'tok')),
+        eventSocketFactoryProvider.overrideWithValue(({
+          required ServerConfig serverConfig,
+          required String nodeId,
+          required TokenStore tokenStore,
+          Future<bool> Function()? onRefreshAuth,
+        }) => FakeEventSocket(nodeId)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    const user = UserProfile(
+      id: 1,
+      username: 'tetra',
+      displayName: 'Tetra',
+      role: 'admin',
+      defaultNode: 'win',
+      allowedNodes: ['win'],
+      nodePermissions: {
+        'win': UserPermissionGrant(nodeId: 'win', canWrite: true, canDelete: true),
+      },
+    );
+
+    final hub = container.read(hubControllerProvider.notifier);
+    await hub.initializeForUser(user);
+    await Future<void>.delayed(Duration.zero);
+
+    // 首次加载只建立运行态基线，不弹横幅
+    expect(container.read(hubControllerProvider).pendingBackgroundCompletions, isEmpty);
+    expect(container.read(hubControllerProvider).activeSessionId, 's1');
+
+    // 当前焦点会话 s1 完成，不弹横幅；后台非焦点会话 s2 完成，发射横幅事件
+    fakeApi.customWinTree = const SessionTreeData(
+      generalSessions: [
+        SessionItem(id: 's1', title: '当前焦点会话', isRunning: false),
+        SessionItem(id: 's2', title: '后台并行任务', isRunning: false),
+      ],
+      runningSessionIds: {},
+      engineAlive: true,
+    );
+    await hub.refreshSessionTree();
+    var events = container.read(hubControllerProvider).pendingBackgroundCompletions;
+    expect(events.length, 1);
+    expect(events.first.sessionId, 's2');
+    expect(events.first.sessionTitle, '后台并行任务');
+    expect(events.first.nodeName, 'Windows PC');
+
+    hub.consumeBackgroundCompletions(events.last.seq);
+    expect(container.read(hubControllerProvider).pendingBackgroundCompletions, isEmpty);
+
+    // 关闭开关后，后台任务完成不再发射横幅事件
+    fakeApi.customWinTree = const SessionTreeData(
+      generalSessions: [
+        SessionItem(id: 's1', title: '当前焦点会话', isRunning: false),
+        SessionItem(id: 's2', title: '后台并行任务', isRunning: true),
+      ],
+      runningSessionIds: {'s2'},
+      engineAlive: true,
+    );
+    await hub.refreshSessionTree();
+    await container
+        .read(notificationPrefsProvider.notifier)
+        .setInAppTaskDoneBannerEnabled(false);
+
+    fakeApi.customWinTree = const SessionTreeData(
+      generalSessions: [
+        SessionItem(id: 's1', title: '当前焦点会话', isRunning: false),
+        SessionItem(id: 's2', title: '后台并行任务', isRunning: false),
+      ],
+      runningSessionIds: {},
+      engineAlive: true,
+    );
+    await hub.refreshSessionTree();
+    expect(container.read(hubControllerProvider).pendingBackgroundCompletions, isEmpty);
+
+    // 重新开启开关后，手动停止的会话切走后也不弹横幅
+    await container
+        .read(notificationPrefsProvider.notifier)
+        .setInAppTaskDoneBannerEnabled(true);
+    fakeApi.customWinTree = const SessionTreeData(
+      generalSessions: [
+        SessionItem(id: 's1', title: '当前焦点会话', isRunning: true),
+        SessionItem(id: 's2', title: '后台并行任务', isRunning: false),
+      ],
+      runningSessionIds: {'s1'},
+      engineAlive: true,
+    );
+    await hub.refreshSessionTree();
+    await hub.stopActiveSession();
+    await hub.selectSession(const SessionItem(id: 's2', title: '后台并行任务'));
+    fakeApi.customWinTree = const SessionTreeData(
+      generalSessions: [
+        SessionItem(id: 's1', title: '当前焦点会话', isRunning: false),
+        SessionItem(id: 's2', title: '后台并行任务', isRunning: false),
+      ],
+      runningSessionIds: {},
+      engineAlive: true,
+    );
+    await hub.refreshSessionTree();
+    expect(container.read(hubControllerProvider).pendingBackgroundCompletions, isEmpty);
   });
 }

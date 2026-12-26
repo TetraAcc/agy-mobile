@@ -457,6 +457,7 @@ class SendMessageRequest(BaseModel):
     effort: Literal["default", "low", "medium", "high", "xhigh", "max"] | None = None
     delivery_mode: Literal["queue", "immediate"] = "immediate"
     interrupt: bool = False
+    client_msg_id: str | None = Field(default=None, max_length=128)
 
 
 class ActionAckResponse(BaseModel):

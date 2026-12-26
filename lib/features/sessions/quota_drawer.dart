@@ -1852,15 +1852,13 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                       Expanded(
                         child: Material(
                           color: widget.canWrite
-                              ? (isDark ? AppColors.darkNewChatBg : AppColors.lightNewChatBg)
+                              ? primary.withValues(alpha: isDark ? 0.14 : 0.10)
                               : (isDark ? AppColors.darkCard : AppColors.lightCard),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(9),
                             side: BorderSide(
                               color: widget.canWrite
-                                  ? (isDark
-                                      ? AppColors.darkNewChatBorder
-                                      : AppColors.lightNewChatBorder)
+                                  ? primary.withValues(alpha: isDark ? 0.42 : 0.38)
                                   : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
                               width: 1.0,
                             ),
@@ -1884,9 +1882,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                                       Icons.add_rounded,
                                       size: 18,
                                       color: widget.canWrite
-                                          ? (isDark
-                                              ? AppColors.darkNewChatFg
-                                              : AppColors.lightNewChatFg)
+                                          ? primary
                                           : secondaryText,
                                     ),
                                     const SizedBox(width: 6),
@@ -1901,9 +1897,7 @@ class _QuotaDrawerState extends State<QuotaDrawer> {
                                           fontSize: 13.5,
                                           fontWeight: FontWeight.w600,
                                           color: widget.canWrite
-                                              ? (isDark
-                                                  ? AppColors.darkNewChatFg
-                                                  : AppColors.lightNewChatFg)
+                                              ? primary
                                               : secondaryText,
                                         ),
                                       ),

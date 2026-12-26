@@ -8649,6 +8649,48 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'已永久删除 {count} 个会话'**
   String hubBatchDeletedToast(int count);
+
+  /// No description provided for @settingsInAppNotifySection.
+  ///
+  /// In zh, this message translates to:
+  /// **'应用内通知'**
+  String get settingsInAppNotifySection;
+
+  /// No description provided for @settingsInAppTaskBannerTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'非焦点任务完成横幅'**
+  String get settingsInAppTaskBannerTitle;
+
+  /// No description provided for @settingsInAppTaskBannerDesc.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看其他会话时，后台任务完成后在顶部弹出横幅并支持一键跳转'**
+  String get settingsInAppTaskBannerDesc;
+
+  /// No description provided for @settingsPreviewBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'预览'**
+  String get settingsPreviewBtn;
+
+  /// No description provided for @bannerTaskCompleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'任务已完成'**
+  String get bannerTaskCompleted;
+
+  /// No description provided for @bannerViewBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看'**
+  String get bannerViewBtn;
+
+  /// No description provided for @bannerPreviewSampleTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'示例：后台代码分析与测试验证已完成'**
+  String get bannerPreviewSampleTitle;
 }
 
 class _AppLocalizationsDelegate

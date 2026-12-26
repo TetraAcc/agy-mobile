@@ -1755,5 +1755,12 @@
   "hubBatchRestoredToast": "已恢复 {count} 个会话",
   "@hubBatchRestoredToast": { "placeholders": { "count": { "type": "int" } } },
   "hubBatchDeletedToast": "已永久删除 {count} 个会话",
-  "@hubBatchDeletedToast": { "placeholders": { "count": { "type": "int" } } }
+  "@hubBatchDeletedToast": { "placeholders": { "count": { "type": "int" } } },
+  "settingsInAppNotifySection": "应用内通知",
+  "settingsInAppTaskBannerTitle": "非焦点任务完成横幅",
+  "settingsInAppTaskBannerDesc": "查看其他会话时，后台任务完成后在顶部弹出横幅并支持一键跳转",
+  "settingsPreviewBtn": "预览",
+  "bannerTaskCompleted": "任务已完成",
+  "bannerViewBtn": "查看",
+  "bannerPreviewSampleTitle": "示例：后台代码分析与测试验证已完成"
 }

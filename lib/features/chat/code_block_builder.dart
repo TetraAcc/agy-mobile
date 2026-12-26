@@ -593,7 +593,7 @@ class CodeElementBuilder extends MarkdownElementBuilder {
           textContent.toLowerCase().contains(trimmedQuery.toLowerCase())) {
         final baseStyle = preferredStyle ??
             TextStyle(
-              backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+              backgroundColor: AppColors.inlineCodeBg(isDark),
               color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
               fontFamily: AppFonts.codeFontFamily,
               fontFamilyFallback: AppFonts.codeFallbacks,

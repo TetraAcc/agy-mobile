@@ -389,6 +389,62 @@ def test_send_message_interrupt_stops_running_and_bypasses_queue(tmp_agent_env: 
         assert len(q_resp.json()["items"]) == 1
 
 
+def test_send_message_client_msg_id_deduplicates_weak_network_retries(tmp_agent_env: dict) -> None:
+    provider = tmp_agent_env["provider"]
+    sid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2"
+
+    app = create_agent_app(
+        tmp_agent_env["config"],
+        provider=provider,
+        registry=tmp_agent_env["registry"],
+    )
+    msg_path = f"/agent/sessions/{sid}/messages"
+    q_path = f"/agent/sessions/{sid}/queue"
+
+    with TestClient(app) as client:
+        # 1. Initial send succeeds and engine becomes busy
+        r1 = client.post(
+            msg_path,
+            headers=_signed_headers("POST", msg_path),
+            json={"content": "弱网测试消息", "delivery_mode": "queue", "client_msg_id": "msg_idem_001"},
+        )
+        assert r1.status_code == 200
+        assert r1.json()["ok"] is True
+        assert r1.json()["queued"] is False
+        assert len(provider.sent_messages) == 1
+
+        # Simulate session now running when client retries the same request after response timeout
+        provider.managed_running.add(sid)
+
+        # 2. Retry with identical client_msg_id must NOT re-dispatch or enqueue a duplicate
+        r2 = client.post(
+            msg_path,
+            headers=_signed_headers("POST", msg_path),
+            json={"content": "弱网测试消息", "delivery_mode": "queue", "client_msg_id": "msg_idem_001"},
+        )
+        assert r2.status_code == 200
+        assert r2.json() == r1.json()
+        assert len(provider.sent_messages) == 1
+        assert client.get(q_path, headers=_signed_headers("GET", q_path)).json()["items"] == []
+
+        # 3. Distinct client_msg_id while running enqueues normally, and retrying it does not double-enqueue
+        r3 = client.post(
+            msg_path,
+            headers=_signed_headers("POST", msg_path),
+            json={"content": "弱网测试消息", "delivery_mode": "queue", "client_msg_id": "msg_idem_002"},
+        )
+        assert r3.status_code == 200
+        assert r3.json()["queued"] is True
+        r3_retry = client.post(
+            msg_path,
+            headers=_signed_headers("POST", msg_path),
+            json={"content": "弱网测试消息", "delivery_mode": "queue", "client_msg_id": "msg_idem_002"},
+        )
+        assert r3_retry.status_code == 200
+        assert r3_retry.json() == r3.json()
+        assert len(client.get(q_path, headers=_signed_headers("GET", q_path)).json()["items"]) == 1
+
+
 async def test_windows_provider_models_and_mid_session_switch(tmp_path: Path, tmp_agent_env: dict) -> None:
     import httpx
     from agy_hub.agent.config import AgentConfig

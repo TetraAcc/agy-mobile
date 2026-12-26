@@ -403,7 +403,7 @@ class MarkdownMessageBody extends StatelessWidget {
           ),
         ),
         code: (baseSheet.code ?? const TextStyle()).copyWith(
-          backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+          backgroundColor: AppColors.inlineCodeBg(isDark),
           color: textPrimary,
           fontFamily: AppFonts.codeFontFamily,
           fontFamilyFallback: inlineCodeFallbacks,

@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:agy_remote/core/config/composer_prefs.dart';
+import 'package:agy_remote/core/config/notification_prefs.dart';
 import 'package:agy_remote/core/config/offline_outbox_store.dart';
 import 'package:agy_remote/core/config/quick_commands_prefs.dart';
 import 'package:agy_remote/core/config/responsive_layout.dart';
 import 'package:agy_remote/core/config/server_config.dart';
 import 'package:agy_remote/core/config/sidebar_prefs.dart';
 import 'package:agy_remote/core/network/token_store.dart';
+import 'package:agy_remote/core/widgets/task_completion_banner.dart';
 import 'package:agy_remote/core/platform/desktop_window_service.dart';
 import 'package:agy_remote/core/platform/platform_bridge.dart';
 import 'package:agy_remote/features/auth/auth_controller.dart';
@@ -120,6 +122,31 @@ void main() {
     expect(sheet.p?.height, 1.58);
     expect(sheet.p?.letterSpacing, 0.0);
     expect(sheet.code?.fontFamilyFallback, contains('AgyWenkai'));
+    // 行内代码底色必须半透明，避免覆盖 Flutter 底层绘制的蓝色选区高亮框
+    expect(sheet.code?.backgroundColor, isNotNull);
+    expect(sheet.code!.backgroundColor!.a, lessThan(0.2));
+  });
+
+  testWidgets('MarkdownMessageBody 浅色模式行内代码底色保持半透明以透出选区高亮', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(useMaterial3: true, brightness: Brightness.light),
+        home: Scaffold(
+          body: MarkdownMessageBody(
+            text: '请打开 `https://example.com/path` 检查配置',
+            isDark: false,
+            resolveMediaUrl: (p) => p,
+            onOpenUrl: (_) {},
+            onDownloadPath: (_) {},
+          ),
+        ),
+      ),
+    );
+    final mdBody = tester.widget<MarkdownBody>(find.byType(MarkdownBody));
+    final codeBg = mdBody.styleSheet!.code?.backgroundColor;
+    expect(codeBg, isNotNull);
+    expect(codeBg!.a, greaterThan(0.0));
+    expect(codeBg.a, lessThan(0.2));
   });
 
   testWidgets('MessageCard 读取 tool.args 展示文件名', (tester) async {
@@ -4520,6 +4547,130 @@ $a + b = c$
     // 货币数字 $100 与代码块内容保持原样不误解析为公式
     expect(find.textContaining(r'$100'), findsOneWidget);
     expect(find.textContaining(r'$a + b = c$'), findsOneWidget);
+  });
+
+  testWidgets('TaskCompletionBanner 支持排队显示 +N 角标与一键跳转推进队列', (tester) async {
+    addTearDown(TaskCompletionBanner.dismissAll);
+    final jumped = <String>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () {
+                TaskCompletionBanner.show(
+                  ctx,
+                  notice: const TaskCompletionNotice(
+                    nodeId: 'win',
+                    nodeName: 'Windows PC',
+                    sessionId: 's1',
+                    sessionTitle: '后台任务一',
+                  ),
+                  statusLabel: '任务已完成',
+                  actionLabel: '查看',
+                  onJump: () => jumped.add('s1'),
+                );
+                TaskCompletionBanner.show(
+                  ctx,
+                  notice: const TaskCompletionNotice(
+                    nodeId: 'deck',
+                    nodeName: 'Steam Deck',
+                    sessionId: 's2',
+                    sessionTitle: '后台任务二',
+                  ),
+                  statusLabel: '任务已完成',
+                  actionLabel: '查看',
+                  onJump: () => jumped.add('s2'),
+                );
+              },
+              child: const Text('触发两条'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('触发两条'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('task_completion_banner_card')), findsOneWidget);
+    expect(find.text('任务已完成'), findsOneWidget);
+    expect(find.text(' · Windows PC'), findsOneWidget);
+    expect(find.text('后台任务一'), findsOneWidget);
+    expect(find.byKey(const ValueKey('task_completion_banner_queue_badge')), findsOneWidget);
+    expect(find.text('+1'), findsOneWidget);
+
+    // 点击「查看」触发回调并自动展示队列中的下一条
+    await tester.tap(find.byKey(const ValueKey('task_completion_banner_jump_btn')));
+    await tester.pumpAndSettle();
+    expect(jumped, ['s1']);
+    expect(find.text('后台任务二'), findsOneWidget);
+    expect(find.text(' · Steam Deck'), findsOneWidget);
+    expect(find.byKey(const ValueKey('task_completion_banner_queue_badge')), findsNothing);
+  });
+
+  testWidgets('SettingsView 连接与通知展示应用内横幅开关与预览按钮（普通成员可见）', (tester) async {
+    addTearDown(TaskCompletionBanner.dismissAll);
+    const member = UserProfile(
+      id: 2,
+      username: 'guest',
+      displayName: 'Guest',
+      role: 'member',
+      defaultNode: 'win',
+      allowedNodes: ['win'],
+      nodePermissions: {},
+    );
+    final container = ProviderContainer(
+      overrides: [
+        hubControllerProvider.overrideWith(
+          () => _FakePowerHubController(
+            const HubState(
+              nodes: [
+                HostNode(id: 'win', name: 'Windows PC', isOnline: true, engineAlive: true),
+              ],
+              selectedNodeId: 'win',
+            ),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: Scaffold(
+            body: SettingsView(
+              initialCategory: SettingsCategory.network,
+              isSplitPane: true,
+              user: member,
+              currentUrl: 'http://127.0.0.1:8768',
+              onSaveUrl: (_) async {},
+              onLogout: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final sw = find.byKey(const ValueKey('settings_switch_in_app_task_banner'));
+    final previewBtn = find.byKey(const ValueKey('settings_preview_in_app_banner_btn'));
+    expect(sw, findsOneWidget);
+    expect(previewBtn, findsOneWidget);
+    expect(container.read(notificationPrefsProvider).inAppTaskDoneBannerEnabled, true);
+
+    await tester.tap(sw);
+    await tester.pumpAndSettle();
+    expect(container.read(notificationPrefsProvider).inAppTaskDoneBannerEnabled, false);
+
+    await tester.tap(previewBtn);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('task_completion_banner_card')), findsOneWidget);
   });
 }
 

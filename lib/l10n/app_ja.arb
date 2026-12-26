@@ -1501,5 +1501,12 @@
   "hubBatchRestoredToast": "{count} 件のセッションを復元しました",
   "@hubBatchRestoredToast": { "placeholders": { "count": { "type": "int" } } },
   "hubBatchDeletedToast": "{count} 件のセッションを完全に削除しました",
-  "@hubBatchDeletedToast": { "placeholders": { "count": { "type": "int" } } }
+  "@hubBatchDeletedToast": { "placeholders": { "count": { "type": "int" } } },
+  "settingsInAppNotifySection": "アプリ内通知",
+  "settingsInAppTaskBannerTitle": "バックグラウンド完了バナー",
+  "settingsInAppTaskBannerDesc": "他のセッション閲覧中に別タスクが完了すると上部バナーで通知し、ワンタップで切替できます",
+  "settingsPreviewBtn": "プレビュー",
+  "bannerTaskCompleted": "タスク完了",
+  "bannerViewBtn": "表示",
+  "bannerPreviewSampleTitle": "サンプル：バックグラウンド解析とテストが完了"
 }

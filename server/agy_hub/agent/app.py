@@ -193,6 +193,26 @@ def create_agent_app(
     app.state.automation_store = store_automations
     portal_inbox: list[PortalInboxItem] = []
 
+    # Per-(session_id, client_msg_id) idempotency cache to prevent weak-network retries
+    # from re-dispatching or double-enqueueing an already-accepted message.
+    idempotency_ttl_seconds = 600.0
+    idempotency_max_entries = 2000
+    recent_msg_acks: dict[tuple[str, str], tuple[float, ActionAckResponse]] = {}
+    in_flight_msg_locks: dict[tuple[str, str], asyncio.Lock] = {}
+
+    def _prune_msg_idempotency(now_mono: float) -> None:
+        expired = [k for k, (exp, _) in recent_msg_acks.items() if exp <= now_mono]
+        for k in expired:
+            recent_msg_acks.pop(k, None)
+        if len(recent_msg_acks) > idempotency_max_entries:
+            overflow = len(recent_msg_acks) - idempotency_max_entries
+            for k in list(recent_msg_acks.keys())[:overflow]:
+                recent_msg_acks.pop(k, None)
+        if len(in_flight_msg_locks) > 256:
+            stale_locks = [k for k, lk in in_flight_msg_locks.items() if not lk.locked()]
+            for k in stale_locks:
+                in_flight_msg_locks.pop(k, None)
+
     current_inbox_dir = resolve_transfer_inbox_dir(config)
     try:
         root_registry.register_root("transfer_inbox", current_inbox_dir, name="跨节点接收目录", readonly=False)
@@ -443,44 +463,62 @@ def create_agent_app(
         except InvalidSessionIdError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-        if payload.delivery_mode == "queue" and not payload.interrupt:
-            is_running = await engine_provider.is_session_running(clean_sid)
-            existing_queue = queue_manager.get_queue(clean_sid)
-            if is_running or existing_queue.items:
-                _, pos = await queue_manager.enqueue(
-                    clean_sid,
-                    content=payload.content,
-                    model=payload.model,
-                    mode=payload.mode,
-                    effort=payload.effort,
-                    execution_model=payload.execution_model,
-                )
-                return ActionAckResponse(
-                    ok=True,
-                    session_id=clean_sid,
-                    message=f"已加入待发队列 (第 {pos} 条)",
-                    queued=True,
-                    queue_position=pos,
-                )
+        async def _dispatch_once() -> ActionAckResponse:
+            if payload.delivery_mode == "queue" and not payload.interrupt:
+                is_running = await engine_provider.is_session_running(clean_sid)
+                existing_queue = queue_manager.get_queue(clean_sid)
+                if is_running or existing_queue.items:
+                    _, pos = await queue_manager.enqueue(
+                        clean_sid,
+                        content=payload.content,
+                        model=payload.model,
+                        mode=payload.mode,
+                        effort=payload.effort,
+                        execution_model=payload.execution_model,
+                    )
+                    return ActionAckResponse(
+                        ok=True,
+                        session_id=clean_sid,
+                        message=f"已加入待发队列 (第 {pos} 条)",
+                        queued=True,
+                        queue_position=pos,
+                    )
 
-        if payload.interrupt:
-            if await engine_provider.is_session_running(clean_sid):
-                await engine_provider.stop_session(clean_sid)
-                await asyncio.sleep(0.35)
-        elif payload.delivery_mode == "immediate":
-            if (
-                engine_provider.engine_type == "cli" or engine_provider.platform_name == "deck"
-            ) and engine_provider.is_managed_process_running(clean_sid):
-                await engine_provider.stop_session(clean_sid)
+            if payload.interrupt:
+                if await engine_provider.is_session_running(clean_sid):
+                    await engine_provider.stop_session(clean_sid)
+                    await asyncio.sleep(0.35)
+            elif payload.delivery_mode == "immediate":
+                if (
+                    engine_provider.engine_type == "cli" or engine_provider.platform_name == "deck"
+                ) and engine_provider.is_managed_process_running(clean_sid):
+                    await engine_provider.stop_session(clean_sid)
 
-        return await engine_provider.send_message(
-            clean_sid,
-            content=payload.content,
-            model=payload.model,
-            mode=payload.mode,
-            effort=payload.effort,
-            execution_model=payload.execution_model,
-        )
+            return await engine_provider.send_message(
+                clean_sid,
+                content=payload.content,
+                model=payload.model,
+                mode=payload.mode,
+                effort=payload.effort,
+                execution_model=payload.execution_model,
+            )
+
+        raw_cid = (payload.client_msg_id or "").strip()
+        if not raw_cid:
+            return await _dispatch_once()
+
+        idem_key = (clean_sid, raw_cid)
+        key_lock = in_flight_msg_locks.setdefault(idem_key, asyncio.Lock())
+        async with key_lock:
+            now_mono = time.monotonic()
+            _prune_msg_idempotency(now_mono)
+            cached = recent_msg_acks.get(idem_key)
+            if cached is not None and cached[0] > now_mono:
+                return cached[1]
+            ack = await _dispatch_once()
+            if ack.ok:
+                recent_msg_acks[idem_key] = (time.monotonic() + idempotency_ttl_seconds, ack)
+            return ack
 
     @app.post("/agent/sessions/{sid}/fork", response_model=ForkSessionResponse)
     async def fork_session(

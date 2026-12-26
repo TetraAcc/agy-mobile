@@ -1085,6 +1085,7 @@ class ApiClient {
     String? effort,
     String deliveryMode = 'queue',
     bool interrupt = false,
+    String? clientMsgId,
   }) async {
     return _exec(
       () => _dio.post<dynamic>(
@@ -1097,6 +1098,7 @@ class ApiClient {
           if (effort != null && effort.isNotEmpty && effort != 'default') 'effort': effort,
           'delivery_mode': deliveryMode,
           if (interrupt) 'interrupt': true,
+          if (clientMsgId != null && clientMsgId.isNotEmpty) 'client_msg_id': clientMsgId,
         },
       ),
       (data) {
