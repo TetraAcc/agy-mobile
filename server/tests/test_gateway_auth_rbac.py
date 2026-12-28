@@ -554,3 +554,26 @@ def test_admin_node_pairing_and_one_time_pair_code_flow(tmp_path: Path) -> None:
         )
         assert redeem_again.status_code == 401
     db.close()
+
+
+def test_gateway_bans_legacy_token_query_urls(tmp_path: Path) -> None:
+    web_dir = tmp_path / "web"
+    web_dir.mkdir()
+    (web_dir / "index.html").write_text("<html><body>ok</body></html>", encoding="utf-8")
+
+    cfg = GatewayConfig(
+        signing_secret="test-secret-012345678901234567890123456789",
+        internal_secret="internal-secret-01234567890123456789",
+        web_dir=str(web_dir),
+        nodes={},
+    )
+    db = HubDatabase(tmp_path / "hub_legacy_token.db")
+    app = create_gateway_app(cfg, db=db, enable_monitor=False)
+    with TestClient(app) as client:
+        assert client.get("/").status_code == 200
+        for bad_path in ("/?token=legacy_demo", "/?TOKEN=legacy_demo", "/chat?token=1"):
+            resp = client.get(bad_path)
+            assert resp.status_code == 403
+            assert "disabled" in resp.json()["detail"].lower()
+            assert "no-store" in resp.headers.get("cache-control", "")
+    db.close()

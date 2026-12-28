@@ -1417,6 +1417,13 @@ def create_gateway_app(
             if full_path.startswith("api/") or full_path == "api" or full_path.startswith("ws/") or full_path == "ws":
                 return JSONResponse(status_code=404, content={"detail": "Not found"})
 
+            if any(k.lower() == "token" for k in request.query_params.keys()):
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Legacy token query links are disabled."},
+                    headers={"Cache-Control": _NO_CACHE_CONTROL},
+                )
+
             rel = full_path.lstrip("/")
             is_versioned_font = False
             if not rel:
