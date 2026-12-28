@@ -30,6 +30,7 @@ class _QueuedBannerRequest {
   final TaskCompletionNotice notice;
   final String statusLabel;
   final String actionLabel;
+  final String dismissAllTooltip;
   final VoidCallback onJump;
   final Duration duration;
   final ThemeData theme;
@@ -38,6 +39,7 @@ class _QueuedBannerRequest {
     required this.notice,
     required this.statusLabel,
     required this.actionLabel,
+    required this.dismissAllTooltip,
     required this.onJump,
     required this.duration,
     required this.theme,
@@ -60,6 +62,7 @@ class TaskCompletionBanner {
     required TaskCompletionNotice notice,
     required String statusLabel,
     required String actionLabel,
+    String dismissAllTooltip = '关闭全部',
     required VoidCallback onJump,
     Duration duration = const Duration(seconds: 6),
   }) {
@@ -72,6 +75,7 @@ class TaskCompletionBanner {
       notice: notice,
       statusLabel: statusLabel,
       actionLabel: actionLabel,
+      dismissAllTooltip: dismissAllTooltip,
       onJump: onJump,
       duration: duration,
       theme: Theme.of(context),
@@ -98,6 +102,7 @@ class TaskCompletionBanner {
         notice: req.notice,
         statusLabel: req.statusLabel,
         actionLabel: req.actionLabel,
+        dismissAllTooltip: req.dismissAllTooltip,
         onJump: req.onJump,
         duration: req.duration,
         theme: req.theme,
@@ -132,6 +137,11 @@ class TaskCompletionBanner {
     overlay.insert(entry);
   }
 
+  static void clearQueue() {
+    _queue.clear();
+    _activeHandle?.updatePendingCount(0);
+  }
+
   static void dismissAll() {
     _queue.clear();
     final prev = _activeEntry;
@@ -154,6 +164,7 @@ class _TaskCompletionBannerWidget extends StatefulWidget {
   final TaskCompletionNotice notice;
   final String statusLabel;
   final String actionLabel;
+  final String dismissAllTooltip;
   final VoidCallback onJump;
   final Duration duration;
   final ThemeData theme;
@@ -165,6 +176,7 @@ class _TaskCompletionBannerWidget extends StatefulWidget {
     required this.notice,
     required this.statusLabel,
     required this.actionLabel,
+    required this.dismissAllTooltip,
     required this.onJump,
     required this.duration,
     required this.theme,
@@ -544,6 +556,38 @@ class _TaskCompletionBannerWidgetState
                                                     ),
                                                   ),
                                                   const SizedBox(width: 2),
+                                                  if (_pendingCount > 0)
+                                                    IconButton(
+                                                      key: const ValueKey(
+                                                        'task_completion_banner_dismiss_all_btn',
+                                                      ),
+                                                      tooltip: widget
+                                                          .dismissAllTooltip,
+                                                      visualDensity:
+                                                          VisualDensity.compact,
+                                                      padding: EdgeInsets.zero,
+                                                      constraints:
+                                                          const BoxConstraints(
+                                                        minWidth: 26,
+                                                        minHeight: 26,
+                                                      ),
+                                                      icon: Icon(
+                                                        Icons.clear_all_rounded,
+                                                        size: 17,
+                                                        color: isDark
+                                                            ? AppColors
+                                                                .darkTextTertiary
+                                                            : AppColors
+                                                                .lightTextTertiary,
+                                                      ),
+                                                      onPressed: () {
+                                                        HapticFeedback
+                                                            .lightImpact();
+                                                        TaskCompletionBanner
+                                                            .clearQueue();
+                                                        _animateOut();
+                                                      },
+                                                    ),
                                                   IconButton(
                                                     key: const ValueKey(
                                                       'task_completion_banner_close_btn',

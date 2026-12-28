@@ -4611,6 +4611,78 @@ $a + b = c$
     expect(find.byKey(const ValueKey('task_completion_banner_queue_badge')), findsNothing);
   });
 
+  testWidgets('TaskCompletionBanner 队列堆积时支持一键关闭所有', (tester) async {
+    addTearDown(TaskCompletionBanner.dismissAll);
+    late BuildContext capturedCtx;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) {
+              capturedCtx = ctx;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      ),
+    );
+
+    TaskCompletionBanner.show(
+      capturedCtx,
+      notice: const TaskCompletionNotice(
+        nodeId: 'win',
+        nodeName: 'Windows PC',
+        sessionId: 's1',
+        sessionTitle: '后台任务一',
+      ),
+      statusLabel: '任务已完成',
+      actionLabel: '查看',
+      onJump: () {},
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('task_completion_banner_card')), findsOneWidget);
+    expect(find.byKey(const ValueKey('task_completion_banner_dismiss_all_btn')), findsNothing);
+
+    TaskCompletionBanner.show(
+      capturedCtx,
+      notice: const TaskCompletionNotice(
+        nodeId: 'deck',
+        nodeName: 'Steam Deck',
+        sessionId: 's2',
+        sessionTitle: '后台任务二',
+      ),
+      statusLabel: '任务已完成',
+      actionLabel: '查看',
+      onJump: () {},
+    );
+    TaskCompletionBanner.show(
+      capturedCtx,
+      notice: const TaskCompletionNotice(
+        nodeId: 'lab',
+        nodeName: 'Lab PC',
+        sessionId: 's3',
+        sessionTitle: '后台任务三',
+      ),
+      statusLabel: '任务已完成',
+      actionLabel: '查看',
+      onJump: () {},
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('+2'), findsOneWidget);
+    expect(find.byKey(const ValueKey('task_completion_banner_dismiss_all_btn')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('task_completion_banner_dismiss_all_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('task_completion_banner_card')), findsNothing);
+    expect(find.byKey(const ValueKey('task_completion_banner_queue_badge')), findsNothing);
+    expect(find.byKey(const ValueKey('task_completion_banner_dismiss_all_btn')), findsNothing);
+  });
+
   testWidgets('SettingsView 连接与通知展示应用内横幅开关与预览按钮（普通成员可见）', (tester) async {
     addTearDown(TaskCompletionBanner.dismissAll);
     const member = UserProfile(
