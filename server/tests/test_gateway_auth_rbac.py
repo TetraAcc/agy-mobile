@@ -444,9 +444,16 @@ def test_private_repo_apk_signed_redirect(tmp_path: Path, monkeypatch) -> None:
         default_node="deck",
     )
 
+    cdn_calls = 0
+
     def _gh_handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers.get("authorization") == "Bearer ghp_priv_tok"
+        nonlocal cdn_calls
         url = str(request.url)
+        if url == "https://release-assets.githubusercontent.com/signed-apk?sig=xyz":
+            cdn_calls += 1
+            assert "authorization" not in request.headers
+            return httpx.Response(200, content=b"APK_BINARY_PAYLOAD_12345")
+        assert request.headers.get("authorization") == "Bearer ghp_priv_tok"
         if "/releases/latest" in url:
             return httpx.Response(
                 200,
@@ -487,11 +494,20 @@ def test_private_repo_apk_signed_redirect(tmp_path: Path, monkeypatch) -> None:
         exp_val = int(apk_url.split("exp=")[1].split("&")[0])
         assert exp_val - int(time.time()) >= 36000
 
-        # Valid signed URL redirects to GitHub presigned asset URL without requiring JWT
+        # Valid signed URL proxies & caches binary without requiring JWT or leaking Authorization to CDN
         rel_path = apk_url.replace("https://agy.tetraacc.me", "")
-        dl = client.get(rel_path, follow_redirects=False)
-        assert dl.status_code == 302
-        assert dl.headers["location"] == "https://release-assets.githubusercontent.com/signed-apk?sig=xyz"
+        dl1 = client.get(rel_path, follow_redirects=False)
+        assert dl1.status_code == 200
+        assert dl1.content == b"APK_BINARY_PAYLOAD_12345"
+        assert dl1.headers.get("x-release-cache") == "MISS"
+        assert "tetrasync-v2.5.3-b5038.apk" in dl1.headers.get("content-disposition", "")
+        assert cdn_calls == 1
+
+        dl2 = client.get(rel_path, follow_redirects=False)
+        assert dl2.status_code == 200
+        assert dl2.content == b"APK_BINARY_PAYLOAD_12345"
+        assert dl2.headers.get("x-release-cache") == "HIT"
+        assert cdn_calls == 1
 
         # Tampered signature rejected
         bad = client.get(rel_path + "0", follow_redirects=False)

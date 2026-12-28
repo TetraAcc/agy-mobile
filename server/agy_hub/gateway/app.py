@@ -219,9 +219,23 @@ def create_gateway_app(
     async def health() -> dict[str, Any]:
         return {"status": "healthy", "service": "gateway", "version": __version__}
 
-    _release_cache: dict[str, Any] = {"ts": 0.0, "data": None, "apk_asset_id": 0, "windows_asset_id": 0}
+    _release_cache: dict[str, Any] = {
+        "ts": 0.0,
+        "data": None,
+        "apk_asset_id": 0,
+        "windows_asset_id": 0,
+        "apk_direct_url": "",
+        "windows_direct_url": "",
+    }
     _release_cache_ttl = 600.0
     _apk_sig_ttl_seconds = 43200
+    _cache_base = (
+        Path(config.db_path).resolve().parent
+        if hub_db.db_path == ":memory:"
+        else Path(hub_db.db_path).resolve().parent
+    )
+    release_cache_dir = _cache_base / "release_cache"
+    _asset_download_locks: dict[tuple[str, int], asyncio.Lock] = {}
 
     def _sign_asset_download(kind: str, asset_id: int, exp: int) -> str:
         msg = f"{kind}:{asset_id}:{exp}".encode("utf-8")
@@ -249,13 +263,14 @@ def create_gateway_app(
         windows_asset_id: int,
         gh_token: str,
     ) -> AppReleaseResponse:
+        del gh_token
         updates: dict[str, Any] = {}
         base = _resolve_external_base_url(request)
-        if gh_token and apk_asset_id > 0:
+        if apk_asset_id > 0:
             exp = int(time.time()) + _apk_sig_ttl_seconds
             sig = _sign_asset_download("apk", apk_asset_id, exp)
             updates["apk_url"] = f"{base}/api/v2/app/latest/apk?asset_id={apk_asset_id}&exp={exp}&sig={sig}"
-        if gh_token and windows_asset_id > 0:
+        if windows_asset_id > 0:
             exp = int(time.time()) + _apk_sig_ttl_seconds
             sig = _sign_asset_download("win", windows_asset_id, exp)
             updates["windows_url"] = f"{base}/api/v2/app/latest/windows?asset_id={windows_asset_id}&exp={exp}&sig={sig}"
@@ -407,6 +422,8 @@ def create_gateway_app(
             _release_cache["data"] = release_info
             _release_cache["apk_asset_id"] = apk_asset_id
             _release_cache["windows_asset_id"] = windows_asset_id
+            _release_cache["apk_direct_url"] = apk_url
+            _release_cache["windows_direct_url"] = windows_url
             return _decorate_release_for_request(request, release_info, apk_asset_id, windows_asset_id, gh_token)
         except Exception as exc:
             if isinstance(cached_data, AppReleaseResponse):
@@ -420,42 +437,133 @@ def create_gateway_app(
                 error=str(exc),
             )
 
-    async def _redirect_github_asset(kind: str, asset_id: int, exp: int, sig: str) -> Response:
+    def _resolve_cached_asset_meta(kind: str, asset_id: int) -> tuple[str, str]:
+        media_type = "application/vnd.android.package-archive" if kind == "apk" else "application/zip"
+        default_ext = "apk" if kind == "apk" else "zip"
+        filename = f"release-{kind}-{asset_id}.{default_ext}"
+        cached_data = _release_cache.get("data")
+        if isinstance(cached_data, AppReleaseResponse):
+            if kind == "apk" and int(_release_cache.get("apk_asset_id") or 0) == asset_id and cached_data.apk_name:
+                filename = Path(cached_data.apk_name).name
+            elif kind == "win" and int(_release_cache.get("windows_asset_id") or 0) == asset_id and cached_data.windows_name:
+                filename = Path(cached_data.windows_name).name
+        return filename, media_type
+
+    async def _serve_cached_github_asset(kind: str, asset_id: int, exp: int, sig: str) -> Response:
         if int(time.time()) > exp:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Download link expired")
         if not _verify_asset_download(kind, asset_id, exp, sig):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid download signature")
-        gh_token = (os.environ.get("AGY_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
-        if not gh_token:
-            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="GitHub token not configured")
 
-        repo = (config.github_repo or "TetraAcc/TetraSync").strip().strip("/")
-        asset_api_url = f"https://api.github.com/repos/{repo}/releases/assets/{asset_id}"
-        headers = {
-            "Accept": "application/octet-stream",
-            "Authorization": f"Bearer {gh_token}",
-            "User-Agent": f"agy-remote-gateway/{__version__}",
-        }
-        try:
-            if release_http_client is not None:
-                resp = await release_http_client.get(
-                    asset_api_url,
-                    headers=headers,
-                    follow_redirects=False,
-                    timeout=10.0,
+        filename, media_type = _resolve_cached_asset_meta(kind, asset_id)
+        cache_file = release_cache_dir / f"{kind}_{asset_id}.bin"
+        if cache_file.is_file() and cache_file.stat().st_size > 0:
+            return FileResponse(
+                cache_file,
+                media_type=media_type,
+                filename=filename,
+                headers={"Cache-Control": "private, max-age=3600", "X-Release-Cache": "HIT"},
+            )
+
+        lock_key = (kind, asset_id)
+        lock = _asset_download_locks.setdefault(lock_key, asyncio.Lock())
+        async with lock:
+            if cache_file.is_file() and cache_file.stat().st_size > 0:
+                return FileResponse(
+                    cache_file,
+                    media_type=media_type,
+                    filename=filename,
+                    headers={"Cache-Control": "private, max-age=3600", "X-Release-Cache": "HIT"},
                 )
-            else:
-                async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as gh_client:
-                    resp = await gh_client.get(asset_api_url, headers=headers)
-        except Exception as exc:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"GitHub asset request failed: {exc}")
 
-        location = str(resp.headers.get("location") or "").strip()
-        if resp.status_code in (301, 302, 303, 307, 308) and location:
-            return RedirectResponse(url=location, status_code=status.HTTP_302_FOUND)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Unexpected GitHub asset response: HTTP {resp.status_code}",
+            gh_token = (os.environ.get("AGY_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+            repo = (config.github_repo or "TetraAcc/TetraSync").strip().strip("/")
+            asset_api_url = f"https://api.github.com/repos/{repo}/releases/assets/{asset_id}"
+            ua = f"agy-remote-gateway/{__version__}"
+            stream_timeout = httpx.Timeout(connect=15.0, read=120.0, write=60.0, pool=10.0)
+
+            release_cache_dir.mkdir(parents=True, exist_ok=True)
+            tmp_path = release_cache_dir / f".{kind}_{asset_id}.{secrets.token_hex(6)}.tmp"
+            try:
+                async def _fetch_with(dl_client: httpx.AsyncClient) -> None:
+                    stream_url = ""
+                    stream_headers: dict[str, str] = {"User-Agent": ua}
+                    if gh_token:
+                        init_resp = await dl_client.get(
+                            asset_api_url,
+                            headers={
+                                "Accept": "application/octet-stream",
+                                "Authorization": f"Bearer {gh_token}",
+                                "User-Agent": ua,
+                            },
+                            follow_redirects=False,
+                            timeout=15.0,
+                        )
+                        location = str(init_resp.headers.get("location") or "").strip()
+                        if init_resp.status_code in (301, 302, 303, 307, 308) and location:
+                            # Never forward Authorization header to presigned CDN URLs
+                            stream_url = location
+                        elif init_resp.status_code == 200:
+                            with open(tmp_path, "wb") as f:
+                                f.write(init_resp.content)
+                            return
+                        else:
+                            raise HTTPException(
+                                status_code=status.HTTP_502_BAD_GATEWAY,
+                                detail=f"Unexpected GitHub asset response: HTTP {init_resp.status_code}",
+                            )
+                    else:
+                        direct_key = "apk_direct_url" if kind == "apk" else "windows_direct_url"
+                        cached_id_key = "apk_asset_id" if kind == "apk" else "windows_asset_id"
+                        cached_direct = str(_release_cache.get(direct_key) or "").strip()
+                        if int(_release_cache.get(cached_id_key) or 0) == asset_id and cached_direct:
+                            stream_url = cached_direct
+                        else:
+                            stream_url = asset_api_url
+                            stream_headers["Accept"] = "application/octet-stream"
+
+                    async with dl_client.stream(
+                        "GET",
+                        stream_url,
+                        headers=stream_headers,
+                        follow_redirects=True,
+                        timeout=stream_timeout,
+                    ) as s_resp:
+                        s_resp.raise_for_status()
+                        with open(tmp_path, "wb") as f:
+                            async for chunk in s_resp.aiter_bytes(chunk_size=131072):
+                                if chunk:
+                                    f.write(chunk)
+
+                if release_http_client is not None:
+                    await _fetch_with(release_http_client)
+                else:
+                    async with httpx.AsyncClient(timeout=stream_timeout, follow_redirects=True) as dl_client:
+                        await _fetch_with(dl_client)
+
+                if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
+                    raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Empty release asset downloaded")
+
+                os.replace(tmp_path, cache_file)
+                resolved_keep = cache_file.resolve()
+                for stale in release_cache_dir.glob(f"{kind}_*.bin"):
+                    try:
+                        if stale.resolve() != resolved_keep:
+                            stale.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            except HTTPException:
+                tmp_path.unlink(missing_ok=True)
+                raise
+            except Exception as exc:
+                tmp_path.unlink(missing_ok=True)
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"GitHub asset request failed: {exc}")
+
+        return FileResponse(
+            cache_file,
+            media_type=media_type,
+            filename=filename,
+            headers={"Cache-Control": "private, max-age=3600", "X-Release-Cache": "MISS"},
         )
 
     @app.get("/api/v2/app/latest/apk")
@@ -464,7 +572,7 @@ def create_gateway_app(
         exp: int = Query(..., gt=0),
         sig: str = Query(..., min_length=16),
     ) -> Response:
-        return await _redirect_github_asset("apk", asset_id, exp, sig)
+        return await _serve_cached_github_asset("apk", asset_id, exp, sig)
 
     @app.get("/api/v2/app/latest/windows")
     async def download_latest_app_windows(
@@ -472,7 +580,7 @@ def create_gateway_app(
         exp: int = Query(..., gt=0),
         sig: str = Query(..., min_length=16),
     ) -> Response:
-        return await _redirect_github_asset("win", asset_id, exp, sig)
+        return await _serve_cached_github_asset("win", asset_id, exp, sig)
 
     @app.get("/api/v2/auth/bootstrap/status", response_model=BootstrapStatusResponse)
     async def bootstrap_status() -> BootstrapStatusResponse:
