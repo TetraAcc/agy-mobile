@@ -249,6 +249,10 @@ class AuthController extends Notifier<AuthState> {
         deviceInfo: kIsWeb ? 'flutter-web' : 'flutter-native',
       );
       await _cacheUserProfile(res.user);
+      unawaited(ServerConfig.recordGateway(
+        rawUrl: state.serverConfig.effectivePrimaryUrl,
+        username: res.user.username,
+      ));
       state = state.copyWith(
         status: AuthStatus.authenticated,
         user: res.user,
@@ -290,6 +294,10 @@ class AuthController extends Notifier<AuthState> {
         deviceInfo: kIsWeb ? 'flutter-web' : 'flutter-native',
       );
       await _cacheUserProfile(res.user);
+      unawaited(ServerConfig.recordGateway(
+        rawUrl: state.serverConfig.effectivePrimaryUrl,
+        username: res.user.username,
+      ));
       state = state.copyWith(
         status: AuthStatus.authenticated,
         user: res.user,

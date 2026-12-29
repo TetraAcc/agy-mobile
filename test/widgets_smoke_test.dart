@@ -88,6 +88,56 @@ void main() {
     expect(find.text('请输入账号和密码'), findsOneWidget);
   });
 
+  testWidgets('LoginScreen 展示已记忆网关并支持一键切换与删除', (tester) async {
+    await ServerConfig.recordGateway(rawUrl: 'https://gw1.example.com', username: 'alice');
+    await ServerConfig.recordGateway(rawUrl: 'http://10.0.0.2:8768', username: 'bob');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authControllerProvider.overrideWith(_TestAuthController.new),
+        ],
+        child: const MaterialApp(home: LoginScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('login_saved_gateways_wrap')), findsOneWidget);
+    final gw1Chip = find.byKey(const ValueKey('login_gateway_chip_https://gw1.example.com'));
+    final gw2Chip = find.byKey(const ValueKey('login_gateway_chip_http://10.0.0.2:8768'));
+    expect(gw1Chip, findsOneWidget);
+    expect(gw2Chip, findsOneWidget);
+
+    await tester.tap(gw1Chip);
+    await tester.pump();
+    expect(find.text('https://gw1.example.com'), findsOneWidget);
+    expect(find.text('alice'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('login_gateway_remove_http://10.0.0.2:8768')));
+    await tester.pumpAndSettle();
+    expect(gw2Chip, findsNothing);
+    expect(gw1Chip, findsOneWidget);
+  });
+
+  testWidgets('LoginScreen 在 Windows 桌面端展示自定义窗口控制按钮', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authControllerProvider.overrideWith(_TestAuthController.new),
+        ],
+        child: const MaterialApp(
+          home: LoginScreen(forceDesktopTitleBar: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('login_desktop_titlebar')), findsOneWidget);
+    expect(find.byKey(const ValueKey('login_win_minimize_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('login_win_maximize_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('login_win_close_btn')), findsOneWidget);
+  });
+
   testWidgets('MarkdownMessageBody 无打字机直接渲染正文与代码块且保留主题字体链', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

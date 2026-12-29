@@ -3,15 +3,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/responsive_layout.dart';
+import '../../core/config/server_config.dart';
 import '../../core/l10n/error_l10n.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/l10n/locale_provider.dart';
+import '../../core/platform/desktop_window_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../onboarding/onboarding_wizard_dialog.dart';
 import 'auth_controller.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key});
+  @visibleForTesting
+  final bool? forceDesktopTitleBar;
+
+  const LoginScreen({super.key, this.forceDesktopTitleBar});
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
@@ -24,13 +29,42 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _obscurePassword = true;
   bool _showServerField = !kIsWeb;
   bool _needsBootstrap = false;
+  List<SavedGatewayEntry> _savedGateways = const [];
 
   @override
   void initState() {
     super.initState();
     _serverUrlController.text = ref.read(authControllerProvider).serverConfig.baseUrl;
+    _serverUrlController.addListener(_onServerUrlEdited);
+    Future.microtask(_loadSavedGateways);
     if (!WidgetsBinding.instance.runtimeType.toString().contains('TestWidgetsFlutterBinding')) {
       Future.microtask(_checkBootstrapStatus);
+    }
+  }
+
+  void _onServerUrlEdited() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _loadSavedGateways() async {
+    final items = await ServerConfig.loadSavedGateways();
+    if (mounted) {
+      setState(() => _savedGateways = items);
+    }
+  }
+
+  void _selectSavedGateway(SavedGatewayEntry entry) {
+    _serverUrlController.text = entry.url;
+    if (entry.lastUsername.isNotEmpty) {
+      _usernameController.text = entry.lastUsername;
+    }
+    setState(() {});
+  }
+
+  Future<void> _removeSavedGateway(SavedGatewayEntry entry) async {
+    final next = await ServerConfig.removeSavedGateway(entry.url);
+    if (mounted) {
+      setState(() => _savedGateways = next);
     }
   }
 
@@ -49,6 +83,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   @override
   void dispose() {
+    _serverUrlController.removeListener(_onServerUrlEdited);
     _usernameController.dispose();
     _passwordController.dispose();
     _serverUrlController.dispose();
@@ -280,6 +315,84 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         icon: Icons.link_rounded,
                       ),
                     ),
+                    if (_savedGateways.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        key: const ValueKey('login_saved_gateways_wrap'),
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: _savedGateways.map((entry) {
+                          final currentTrim = _serverUrlController.text
+                              .trim()
+                              .replaceFirst(RegExp(r'/+$'), '');
+                          final selected = currentTrim == entry.url;
+                          final label = entry.lastUsername.isNotEmpty
+                              ? '${entry.displayLabel} · ${entry.lastUsername}'
+                              : entry.displayLabel;
+                          return Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              key: ValueKey('login_gateway_chip_${entry.url}'),
+                              borderRadius: BorderRadius.circular(999),
+                              onTap: () => _selectSavedGateway(entry),
+                              child: Container(
+                                padding: const EdgeInsets.fromLTRB(9, 4, 4, 4),
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? accentPrimary.withValues(alpha: isDark ? 0.16 : 0.11)
+                                      : bgColor.withValues(alpha: isDark ? 0.6 : 0.8),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: selected
+                                        ? accentPrimary.withValues(alpha: isDark ? 0.62 : 0.48)
+                                        : borderColor,
+                                    width: 0.9,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      selected ? Icons.check_circle_rounded : Icons.dns_outlined,
+                                      size: 12.5,
+                                      color: selected ? accentPrimary : mutedColor,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(maxWidth: 240),
+                                      child: Text(
+                                        label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                                          color: selected ? accentPrimary : textColor,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    InkWell(
+                                      key: ValueKey('login_gateway_remove_${entry.url}'),
+                                      borderRadius: BorderRadius.circular(999),
+                                      onTap: () => _removeSavedGateway(entry),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(2),
+                                        child: Icon(
+                                          Icons.close_rounded,
+                                          size: 12.5,
+                                          color: mutedColor,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(growable: false),
+                      ),
+                    ],
                     const SizedBox(height: 14),
                   ],
 
@@ -309,6 +422,102 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                           ),
                   ),
+      ],
+    );
+
+    final showDesktopTitleBar =
+        widget.forceDesktopTitleBar ?? DesktopWindowService.isWindowsDesktop;
+
+    final actionButtons = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          key: const ValueKey('login_onboarding_btn'),
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => showOnboardingWizardDialog(
+            context,
+            allowAdminBootstrap: _needsBootstrap,
+            onBootstrapAdmin: _needsBootstrap
+                ? ({
+                    required String username,
+                    required String password,
+                    String displayName = '',
+                  }) =>
+                      ref.read(authControllerProvider.notifier).bootstrapInitialAdmin(
+                            username: username,
+                            password: password,
+                            displayName: displayName,
+                          )
+                : null,
+          ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: cardFill,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: borderColor),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.help_outline_rounded, size: 15, color: mutedColor),
+                const SizedBox(width: 5),
+                Text(
+                  l10n.onboardingEntryLabel,
+                  style: TextStyle(fontSize: 12, color: textColor),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        PopupMenuButton<AppLanguageOption>(
+          key: const ValueKey('login_language_btn'),
+          tooltip: l10n.loginSwitchLanguage,
+          onSelected: (opt) => ref.read(localeProvider.notifier).setLanguage(opt),
+          itemBuilder: (_) => [
+            PopupMenuItem(
+              value: AppLanguageOption.system,
+              child: Text(l10n.langFollowSystem),
+            ),
+            PopupMenuItem(
+              value: AppLanguageOption.zh,
+              child: Text(l10n.langZh),
+            ),
+            PopupMenuItem(
+              value: AppLanguageOption.ja,
+              child: Text(l10n.langJa),
+            ),
+            PopupMenuItem(
+              value: AppLanguageOption.en,
+              child: Text(l10n.langEn),
+            ),
+          ],
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: cardFill,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: borderColor),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.translate_rounded, size: 15, color: mutedColor),
+                const SizedBox(width: 6),
+                Text(
+                  switch (appLang) {
+                    AppLanguageOption.zh => l10n.langZh,
+                    AppLanguageOption.ja => l10n.langJa,
+                    AppLanguageOption.en => l10n.langEn,
+                    AppLanguageOption.system => l10n.langFollowSystem,
+                  },
+                  style: TextStyle(fontSize: 12, color: textColor),
+                ),
+              ],
+            ),
+          ),
+        ),
       ],
     );
 
@@ -344,7 +553,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               children: [
                 Center(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+                    padding: EdgeInsets.fromLTRB(24, showDesktopTitleBar ? 56 : 32, 24, 32),
                     child: ConstrainedBox(
                       constraints: BoxConstraints(maxWidth: useDesktopCard ? 420 : 380),
                       child: useDesktopCard
@@ -373,106 +582,133 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ),
                   ),
                 ),
-                Positioned(
-                  top: 12,
-                  right: 16,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      InkWell(
-                        key: const ValueKey('login_onboarding_btn'),
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: () => showOnboardingWizardDialog(
-                          context,
-                          allowAdminBootstrap: _needsBootstrap,
-                          onBootstrapAdmin: _needsBootstrap
-                              ? ({
-                                  required String username,
-                                  required String password,
-                                  String displayName = '',
-                                }) =>
-                                    ref.read(authControllerProvider.notifier).bootstrapInitialAdmin(
-                                          username: username,
-                                          password: password,
-                                          displayName: displayName,
-                                        )
-                              : null,
-                        ),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: cardFill,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: borderColor),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.help_outline_rounded, size: 15, color: mutedColor),
-                              const SizedBox(width: 5),
-                              Text(
-                                l10n.onboardingEntryLabel,
-                                style: TextStyle(fontSize: 12, color: textColor),
-                              ),
-                            ],
+                if (showDesktopTitleBar)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: 42,
+                    child: Row(
+                      key: const ValueKey('login_desktop_titlebar'),
+                      children: [
+                        Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onPanStart: (_) => DesktopWindowService.instance.startWindowDrag(),
+                            onDoubleTap: () => DesktopWindowService.instance.toggleMaximizeWindow(),
+                            child: const SizedBox.expand(),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      PopupMenuButton<AppLanguageOption>(
-                        key: const ValueKey('login_language_btn'),
-                        tooltip: l10n.loginSwitchLanguage,
-                        onSelected: (opt) => ref.read(localeProvider.notifier).setLanguage(opt),
-                        itemBuilder: (_) => [
-                          PopupMenuItem(
-                            value: AppLanguageOption.system,
-                            child: Text(l10n.langFollowSystem),
-                          ),
-                          PopupMenuItem(
-                            value: AppLanguageOption.zh,
-                            child: Text(l10n.langZh),
-                          ),
-                          PopupMenuItem(
-                            value: AppLanguageOption.ja,
-                            child: Text(l10n.langJa),
-                          ),
-                          PopupMenuItem(
-                            value: AppLanguageOption.en,
-                            child: Text(l10n.langEn),
-                          ),
-                        ],
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: cardFill,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: borderColor),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.translate_rounded, size: 15, color: mutedColor),
-                              const SizedBox(width: 6),
-                              Text(
-                                switch (appLang) {
-                                  AppLanguageOption.zh => l10n.langZh,
-                                  AppLanguageOption.ja => l10n.langJa,
-                                  AppLanguageOption.en => l10n.langEn,
-                                  AppLanguageOption.system => l10n.langFollowSystem,
-                                },
-                                style: TextStyle(fontSize: 12, color: textColor),
-                              ),
-                            ],
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: actionButtons,
+                        ),
+                        Container(
+                          width: 1,
+                          height: 18,
+                          margin: const EdgeInsets.symmetric(horizontal: 4),
+                          color: borderColor,
+                        ),
+                        _LoginCaptionButton(
+                          key: const ValueKey('login_win_minimize_btn'),
+                          tooltip: l10n.hubWinMinimizeTip,
+                          icon: Icons.remove_rounded,
+                          iconColor: mutedColor,
+                          isDark: isDark,
+                          onTap: () => DesktopWindowService.instance.minimizeWindow(),
+                        ),
+                        ValueListenableBuilder<bool>(
+                          valueListenable: DesktopWindowService.instance.maximizedNotifier,
+                          builder: (_, maximized, __) => _LoginCaptionButton(
+                            key: const ValueKey('login_win_maximize_btn'),
+                            tooltip: maximized ? l10n.hubWinRestoreTip : l10n.hubWinMaximizeTip,
+                            icon: maximized
+                                ? Icons.filter_none_rounded
+                                : Icons.crop_square_rounded,
+                            iconSize: maximized ? 13 : 15,
+                            iconColor: mutedColor,
+                            isDark: isDark,
+                            onTap: () => DesktopWindowService.instance.toggleMaximizeWindow(),
                           ),
                         ),
-                      ),
-                    ],
+                        _LoginCaptionButton(
+                          key: const ValueKey('login_win_close_btn'),
+                          tooltip: l10n.hubWinCloseTip,
+                          icon: Icons.close_rounded,
+                          iconColor: mutedColor,
+                          isDark: isDark,
+                          isClose: true,
+                          onTap: () => DesktopWindowService.instance.closeWindow(),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Positioned(
+                    top: 12,
+                    right: 16,
+                    child: actionButtons,
                   ),
-                ),
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _LoginCaptionButton extends StatefulWidget {
+  final String tooltip;
+  final IconData icon;
+  final double iconSize;
+  final Color iconColor;
+  final bool isDark;
+  final bool isClose;
+  final VoidCallback onTap;
+
+  const _LoginCaptionButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    this.iconSize = 16,
+    required this.iconColor,
+    required this.isDark,
+    this.isClose = false,
+    required this.onTap,
+  });
+
+  @override
+  State<_LoginCaptionButton> createState() => _LoginCaptionButtonState();
+}
+
+class _LoginCaptionButtonState extends State<_LoginCaptionButton> {
+  bool _hovering = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final hoverBg = widget.isClose
+        ? const Color(0xFFE81123)
+        : (widget.isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.black.withValues(alpha: 0.06));
+    final fg = (_hovering && widget.isClose) ? Colors.white : widget.iconColor;
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovering = true),
+        onExit: (_) => setState(() => _hovering = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            width: 44,
+            height: 42,
+            color: _hovering ? hoverBg : Colors.transparent,
+            alignment: Alignment.center,
+            child: Icon(widget.icon, size: widget.iconSize, color: fg),
+          ),
+        ),
       ),
     );
   }

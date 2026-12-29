@@ -1,10 +1,52 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class SavedGatewayEntry {
+  final String url;
+  final String lastUsername;
+  final int lastUsedMs;
+
+  const SavedGatewayEntry({
+    required this.url,
+    this.lastUsername = '',
+    required this.lastUsedMs,
+  });
+
+  String get displayLabel {
+    var out = url.trim();
+    if (out.startsWith('https://')) {
+      out = out.substring(8);
+    } else if (out.startsWith('http://')) {
+      out = out.substring(7);
+    }
+    return out.replaceFirst(RegExp(r'/+$'), '');
+  }
+
+  Map<String, dynamic> toJson() => {
+        'url': url,
+        'last_username': lastUsername,
+        'last_used_ms': lastUsedMs,
+      };
+
+  factory SavedGatewayEntry.fromJson(Map<String, dynamic> json) {
+    return SavedGatewayEntry(
+      url: (json['url'] ?? '').toString().trim(),
+      lastUsername: (json['last_username'] ?? '').toString().trim(),
+      lastUsedMs: (json['last_used_ms'] is int)
+          ? json['last_used_ms'] as int
+          : int.tryParse((json['last_used_ms'] ?? '0').toString()) ?? 0,
+    );
+  }
+}
 
 class ServerConfig {
   static const String _prefKey = 'v2_server_base_url';
   static const String _directPrefKey = 'v2_server_direct_url';
   static const String _fastActivePrefKey = 'v2_server_fast_active_url';
+  static const String _savedGatewaysPrefKey = 'v2_saved_gateways_v1';
+  static const int _maxSavedGateways = 8;
   static const String defaultNativeUrl = 'http://127.0.0.1:8768';
   static const String _envDefaultGatewayUrl =
       String.fromEnvironment('DEFAULT_GATEWAY_URL');
@@ -150,5 +192,69 @@ class ServerConfig {
     } else {
       await prefs.setString(_fastActivePrefKey, normalizeBaseUrl(url));
     }
+  }
+
+  static Future<List<SavedGatewayEntry>> loadSavedGateways() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_savedGatewaysPrefKey);
+    if (raw == null || raw.trim().isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      final entries = <SavedGatewayEntry>[];
+      final seen = <String>{};
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final parsed = SavedGatewayEntry.fromJson(Map<String, dynamic>.from(item));
+        final normUrl = _normalizeUrlOrNull(parsed.url);
+        if (normUrl == null || !seen.add(normUrl)) continue;
+        entries.add(SavedGatewayEntry(
+          url: normUrl,
+          lastUsername: parsed.lastUsername,
+          lastUsedMs: parsed.lastUsedMs,
+        ));
+      }
+      entries.sort((a, b) => b.lastUsedMs.compareTo(a.lastUsedMs));
+      return entries.take(_maxSavedGateways).toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Future<List<SavedGatewayEntry>> recordGateway({
+    required String rawUrl,
+    String username = '',
+  }) async {
+    final normUrl = _normalizeUrlOrNull(rawUrl);
+    if (normUrl == null) return loadSavedGateways();
+    final existing = await loadSavedGateways();
+    final cleanUser = username.trim();
+    final prev = existing.where((e) => e.url == normUrl).firstOrNull;
+    final next = <SavedGatewayEntry>[
+      SavedGatewayEntry(
+        url: normUrl,
+        lastUsername: cleanUser.isNotEmpty ? cleanUser : (prev?.lastUsername ?? ''),
+        lastUsedMs: DateTime.now().millisecondsSinceEpoch,
+      ),
+      ...existing.where((e) => e.url != normUrl),
+    ].take(_maxSavedGateways).toList(growable: false);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _savedGatewaysPrefKey,
+      jsonEncode(next.map((e) => e.toJson()).toList(growable: false)),
+    );
+    return next;
+  }
+
+  static Future<List<SavedGatewayEntry>> removeSavedGateway(String rawUrl) async {
+    final normUrl = _normalizeUrlOrNull(rawUrl) ?? rawUrl.trim();
+    final existing = await loadSavedGateways();
+    final next = existing.where((e) => e.url != normUrl).toList(growable: false);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _savedGatewaysPrefKey,
+      jsonEncode(next.map((e) => e.toJson()).toList(growable: false)),
+    );
+    return next;
   }
 }
