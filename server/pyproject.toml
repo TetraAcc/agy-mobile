@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agy-hub"
-version = "3.0.3"
+version = "3.1.0"
 description = "AGY Remote Hub - Separated Edge Gateway and Stateless Node Agent"
 requires-python = ">=3.11"
 dependencies = [

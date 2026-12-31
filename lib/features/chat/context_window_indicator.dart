@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../../core/config/responsive_layout.dart';
 import '../../core/l10n/l10n_ext.dart';
-import '../../core/theme/app_colors.dart';
 import '../../l10n/generated/app_localizations_zh.dart';
 import '../../models/models.dart';
+import '../../core/theme/surface_tokens.dart';
 
 String formatTokenCount(int tokens) {
   if (tokens >= 1000000) {
@@ -152,7 +152,7 @@ class ContextWindowRingButton extends StatelessWidget {
     if (!usage.isValid) return const SizedBox.shrink();
     final primary = Theme.of(context).colorScheme.primary;
     final fillColor = contextUsageAccentColor(usage.percent, primary, isDark: isDark);
-    final trackColor = (isDark ? AppColors.darkBorderStrong : AppColors.lightBorderStrong)
+    final trackColor = (context.surfaces.hairlineStrong)
         .withValues(alpha: isDark ? 0.85 : 0.9);
     final pctText = '${usage.percent.toStringAsFixed(usage.percent >= 10 ? 0 : 1)}%';
     final tooltipText =
@@ -279,13 +279,13 @@ class _ContextBreakdownCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final bg = isDark ? AppColors.darkBg : AppColors.lightBg;
-    final border = isDark ? AppColors.darkBorderStrong : AppColors.lightBorderStrong;
-    final hairline = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final surface = context.surfaces.cardBg;
+    final bg = context.surfaces.canvasBg;
+    final border = context.surfaces.hairlineStrong;
+    final hairline = context.surfaces.hairline;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
+    final textTertiary = context.surfaces.textTertiary;
 
     final accent = contextUsageAccentColor(usage.percent, primary, isDark: isDark);
     final statusLabel = contextUsageStatusLabel(usage.percent, context.l10n);

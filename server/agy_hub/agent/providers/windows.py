@@ -200,6 +200,7 @@ class WindowsEngineProvider(BaseEngineProvider):
     async def aclose(self) -> None:
         if self._owned_client:
             await self._http_client.aclose()
+        await super().aclose()
 
     @staticmethod
     def _is_port_reachable(port: int, timeout: float = 0.08) -> bool:
@@ -776,6 +777,10 @@ class WindowsEngineProvider(BaseEngineProvider):
                 stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=10.0)
             except TimeoutError:
                 proc.kill()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=2.0)
+                except Exception:
+                    pass
                 return ActionAckResponse(ok=False, session_id=sid, message="agentapi send-message timed out")
             if proc.returncode == 0:
                 return ActionAckResponse(ok=True, session_id=sid, message="Sent via agentapi")
@@ -2641,7 +2646,10 @@ class WindowsEngineProvider(BaseEngineProvider):
                 pass
             return ActionAckResponse(ok=True, message=f"已完成 MCP ({name}) 授权并刷新连接")
         except Exception as exc:
-            detail = self._extract_rpc_error_detail(exc) if hasattr(self, "_extract_rpc_error_detail") else str(exc)
+            if isinstance(exc, httpx.HTTPStatusError) and hasattr(self, "_extract_rpc_error_detail"):
+                detail = self._extract_rpc_error_detail(exc)
+            else:
+                detail = str(exc)
             return ActionAckResponse(ok=False, message=f"完成授权失败: {detail}")
 
     @staticmethod

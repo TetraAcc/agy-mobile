@@ -93,8 +93,28 @@ def _parse_tool_calls_list(raw_tool_calls: Any) -> list[ToolCallItem]:
     return items
 
 
+_SAFE_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+
+def _resolve_session_dir(brain_dir: Path, session_id: str) -> Path | None:
+    clean = (session_id or "").strip()
+    if not clean or clean in (".", "..") or not _SAFE_SESSION_ID_RE.match(clean):
+        return None
+    try:
+        base = brain_dir.resolve()
+        candidate = (base / clean).resolve()
+        if not candidate.is_relative_to(base) or candidate == base:
+            return None
+        return candidate
+    except OSError:
+        return None
+
+
 def _read_transcript_dicts(brain_dir: Path, session_id: str) -> list[dict[str, Any]]:
-    logs_dir = brain_dir / session_id / ".system_generated" / "logs"
+    session_dir = _resolve_session_dir(brain_dir, session_id)
+    if session_dir is None:
+        return []
+    logs_dir = session_dir / ".system_generated" / "logs"
     full_path = logs_dir / "transcript_full.jsonl"
     compact_path = logs_dir / "transcript.jsonl"
     target = full_path if full_path.exists() else compact_path
@@ -198,8 +218,8 @@ def list_session_artifacts(
     limit: int = 100,
 ) -> SessionArtifactsResponse:
     """List user-facing deliverable artifact files inside a session brain folder."""
-    session_dir = brain_dir / session_id
-    if not session_dir.exists() or not session_dir.is_dir():
+    session_dir = _resolve_session_dir(brain_dir, session_id)
+    if session_dir is None or not session_dir.exists() or not session_dir.is_dir():
         return SessionArtifactsResponse(session_id=session_id, items=[])
 
     try:

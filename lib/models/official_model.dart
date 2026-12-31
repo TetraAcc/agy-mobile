@@ -133,6 +133,7 @@ String inferModelBrand(String modelId, List<OfficialModelOption> catalog) {
       combined.contains('neon') ||
       combined.contains('carbon') ||
       combined.contains('hydrogen') ||
+      combined.contains('helium') ||
       combined.contains('argon')) {
     return 'gemini';
   }
@@ -203,7 +204,31 @@ String formatCompactModelName(String modelId, List<OfficialModelOption> catalog)
   return formatCompactFamilyName(display);
 }
 
-String formatModeShortLabel(String mode) {
+String formatModeShortLabel(String mode, {String localeCode = 'zh'}) {
+  if (localeCode == 'en') {
+    switch (mode) {
+      case 'plan':
+        return 'Plan';
+      case 'accept-edits':
+        return 'Edit';
+      case 'turbo':
+        return 'Turbo';
+      default:
+        return 'Auto';
+    }
+  }
+  if (localeCode == 'ja') {
+    switch (mode) {
+      case 'plan':
+        return 'プラン';
+      case 'accept-edits':
+        return '編集許可';
+      case 'turbo':
+        return 'ターボ';
+      default:
+        return '自動';
+    }
+  }
   switch (mode) {
     case 'plan':
       return '规划';
@@ -216,7 +241,37 @@ String formatModeShortLabel(String mode) {
   }
 }
 
-String formatEffortShortLabel(String effort) {
+String formatEffortShortLabel(String effort, {String localeCode = 'zh'}) {
+  if (localeCode == 'en') {
+    switch (effort) {
+      case 'low':
+        return 'Low';
+      case 'medium':
+        return 'Med';
+      case 'high':
+        return 'High';
+      case 'xhigh':
+      case 'max':
+        return 'Max';
+      default:
+        return 'Default';
+    }
+  }
+  if (localeCode == 'ja') {
+    switch (effort) {
+      case 'low':
+        return '低';
+      case 'medium':
+        return '中';
+      case 'high':
+        return '高';
+      case 'xhigh':
+      case 'max':
+        return '最高';
+      default:
+        return '既定';
+    }
+  }
   switch (effort) {
     case 'low':
       return '低';

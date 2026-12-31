@@ -24,6 +24,7 @@ from agy_hub.agent.auth import (
     require_write_caller,
     verify_ws_gateway_signature,
 )
+from agy_hub.agent.assistant import AssistantService
 from agy_hub.agent.automations import AutomationError, AutomationStore
 from agy_hub.agent.config import (
     AgentConfig,
@@ -275,6 +276,7 @@ def create_agent_app(
         return {
             "status": "healthy",
             "version": __version__,
+            "sig_version": 2,
             "platform": engine_provider.platform_name,
             "engine": engine_provider.engine_type,
             "os": resolve_host_os(),
@@ -556,6 +558,7 @@ def create_agent_app(
         if await engine_provider.is_session_running(clean_sid):
             await engine_provider.stop_session(clean_sid)
             await asyncio.sleep(0.25)
+        await queue_manager.pause_if_non_empty(clean_sid)
         return await engine_provider.revert_to_step(
             clean_sid,
             step_index=payload.step_index,
@@ -850,29 +853,28 @@ def create_agent_app(
         if not upload_dir.is_relative_to(brain_resolved):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid upload target")
 
-        total_bytes = 0
-        chunks: list[bytes] = []
-        while True:
-            chunk = await file.read(65536)
-            if not chunk:
-                break
-            total_bytes += len(chunk)
-            if total_bytes > config.max_upload_bytes:
-                raise HTTPException(
-                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                    detail=f"Upload exceeds limit ({config.max_upload_bytes} bytes)",
-                )
-            chunks.append(chunk)
-
+        upload_dir.mkdir(parents=True, exist_ok=True)
         target_path = upload_dir / saved_name
-
-        def _write_upload() -> None:
-            upload_dir.mkdir(parents=True, exist_ok=True)
-            with open(target_path, "wb") as out_f:
-                for c in chunks:
-                    out_f.write(c)
-
-        await asyncio.to_thread(_write_upload)
+        fd, tmp_name = tempfile.mkstemp(prefix=".tmp_upload_", dir=str(upload_dir))
+        tmp_path = Path(tmp_name)
+        total_bytes = 0
+        try:
+            with os.fdopen(fd, "wb") as out_f:
+                while True:
+                    chunk = await file.read(65536)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    if total_bytes > config.max_upload_bytes:
+                        raise HTTPException(
+                            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                            detail=f"Upload exceeds limit ({config.max_upload_bytes} bytes)",
+                        )
+                    await asyncio.to_thread(out_f.write, chunk)
+            await asyncio.to_thread(os.replace, tmp_path, target_path)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
         rel_path = os.path.relpath(target_path, brain_resolved).replace("\\", "/")
         is_image = target_path.suffix.lower() in _IMAGE_EXTS
         return UploadResponse(
@@ -1295,9 +1297,12 @@ def create_agent_app(
 
         try:
             target_dir = root_registry.resolve_in_root(root_id, sub_path)
-            _, root_path, _ = root_registry.get_root(root_id)
+            _, root_path, is_readonly = root_registry.get_root(root_id)
         except SandboxError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+        if is_readonly:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Target root directory is read-only")
 
         if root_id == "brain" and ".system_generated" in sub_path.replace("\\", "/"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot write into protected brain dir")
@@ -1523,10 +1528,14 @@ def create_agent_app(
             is_custom = False
         else:
             target_dir = Path(os.path.expanduser(raw)).resolve()
-            if is_sensitive_path(target_dir):
+            if (
+                is_sensitive_path(target_dir)
+                or target_dir == target_dir.parent
+                or target_dir == Path.home().resolve()
+            ):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Target directory is sensitive and forbidden",
+                    detail="Target directory is sensitive or too broad and is forbidden",
                 )
             if target_dir.exists() and not target_dir.is_dir():
                 raise HTTPException(
@@ -1565,12 +1574,16 @@ def create_agent_app(
                         raw_cfg["transfer_inbox_dir"] = str(target_dir)
                     else:
                         raw_cfg.pop("transfer_inbox_dir", None)
-                    tmp_cfg = config_path.with_suffix(".tmp")
-                    tmp_cfg.write_text(
-                        json.dumps(raw_cfg, ensure_ascii=False, indent=2),
-                        encoding="utf-8",
-                    )
-                    os.replace(tmp_cfg, config_path)
+                    fd_c, tmp_c = tempfile.mkstemp(prefix=f".{config_path.name}.", dir=str(config_path.parent))
+                    try:
+                        with os.fdopen(fd_c, "w", encoding="utf-8") as cf:
+                            cf.write(json.dumps(raw_cfg, ensure_ascii=False, indent=2))
+                            cf.flush()
+                        os.replace(tmp_c, config_path)
+                        tmp_c = ""
+                    finally:
+                        if tmp_c and os.path.exists(tmp_c):
+                            os.unlink(tmp_c)
             except Exception:
                 pass
 
@@ -1624,11 +1637,15 @@ def create_agent_app(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media file not found")
         suffix = target.suffix.lower()
         media_type = _INLINE_MEDIA_MIME.get(suffix) or mimetypes.guess_type(target.name)[0]
+        extra_headers: dict[str, str] = {"X-Content-Type-Options": "nosniff"}
+        if suffix in (".html", ".htm", ".svg"):
+            extra_headers["Content-Security-Policy"] = "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; sandbox"
         return FileResponse(
             target,
             media_type=media_type,
             filename=target.name,
             content_disposition_type="inline",
+            headers=extra_headers,
         )
 
     async def _run_git_cmd(cwd: Path, args: list[str], timeout: float = 5.0) -> tuple[int, str, str]:
@@ -1639,7 +1656,19 @@ def create_agent_app(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        try:
+            out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except BaseException:
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=2.0)
+                except Exception:
+                    pass
+            raise
         return (
             proc.returncode or 0,
             out_b.decode("utf-8", errors="replace").strip(),
@@ -2155,6 +2184,67 @@ def create_agent_app(
         return await engine_provider.create_session(
             content=item.prompt,
             workspace_path=item.workspace_path,
+        )
+
+    def _get_assistant_service() -> AssistantService:
+        svc = getattr(app.state, "assistant_service", None)
+        if svc is None:
+            svc = AssistantService.from_config(config.extensions.assistant)
+            app.state.assistant_service = svc
+        return svc
+
+    def _parse_plugins_filter(raw: str | None) -> set[str] | None:
+        if raw is None:
+            return None
+        return {p.strip().lower() for p in raw.split(",") if p.strip()}
+
+    @app.get("/agent/assistant/overview")
+    async def get_assistant_overview(
+        refresh_quota: bool = Query(default=False),
+        plugins: str | None = Query(default=None),
+        _caller: GatewayCaller = Depends(require_gateway_signature),
+    ) -> dict[str, Any]:
+        svc = _get_assistant_service()
+        return await svc.get_overview(
+            refresh_quota=refresh_quota,
+            allowed_plugins=_parse_plugins_filter(plugins),
+        )
+
+    @app.post("/agent/assistant/action")
+    async def run_assistant_action(
+        payload: dict[str, Any] = Body(default_factory=dict),
+        plugins: str | None = Query(default=None),
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> dict[str, Any]:
+        svc = _get_assistant_service()
+        action = str(payload.get("action") or "").strip()
+        return await svc.run_action(
+            action,
+            payload,
+            allowed_plugins=_parse_plugins_filter(plugins),
+        )
+
+    @app.get("/agent/assistant/settings")
+    async def get_assistant_settings(
+        plugins: str | None = Query(default=None),
+        _caller: GatewayCaller = Depends(require_gateway_signature),
+    ) -> dict[str, Any]:
+        svc = _get_assistant_service()
+        return await svc.get_settings(allowed_plugins=_parse_plugins_filter(plugins))
+
+    @app.put("/agent/assistant/settings")
+    async def update_assistant_settings(
+        payload: dict[str, Any] = Body(default_factory=dict),
+        plugins: str | None = Query(default=None),
+        _caller: GatewayCaller = Depends(require_write_caller),
+    ) -> dict[str, Any]:
+        svc = _get_assistant_service()
+        plugin = str(payload.get("plugin") or "").strip()
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        return await svc.update_settings(
+            plugin,
+            data,
+            allowed_plugins=_parse_plugins_filter(plugins),
         )
 
     return app

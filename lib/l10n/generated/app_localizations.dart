@@ -7339,7 +7339,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsDirectUrlHint.
   ///
   /// In zh, this message translates to:
-  /// **'http://192.168.0.21:8768 或 Tailscale 直连地址（可选）'**
+  /// **'http://192.168.1.10:8768 或 Tailscale 直连地址（可选）'**
   String get settingsDirectUrlHint;
 
   /// No description provided for @settingsNotifySection.
@@ -8691,6 +8691,60 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'示例：后台代码分析与测试验证已完成'**
   String get bannerPreviewSampleTitle;
+
+  /// No description provided for @hubSplitToHorizontalTip.
+  ///
+  /// In zh, this message translates to:
+  /// **'切换为左右分屏'**
+  String get hubSplitToHorizontalTip;
+
+  /// No description provided for @hubSplitToVerticalTip.
+  ///
+  /// In zh, this message translates to:
+  /// **'切换为上下分屏'**
+  String get hubSplitToVerticalTip;
+
+  /// No description provided for @hubSwapVerticalSplitTip.
+  ///
+  /// In zh, this message translates to:
+  /// **'互换上下窗格位置'**
+  String get hubSwapVerticalSplitTip;
+
+  /// No description provided for @chatMsgForkShort.
+  ///
+  /// In zh, this message translates to:
+  /// **'分叉'**
+  String get chatMsgForkShort;
+
+  /// No description provided for @chatMsgForkedToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'已分叉到新会话'**
+  String get chatMsgForkedToast;
+
+  /// No description provided for @chatMsgForkedSessionTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'分叉会话'**
+  String get chatMsgForkedSessionTitle;
+
+  /// No description provided for @chatPlanReviewTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'计划审阅'**
+  String get chatPlanReviewTitle;
+
+  /// No description provided for @chatPlanProceed.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续'**
+  String get chatPlanProceed;
+
+  /// No description provided for @chatPlanProceeded.
+  ///
+  /// In zh, this message translates to:
+  /// **'已继续'**
+  String get chatPlanProceeded;
 }
 
 class _AppLocalizationsDelegate

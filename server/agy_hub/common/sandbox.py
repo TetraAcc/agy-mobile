@@ -33,8 +33,11 @@ SENSITIVE_PATTERNS: list[str] = [
     r"(?:^|[\\/])\.gnupg(?:[\\/]|$)",
     r"(?:^|[\\/])\.aws(?:[\\/]|$)",
     r"(?:^|[\\/])\.git(?:[\\/]|$)",
+    r"(?:^|[\\/])\.netrc$",
+    r"(?:^|[\\/])\.git-credentials$",
     r"(?:^|[\\/])id_rsa(?:\.|$)",
     r"(?:^|[\\/])id_ed25519(?:\.|$)",
+    r"(?:^|[\\/])id_ecdsa(?:\.|$)",
     r"(?:^|[\\/])known_hosts$",
     r"(?:^|[\\/])authorized_keys$",
     r"(?:^|[\\/])\.env(?:\.|$)",
@@ -43,10 +46,11 @@ SENSITIVE_PATTERNS: list[str] = [
     r"(?:^|[\\/])agent_config\.json$",
     r"(?:^|[\\/])sessions\.json$",
     r"(?:^|[\\/])hub\.db(?:-wal|-shm)?$",
+    r"(?:^|[\\/])mail\.sqlite3(?:-wal|-shm)?$",
     r"(?:^|[\\/])etc[\\/](?:shadow|passwd)$",
     r"(?:^|[\\/])Windows[\\/]System32[\\/]config(?:[\\/]|$)",
     r"(?:^|[\\/])key\.properties$",
-    r"\.(?:jks|keystore|pfx|p12)$",
+    r"\.(?:jks|keystore|pfx|p12|pem|key)$",
 ]
 
 BINARY_EXTENSIONS: set[str] = {
@@ -144,9 +148,15 @@ class BinaryFileError(ValueError):
 def is_sensitive_path(path_obj: Path) -> bool:
     """Return True if path matches any sensitive credential/config pattern."""
     raw = str(path_obj)
-    norm = os.path.normcase(raw)
+    # Strip Windows NTFS Alternate Data Streams (e.g. file.json::$DATA) and trailing dots/spaces
+    cleaned_raw = re.sub(r":[^\\/]+$", "", raw).rstrip(". ")
+    norm = os.path.normcase(cleaned_raw)
     for pattern in SENSITIVE_PATTERNS:
-        if re.search(pattern, raw, re.IGNORECASE) or re.search(pattern, norm, re.IGNORECASE):
+        if (
+            re.search(pattern, raw, re.IGNORECASE)
+            or re.search(pattern, cleaned_raw, re.IGNORECASE)
+            or re.search(pattern, norm, re.IGNORECASE)
+        ):
             return True
     return False
 
@@ -180,22 +190,39 @@ def strip_file_uri(raw_path: str) -> str:
     if is_file_uri:
         stripped = stripped.split("#", 1)[0].split("?", 1)[0]
     cleaned = urllib.parse.unquote(stripped)
+    if "\x00" in cleaned:
+        raise SandboxError("Null byte is not allowed in path")
     if not is_file_uri:
         cleaned = _LINE_ANCHOR_RE.sub("", cleaned)
     if cleaned.lower().startswith("file:///"):
         rest = cleaned[8:]
-        # Windows drive like file:///C:/foo -> C:/foo ; POSIX file:///home/deck -> /home/deck
+        # Windows drive like file:///C:/foo -> C:/foo ; POSIX file:///home/user -> /home/user
         if len(rest) >= 2 and rest[1] == ":":
-            return rest
-        return "/" + rest
-    if cleaned.lower().startswith("file://"):
+            result = rest
+        else:
+            result = "/" + rest
+    elif cleaned.lower().startswith("file://localhost/"):
+        rest = cleaned[17:]
+        if len(rest) >= 2 and rest[1] == ":":
+            result = rest
+        else:
+            result = "/" + rest
+    elif cleaned.lower().startswith("file://"):
         rest = cleaned[7:]
         if len(rest) >= 2 and rest[1] == ":":
-            return rest
-        return rest
-    if len(cleaned) >= 3 and cleaned[0] == "/" and cleaned[2] == ":":
-        return cleaned[1:]
-    return cleaned
+            result = rest
+        else:
+            result = rest
+    elif len(cleaned) >= 3 and cleaned[0] == "/" and cleaned[2] == ":":
+        result = cleaned[1:]
+    else:
+        result = cleaned
+    if sys.platform == "win32":
+        # Reject NTFS Alternate Data Streams (colon outside drive prefix)
+        check_part = result[2:] if len(result) >= 2 and result[1] == ":" else result
+        if ":" in check_part:
+            raise SandboxError("Alternate data stream syntax is not allowed in path")
+    return result
 
 
 def _is_within_root(target: Path, root: Path) -> bool:
@@ -466,8 +493,10 @@ class RootRegistry:
         bom: bool | None = None,
     ) -> WriteFileContentResponse:
         """Atomically overwrite an existing UTF-8 text file inside root_id after sandbox and version checks."""
+        _, root_path, is_readonly = self.get_root(root_id)
+        if is_readonly:
+            raise SandboxError("Root directory is read-only", status_code=403)
         target = self.resolve_in_root(root_id, rel_path)
-        _, root_path, _ = self.get_root(root_id)
         norm_rel = os.path.relpath(target, root_path).replace("\\", "/")
 
         if root_id == "brain":

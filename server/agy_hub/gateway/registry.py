@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any
 
@@ -13,6 +14,14 @@ from agy_hub.common.schemas import NodeStatus, UserProfile
 from agy_hub.gateway.config import NodeConfig
 
 logger = logging.getLogger(__name__)
+_SEMVER_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+
+
+def _parse_semver_tuple(raw: str) -> tuple[int, int, int]:
+    m = _SEMVER_RE.search(raw or "")
+    if not m:
+        return (0, 0, 0)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
 
 
 class NodeRegistryManager:
@@ -99,13 +108,15 @@ class NodeRegistryManager:
                     "engine_alive": bool(data.get("engine_alive", False)),
                     "last_seen": now,
                     "version": str(data.get("version", "") or ""),
+                    "sig_version": int(data.get("sig_version") or 0),
                     "engine": str(data.get("engine", "") or ""),
                     "terminal_elevated_available": bool(data.get("terminal_elevated_available", False)),
                     "os": str(data.get("os", "") or ""),
                     "engine_status": str(data.get("engine_status", "") or ""),
                     "engine_message": str(data.get("engine_message", "") or ""),
                 }
-                self._cache[node_id] = entry
+                if node_id in self.nodes:
+                    self._cache[node_id] = entry
                 return entry
         except Exception as exc:
             logger.debug("Probe failed for node %s (%s): %s", node_id, cfg.base_url, exc)
@@ -121,7 +132,8 @@ class NodeRegistryManager:
             "engine_status": "offline",
             "engine_message": "",
         }
-        self._cache[node_id] = entry
+        if node_id in self.nodes:
+            self._cache[node_id] = entry
         return entry
 
     async def probe_all(self) -> None:
@@ -144,6 +156,22 @@ class NodeRegistryManager:
     def is_node_online(self, node_id: str) -> bool:
         cached = self._cache.get(node_id)
         return bool(cached and cached.get("online", False))
+
+    def supports_v2_signature(self, node_id: str) -> bool:
+        """Return True only when the target node is known to support v2 HMAC signatures.
+
+        Defaults to False (v1) before initial probe or for legacy < 3.0.4 agents so rolling
+        Gateway upgrades never break older Node Agents.
+        """
+        cached = self._cache.get(node_id)
+        if not cached:
+            return False
+        try:
+            if int(cached.get("sig_version") or 0) >= 2:
+                return True
+        except (TypeError, ValueError):
+            pass
+        return _parse_semver_tuple(str(cached.get("version") or "")) >= (3, 0, 4)
 
     def get_node_status(
         self,

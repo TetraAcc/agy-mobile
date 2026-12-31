@@ -42,6 +42,7 @@ def test_first_run_bootstrap_only_once_and_forces_admin(tmp_path: Path) -> None:
         assert st.status_code == 200
         assert st.json() == {"needs_bootstrap": True}
 
+        # First bootstrap succeeds and forces role=admin with access to configured nodes
         r1 = client.post(
             "/api/v2/auth/bootstrap",
             json={
@@ -63,6 +64,7 @@ def test_first_run_bootstrap_only_once_and_forces_admin(tmp_path: Path) -> None:
         assert st2.status_code == 200
         assert st2.json() == {"needs_bootstrap": False}
 
+        # Second bootstrap attempt is permanently blocked (403)
         r2 = client.post(
             "/api/v2/auth/bootstrap",
             json={
@@ -86,6 +88,7 @@ def test_only_admin_can_create_users_and_reset_passwords(tmp_path: Path) -> None
         assert boot.status_code == 201
         admin_tok = boot.json()["tokens"]["access_token"]
 
+        # Admin creates member with write access only on "home"
         mk_member = client.post(
             "/api/v2/admin/users",
             headers=_bearer(admin_tok),
@@ -107,6 +110,7 @@ def test_only_admin_can_create_users_and_reset_passwords(tmp_path: Path) -> None
         assert login_alice.status_code == 200
         alice_tok = login_alice.json()["tokens"]["access_token"]
 
+        # Member cannot create admin or member accounts
         for target_role in ("admin", "member"):
             denied = client.post(
                 "/api/v2/admin/users",
@@ -119,6 +123,7 @@ def test_only_admin_can_create_users_and_reset_passwords(tmp_path: Path) -> None
             )
             assert denied.status_code == 403
 
+        # Member cannot reset another user's password
         reset_denied = client.post(
             "/api/v2/admin/users/admin1/password",
             headers=_bearer(alice_tok),
@@ -126,6 +131,7 @@ def test_only_admin_can_create_users_and_reset_passwords(tmp_path: Path) -> None
         )
         assert reset_denied.status_code == 403
 
+        # Admin can reset member password and revoke sessions
         reset_ok = client.post(
             "/api/v2/admin/users/alice/password",
             headers=_bearer(admin_tok),
@@ -134,6 +140,7 @@ def test_only_admin_can_create_users_and_reset_passwords(tmp_path: Path) -> None
         assert reset_ok.status_code == 200
         assert reset_ok.json()["ok"] is True
 
+        # Old password fails; new password succeeds
         old_login = client.post(
             "/api/v2/auth/login",
             json={"username": "alice", "password": "AlicePassword!123"},
@@ -175,6 +182,7 @@ def test_self_service_profile_password_and_node_rename(tmp_path: Path) -> None:
         bob_tok = bob_login.json()["tokens"]["access_token"]
         bob_refresh = bob_login.json()["tokens"]["refresh_token"]
 
+        # Duplicate username conflict returns 409
         dup = client.patch(
             "/api/v2/auth/me/profile",
             headers=_bearer(bob_tok),
@@ -182,6 +190,7 @@ def test_self_service_profile_password_and_node_rename(tmp_path: Path) -> None:
         )
         assert dup.status_code == 409
 
+        # Bob updates own username and display_name
         upd = client.patch(
             "/api/v2/auth/me/profile",
             headers=_bearer(bob_tok),
@@ -191,6 +200,7 @@ def test_self_service_profile_password_and_node_rename(tmp_path: Path) -> None:
         assert upd.json()["username"] == "bobby"
         assert upd.json()["display_name"] == "Bobby Chen"
 
+        # Wrong current password returns 400
         bad_pwd = client.post(
             "/api/v2/auth/me/password",
             headers=_bearer(bob_tok),
@@ -198,6 +208,7 @@ def test_self_service_profile_password_and_node_rename(tmp_path: Path) -> None:
         )
         assert bad_pwd.status_code == 400
 
+        # Correct current password rotates tokens and revokes old refresh session
         good_pwd = client.post(
             "/api/v2/auth/me/password",
             headers=_bearer(bob_tok),
@@ -221,6 +232,7 @@ def test_self_service_profile_password_and_node_rename(tmp_path: Path) -> None:
         )
         assert login_new.status_code == 200
 
+        # Node rename: writable member succeeds on 'home', denied on read-only 'lab'
         ren_home = client.patch(
             "/api/v2/nodes/home/name",
             headers=_bearer(new_bob_tok),
@@ -236,6 +248,7 @@ def test_self_service_profile_password_and_node_rename(tmp_path: Path) -> None:
         )
         assert ren_lab_denied.status_code == 403
 
+        # Admin can rename any node
         ren_lab_admin = client.patch(
             "/api/v2/nodes/lab/name",
             headers=_bearer(admin_tok),

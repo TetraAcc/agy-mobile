@@ -3,10 +3,10 @@ import 'package:flutter/services.dart';
 
 import '../../core/config/responsive_layout.dart';
 import '../../core/l10n/l10n_ext.dart';
-import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../core/widgets/selection_quote_area.dart';
 import '../../models/models.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class ToolDetailSheet extends StatefulWidget {
   final int stepIndex;
@@ -36,7 +36,7 @@ class ToolDetailSheet extends StatefulWidget {
       context: context,
       isScrollControlled: true,
       constraints: ResponsiveLayout.workspaceSheetConstraints(context),
-      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+      backgroundColor: context.surfaces.canvasBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -249,7 +249,7 @@ class _ToolDetailSheetState extends State<ToolDetailSheet> {
                                   child: Text(
                                     context.l10n.wsToolNoOutput,
                                     style: TextStyle(
-                                      color: isDark ? Colors.white38 : Colors.black38,
+                                      color: context.surfaces.textTertiary,
                                       fontSize: 12,
                                     ),
                                   ),

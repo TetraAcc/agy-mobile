@@ -29,7 +29,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get langEn => 'English';
 
   @override
-  String get loginSubtitle => 'リモートエージェント・ワークスペース';
+  String get loginSubtitle => 'リモート協働ワークベンチ';
 
   @override
   String get loginUsernameLabel => 'ユーザー名';
@@ -4082,7 +4082,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get settingsDirectUrlHint =>
-      'http://192.168.0.21:8768 または Tailscale 直接アドレス（任意）';
+      'http://192.168.1.10:8768 または Tailscale 直接アドレス（任意）';
 
   @override
   String get settingsNotifySection => 'タスク通知';
@@ -4852,4 +4852,31 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get bannerPreviewSampleTitle => 'サンプル：バックグラウンド解析とテストが完了';
+
+  @override
+  String get hubSplitToHorizontalTip => '左右分割に切替';
+
+  @override
+  String get hubSplitToVerticalTip => '上下分割に切替';
+
+  @override
+  String get hubSwapVerticalSplitTip => '上下のペインを入れ替え';
+
+  @override
+  String get chatMsgForkShort => 'フォーク';
+
+  @override
+  String get chatMsgForkedToast => '新しいセッションにフォークしました';
+
+  @override
+  String get chatMsgForkedSessionTitle => 'フォークしたセッション';
+
+  @override
+  String get chatPlanReviewTitle => 'プラン確認';
+
+  @override
+  String get chatPlanProceed => '続行';
+
+  @override
+  String get chatPlanProceeded => '続行済み';
 }

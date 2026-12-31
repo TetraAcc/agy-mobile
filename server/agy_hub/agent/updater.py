@@ -152,6 +152,7 @@ def _build_portable_update_ps_script(
         f"$zipPath = '{_esc(zip_path)}'\n"
         f"$appDir = '{_esc(app_dir)}'\n"
         f"$agentExe = '{_esc(agent_exe)}'\n"
+        "$fullAppDir = [System.IO.Path]::GetFullPath($appDir).TrimEnd('\\') + '\\'\n"
         f"{log_setup}"
         f"{kill_block}"
         "try {\n"
@@ -159,13 +160,18 @@ def _build_portable_update_ps_script(
         "  $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)\n"
         "  try {\n"
         "    foreach ($entry in $archive.Entries) {\n"
-        "      $rel = $entry.FullName -replace '/', '\\\\'\n"
+        "      $rel = ($entry.FullName -replace '/', '\\\\').TrimStart('\\\\')\n"
+        "      if ([string]::IsNullOrWhiteSpace($rel)) { continue }\n"
         "      $destPath = Join-Path $appDir $rel\n"
+        "      $fullDest = [System.IO.Path]::GetFullPath($destPath)\n"
+        "      if (-not $fullDest.StartsWith($fullAppDir, [System.StringComparison]::OrdinalIgnoreCase)) {\n"
+        "        throw ('Unsafe archive entry blocked (Zip Slip): ' + $entry.FullName)\n"
+        "      }\n"
         "      if ([string]::IsNullOrEmpty($entry.Name)) {\n"
-        "        New-Item -ItemType Directory -Force -Path $destPath | Out-Null\n"
+        "        New-Item -ItemType Directory -Force -Path $fullDest | Out-Null\n"
         "        continue\n"
         "      }\n"
-        "      $parent = Split-Path -Parent $destPath\n"
+        "      $parent = Split-Path -Parent $fullDest\n"
         "      if ($parent -and -not (Test-Path -LiteralPath $parent)) {\n"
         "        New-Item -ItemType Directory -Force -Path $parent | Out-Null\n"
         "      }\n"
@@ -173,7 +179,7 @@ def _build_portable_update_ps_script(
         "        try {\n"
         "          $inStream = $entry.Open()\n"
         "          try {\n"
-        "            $outStream = [System.IO.File]::Create($destPath)\n"
+        "            $outStream = [System.IO.File]::Create($fullDest)\n"
         "            try {\n"
         "              $inStream.CopyTo($outStream)\n"
         "            } finally {\n"
@@ -317,22 +323,26 @@ class NodeSelfUpdater:
         self._lock = asyncio.Lock()
 
     @staticmethod
-    def _github_auth_git_prefix(args: list[str]) -> list[str]:
-        """Inject ephemeral Basic auth header for private GitHub repos when token env is configured."""
+    def _github_auth_git_env(args: list[str]) -> dict[str, str]:
+        """Inject ephemeral Basic auth via GIT_CONFIG_* env vars (never via command-line args)."""
         token = (os.environ.get("AGY_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
         if not token:
-            return []
+            return {}
         if not any(a in ("fetch", "pull", "ls-remote", "clone") for a in args):
-            return []
+            return {}
         encoded = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
-        return ["-c", f"http.https://github.com/.extraheader=AUTHORIZATION: basic {encoded}"]
+        return {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+            "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {encoded}",
+        }
 
     def _run_git(self, args: list[str], timeout: float = 25.0) -> subprocess.CompletedProcess[str]:
-        auth_prefix = self._github_auth_git_prefix(args)
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **self._github_auth_git_env(args)}
         return subprocess.run(
-            ["git", *auth_prefix, *args],
+            ["git", *args],
             cwd=str(self.repo_dir),
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -468,7 +478,7 @@ class NodeSelfUpdater:
         if explicit_repo:
             repos.append(explicit_repo)
         else:
-            repos.extend(["TetraAcc/TetraSync", "TetraAcc/agy-mobile"])
+            repos.append("TetraAcc/agy-mobile")
 
         headers = {
             "Accept": "application/vnd.github+json",
@@ -648,8 +658,14 @@ class NodeSelfUpdater:
             if token:
                 headers["Authorization"] = f"Bearer {token}"
 
-        temp_dir = Path(tempfile.gettempdir()) / "TetraSyncUpdate"
-        temp_dir.mkdir(parents=True, exist_ok=True)
+        local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+        update_root = (
+            Path(local_app_data) / "TetraSync" / "updates"
+            if local_app_data
+            else Path(tempfile.gettempdir()) / "TetraSyncUpdate"
+        )
+        update_root.mkdir(parents=True, exist_ok=True)
+        temp_dir = Path(tempfile.mkdtemp(prefix="agent_upd_", dir=str(update_root)))
         zip_path = temp_dir / (asset_name or f"tetrasync-windows-x64-v{latest_ver}.zip")
         try:
             with httpx.Client(timeout=180.0, follow_redirects=True) as client:
@@ -728,6 +744,8 @@ class NodeSelfUpdater:
             )
 
         before_commit = str(info["local_commit"])
+        full_before_res = self._run_git(["rev-parse", "HEAD"], timeout=8.0)
+        before_full_sha = full_before_res.stdout.strip() if full_before_res.returncode == 0 else before_commit
         if behind_count <= 0:
             return NodeUpdateApplyResponse(
                 ok=True,
@@ -778,19 +796,29 @@ class NodeSelfUpdater:
                 )
                 if pip_res.returncode != 0:
                     err = (pip_res.stderr or pip_res.stdout).strip()
+                    if before_full_sha:
+                        try:
+                            self._run_git(["reset", "--hard", before_full_sha], timeout=15.0)
+                        except Exception:
+                            pass
                     return NodeUpdateApplyResponse(
                         ok=False,
                         from_version=__version__,
                         to_version=_read_disk_version(self.repo_dir),
-                        message=f"代码已拉取，但依赖安装失败: {err}",
+                        message=f"依赖安装失败，已回滚代码至 {before_commit}: {err}",
                     )
                 deps_installed = True
             except subprocess.TimeoutExpired:
+                if before_full_sha:
+                    try:
+                        self._run_git(["reset", "--hard", before_full_sha], timeout=15.0)
+                    except Exception:
+                        pass
                 return NodeUpdateApplyResponse(
                     ok=False,
                     from_version=__version__,
                     to_version=_read_disk_version(self.repo_dir),
-                    message="代码已拉取，但依赖安装超时",
+                    message=f"依赖安装超时，已回滚代码至 {before_commit}",
                 )
 
         after_commit_res = self._run_git(["rev-parse", "--short", "HEAD"], timeout=8.0)

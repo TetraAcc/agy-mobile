@@ -59,9 +59,6 @@ class AuthService:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password")
 
         profile: UserProfile = record["profile"]
-        if not profile.is_active:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled")
-
         if not verify_password(password, record["password_hash"]):
             _, locked_until = self.db.record_login_failure(
                 throttle_key,
@@ -74,6 +71,9 @@ class AuthService:
                     detail="Too many failed login attempts. Account temporarily locked.",
                 )
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password")
+
+        if not profile.is_active:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled")
 
         self.db.reset_login_failures(throttle_key)
         tokens = self._issue_token_pair(profile, device_info=device_info)
@@ -127,34 +127,29 @@ class AuthService:
 
         is_native = is_native_device_info(session.get("device_info"))
 
-        # Refresh token reuse detection with a 30s grace window for concurrent web refreshes
-        # (e.g. multi-tab or wake-from-sleep race conditions).
+        # Refresh token reuse detection scoped strictly to the token's own family_id,
+        # with a 30s grace window for concurrent web refreshes or aborted hard reloads.
+        # A revoked/logged-out token in one browser must NEVER collaterally revoke other
+        # independent browser sessions of the same user.
         if session["revoked_at"] is not None:
             if not is_native:
-                revoked_age = time.time() - float(session["revoked_at"])
                 replaced_hash = str(session.get("replaced_by_token_hash") or "").strip()
-                successor = self.db.get_refresh_session_by_hash(replaced_hash) if replaced_hash else None
-                if (
-                    replaced_hash
-                    and successor is not None
-                    and successor.get("revoked_at") is None
-                    and 0.0 <= revoked_age <= 30.0
-                    and float(session["expires_at"]) > time.time()
-                ):
-                    grace_access = issue_access_token(
-                        user_id=profile.id,
-                        username=profile.username,
-                        display_name=profile.display_name,
-                        role=profile.role,
-                        signing_secret=self.config.signing_secret,
-                        ttl_seconds=self.config.access_token_ttl_seconds,
+                if not replaced_hash:
+                    # Explicitly logged out or previously revoked without rotation: reject cleanly
+                    # without cascading into other active browser sessions.
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Refresh token revoked",
                     )
-                    return profile, TokenPair(
-                        access_token=grace_access,
-                        refresh_token="",
-                        expires_in=self.config.access_token_ttl_seconds,
-                    )
-                self.db.revoke_all_user_sessions(profile.username, exclude_native=True)
+                recovered = self._try_grace_recover_web_refresh(
+                    session=session,
+                    profile=profile,
+                    device_info=device_info,
+                )
+                if recovered is not None:
+                    return profile, recovered
+                family_id = str(session.get("family_id") or "").strip() or str(session["id"])
+                self.db.revoke_refresh_family(family_id)
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token reuse detected")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token revoked")
 
@@ -190,6 +185,16 @@ class AuthService:
             device_info=device_info,
         )
         if not rotated:
+            # Handle TOCTOU race: another tab/reload may have just rotated this token within the grace window.
+            reloaded = self.db.get_refresh_session_by_hash(token_hash)
+            if reloaded and reloaded.get("revoked_at") is not None:
+                recovered = self._try_grace_recover_web_refresh(
+                    session=reloaded,
+                    profile=profile,
+                    device_info=device_info,
+                )
+                if recovered is not None:
+                    return profile, recovered
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh session rotation failed")
 
         new_access = issue_access_token(
@@ -205,6 +210,69 @@ class AuthService:
             refresh_token=new_raw_refresh,
             expires_in=self.config.access_token_ttl_seconds,
         )
+
+    def _try_grace_recover_web_refresh(
+        self,
+        *,
+        session: dict[str, Any],
+        profile: UserProfile,
+        device_info: str,
+        grace_seconds: float = 30.0,
+        max_chain_hops: int = 4,
+    ) -> TokenPair | None:
+        """Recover a legitimately raced or aborted web refresh within the grace window.
+
+        Follows the short replacement chain (up to ``max_chain_hops``) while every hop
+        was rotated within ``grace_seconds`` and reaches an active leaf session, then
+        rotates that leaf session and returns a fresh refresh cookie so the browser is
+        healed instead of getting stuck holding a revoked cookie.
+        """
+        now = time.time()
+        revoked_at = session.get("revoked_at")
+        if revoked_at is None:
+            return None
+        revoked_age = now - float(revoked_at)
+        if not (0.0 <= revoked_age <= grace_seconds) or float(session["expires_at"]) <= now:
+            return None
+
+        cur: dict[str, Any] | None = session
+        for _ in range(max_chain_hops):
+            replaced_hash = str((cur or {}).get("replaced_by_token_hash") or "").strip()
+            if not replaced_hash:
+                return None
+            nxt = self.db.get_refresh_session_by_hash(replaced_hash)
+            if nxt is None or float(nxt["expires_at"]) <= now:
+                return None
+            if nxt.get("revoked_at") is None:
+                # Active leaf successor found: rotate it to heal the browser's cookie jar.
+                new_access = issue_access_token(
+                    user_id=profile.id,
+                    username=profile.username,
+                    display_name=profile.display_name,
+                    role=profile.role,
+                    signing_secret=self.config.signing_secret,
+                    ttl_seconds=self.config.access_token_ttl_seconds,
+                )
+                new_raw_refresh = generate_refresh_token()
+                new_session_id = secrets.token_hex(16)
+                new_expires_at = now + self.config.refresh_token_ttl_seconds
+                rotated = self.db.rotate_refresh_session(
+                    old_session_id=nxt["id"],
+                    new_session_id=new_session_id,
+                    new_token_hash=hash_token(new_raw_refresh),
+                    new_expires_at=new_expires_at,
+                    device_info=device_info,
+                )
+                return TokenPair(
+                    access_token=new_access,
+                    refresh_token=new_raw_refresh if rotated else "",
+                    expires_in=self.config.access_token_ttl_seconds,
+                )
+            hop_age = now - float(nxt["revoked_at"])
+            if not (0.0 <= hop_age <= grace_seconds):
+                return None
+            cur = nxt
+        return None
 
     def logout(self, raw_refresh_token: str | None) -> None:
         if raw_refresh_token:
@@ -240,7 +308,27 @@ class AuthService:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
         return profile
 
+    def check_ws_origin(self, websocket: WebSocket) -> bool:
+        """Prevent Cross-Site WebSocket Hijacking (CSWSH) when authenticating via cookies."""
+        if self._extract_bearer(websocket.headers.get("authorization")):
+            return True
+        origin = (websocket.headers.get("origin") or "").strip().rstrip("/")
+        if not origin:
+            return True
+        if origin in self.config.allowed_origins:
+            return True
+        host = (
+            websocket.headers.get("x-forwarded-host")
+            or websocket.headers.get("host")
+            or ""
+        ).split(",")[0].strip().lower()
+        if host and origin.lower() in (f"https://{host}", f"http://{host}"):
+            return True
+        return False
+
     def authenticate_ws(self, websocket: WebSocket) -> UserProfile | None:
+        if not self.check_ws_origin(websocket):
+            return None
         token = self._extract_bearer(websocket.headers.get("authorization")) or websocket.cookies.get(ACCESS_COOKIE_NAME)
         return self.authenticate_token(token)
 
@@ -262,14 +350,35 @@ class AuthService:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Delete permission required on '{node_id}'")
         return grant
 
-    def set_auth_cookies(self, response: Response, tokens: TokenPair) -> None:
+    @staticmethod
+    def _is_https_request(request: Request) -> bool:
+        if (request.url.scheme or "").lower() == "https":
+            return True
+        peer = request.client.host if request.client else ""
+        if peer in ("127.0.0.1", "::1", "localhost"):
+            xfp = (request.headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip().lower()
+            if xfp == "https":
+                return True
+        return False
+
+    def set_auth_cookies(
+        self,
+        response: Response,
+        tokens: TokenPair,
+        *,
+        request: Request | None = None,
+    ) -> None:
+        effective_secure = self.config.cookie_secure
+        if effective_secure and request is not None and not self._is_https_request(request):
+            # Direct LAN HTTP access cannot persist Secure cookies in browsers; keep Secure=True on HTTPS.
+            effective_secure = False
         response.set_cookie(
             key=ACCESS_COOKIE_NAME,
             value=tokens.access_token,
             max_age=self.config.access_token_ttl_seconds,
             path="/",
             httponly=True,
-            secure=self.config.cookie_secure,
+            secure=effective_secure,
             samesite="lax",
         )
         if tokens.refresh_token:
@@ -279,7 +388,7 @@ class AuthService:
                 max_age=self.config.refresh_token_ttl_seconds,
                 path="/api/v2/auth",
                 httponly=True,
-                secure=self.config.cookie_secure,
+                secure=effective_secure,
                 samesite="lax",
             )
 

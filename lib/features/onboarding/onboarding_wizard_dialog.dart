@@ -8,6 +8,7 @@ import '../../core/config/onboarding_prefs.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_top_toast.dart';
+import '../../core/theme/surface_tokens.dart';
 
 enum _DeployTopology { single, multi }
 
@@ -154,11 +155,11 @@ class _OnboardingWizardDialogState extends State<OnboardingWizardDialog> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primary = Theme.of(context).colorScheme.primary;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final cardBg = isDark ? AppColors.darkCard : AppColors.lightCard;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final surface = context.surfaces.cardBg;
+    final cardBg = context.surfaces.elevatedBg;
+    final border = context.surfaces.hairline;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
     final l10n = context.l10n;
 
     final crumbs = <String>[

@@ -1,12 +1,13 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_colors.dart';
+import '../../core/theme/surface_tokens.dart';
 
-/// TetraSync 呼吸灯启动开屏页。
+/// AGY Remote 呼吸灯启动开屏页。
 ///
 /// - 背景严格与主界面画布色对齐（暗色 `#13171D` / 亮色 `#FFFFFF`），避免切页色差。
 /// - 居中展示圆角方框（92×92）日/夜专属四面体图标。
-/// - `TetraSync` 字标左侧留一颗柔和呼吸灯圆点（无脉冲波纹、无底部进度条）。
+/// - `AGY Remote` 字标左侧留一颗柔和呼吸灯圆点（无脉冲波纹、无底部进度条）。
 class TetraSplashScreen extends StatefulWidget {
   final bool animate;
 
@@ -75,9 +76,9 @@ class _TetraSplashScreenState extends State<TetraSplashScreen>
   Widget _buildContent(BuildContext context, double breath) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final bgColor = isDark ? AppColors.darkBg : AppColors.lightBg;
+    final bgColor = context.surfaces.canvasBg;
     final textColor =
-        isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+        context.surfaces.textPrimary;
     final accentColor = theme.colorScheme.primary;
     final assetPath = isDark
         ? 'assets/branding/tetrasync_icon_dark.png'
@@ -157,6 +158,26 @@ class _TetraSplashScreenState extends State<TetraSplashScreen>
                 ),
               ],
             ),
+            if (kIsWeb)
+              const SizedBox(
+                width: 1,
+                height: 1,
+                child: ClipRect(
+                  child: Opacity(
+                    opacity: 0.001,
+                    child: Text(
+                      '正在加载工作台新建会话设置节点终端个人助理',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.clip,
+                      style: TextStyle(
+                        fontSize: 12,
+                        decoration: TextDecoration.none,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),

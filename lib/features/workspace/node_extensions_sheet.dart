@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../core/config/responsive_layout.dart';
 import '../../core/l10n/l10n_ext.dart';
-import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
 import 'remote_oauth_dialog.dart';
+import '../../core/theme/surface_tokens.dart';
 
 Future<void> showNodeExtensionsSheet(
   BuildContext context, {
@@ -189,13 +189,13 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
   Widget build(BuildContext context) {
     final isDark = widget.isDark;
     final primary = Theme.of(context).colorScheme.primary;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final bg = isDark ? AppColors.darkBg : AppColors.lightBg;
-    final border = isDark ? AppColors.darkBorderStrong : AppColors.lightBorderStrong;
-    final hairline = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final surface = context.surfaces.cardBg;
+    final bg = context.surfaces.canvasBg;
+    final border = context.surfaces.hairlineStrong;
+    final hairline = context.surfaces.hairline;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
+    final textTertiary = context.surfaces.textTertiary;
 
     final data = _data;
     final mcps = data?.mcpServers ?? const <McpServerItem>[];
@@ -303,11 +303,20 @@ class _NodeExtensionsBodyState extends State<_NodeExtensionsBody> {
             decoration: BoxDecoration(border: Border(bottom: BorderSide(color: hairline))),
             child: Row(
               children: [
-                buildTab(0, 'MCP (${mcps.length})'),
+                buildTab(0, (_loading && data == null) ? 'MCP' : 'MCP (${mcps.length})'),
                 const SizedBox(width: 6),
-                buildTab(1, context.l10n.wsExtPluginsTab(plugins.length)),
+                buildTab(
+                  1,
+                  (_loading && data == null)
+                      ? switch (Localizations.localeOf(context).languageCode) {
+                          'en' => 'Plugins',
+                          'ja' => 'プラグイン',
+                          _ => '插件',
+                        }
+                      : context.l10n.wsExtPluginsTab(plugins.length),
+                ),
                 const SizedBox(width: 6),
-                buildTab(2, 'Skills (${skills.length})'),
+                buildTab(2, (_loading && data == null) ? 'Skills' : 'Skills (${skills.length})'),
               ],
             ),
           ),

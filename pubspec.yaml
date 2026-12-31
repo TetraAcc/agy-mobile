@@ -1,7 +1,7 @@
 name: agy_remote
 description: "Cross-platform remote hub for Google Antigravity"
 publish_to: 'none'
-version: 3.0.3+5091
+version: 3.1.0+5100
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

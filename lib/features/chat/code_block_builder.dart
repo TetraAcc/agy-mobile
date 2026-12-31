@@ -11,6 +11,7 @@ import 'package:markdown/markdown.dart' as md;
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
+import '../../core/theme/surface_tokens.dart';
 import '../../core/utils/search_highlight_utils.dart';
 
 class CodeBlockWidget extends StatefulWidget {
@@ -83,15 +84,42 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
     });
   }
 
-  Map<String, TextStyle> _buildSeamlessHighlightTheme() {
+  Map<String, TextStyle> _buildSeamlessHighlightTheme(AppSurfaceTokens tokens) {
     final base = widget.isDark ? atomOneDarkTheme : atomOneLightTheme;
-    final rootStyle = base['root'];
+    final syn = tokens.syntax;
+    final keyStyle = TextStyle(color: syn.key);
+    final strStyle = TextStyle(color: syn.string);
+    final numStyle = TextStyle(color: syn.number);
+    final commentStyle = TextStyle(color: syn.comment, fontStyle: FontStyle.italic);
     return {
       ...base,
       'root': TextStyle(
-        color: rootStyle?.color ?? (widget.isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155)),
+        color: syn.plain,
         backgroundColor: Colors.transparent,
       ),
+      'keyword': keyStyle,
+      'selector-tag': keyStyle,
+      'section': keyStyle,
+      'title': keyStyle,
+      'built_in': keyStyle,
+      'attribute': keyStyle,
+      'attr': keyStyle,
+      'name': keyStyle,
+      'tag': keyStyle,
+      'meta': keyStyle,
+      'string': strStyle,
+      'regexp': strStyle,
+      'symbol': strStyle,
+      'bullet': strStyle,
+      'addition': strStyle,
+      'number': numStyle,
+      'literal': numStyle,
+      'type': numStyle,
+      'variable': numStyle,
+      'template-variable': numStyle,
+      'params': numStyle,
+      'comment': commentStyle,
+      'quote': commentStyle,
     };
   }
 
@@ -245,12 +273,18 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
     return TextSpan(style: mergedStyle, children: spans);
   }
 
-  TextSpan _buildSelectableHighlightedSpan(TextStyle baseStyle, String trimmedQuery) {
+  TextSpan _buildSelectableHighlightedSpan(
+    AppSurfaceTokens tokens,
+    TextStyle baseStyle,
+    String trimmedQuery,
+  ) {
     final fallbacksSig = (baseStyle.fontFamilyFallback ?? const <String>[]).join(',');
     final sig = (
       widget.code,
       widget.language,
       widget.isDark,
+      tokens.style,
+      tokens.syntax.key.toARGB32(),
       trimmedQuery,
       widget.isFocusedMatch,
       baseStyle.fontFamily,
@@ -260,9 +294,8 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
       return _cachedSpan!;
     }
 
-    final theme = _buildSeamlessHighlightTheme();
-    final rootColor = theme['root']?.color ??
-        (widget.isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155));
+    final theme = _buildSeamlessHighlightTheme(tokens);
+    final rootColor = theme['root']?.color ?? tokens.syntax.plain;
     final mergedStyle = baseStyle.copyWith(color: rootColor);
     final normalizedCode = widget.code.replaceAll('\t', '  ');
     final lang = widget.language.trim().toLowerCase();
@@ -318,11 +351,12 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
   @override
   Widget build(BuildContext context) {
     final displayLang = widget.language.isEmpty ? 'CODE' : widget.language.toUpperCase();
-    final headerBg = widget.isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final bodyBg = widget.isDark ? AppColors.darkCodeBg : AppColors.lightCodeBg;
-    final borderColor = widget.isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final mutedText = widget.isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final tertiaryText = widget.isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final tokens = context.surfaces;
+    final headerBg = tokens.cardBg;
+    final bodyBg = tokens.codeBg;
+    final borderColor = tokens.hairline;
+    final mutedText = tokens.textSecondary;
+    final tertiaryText = tokens.textTertiary;
     final statusOk = AppColors.statusGreen(widget.isDark);
     final primary = Theme.of(context).colorScheme.primary;
     final lineCount = widget.code.isEmpty ? 0 : ('\n'.allMatches(widget.code).length + 1);
@@ -332,85 +366,148 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
     final canCollapse = lineCount > _collapseLineThreshold && !hasCodeMatch;
     final isCollapsed = canCollapse && !_expanded;
 
+    final isHeaderless = tokens.useHeaderlessCodeBlocks;
+
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(
         color: bodyBg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: borderColor, width: 1),
+        borderRadius: BorderRadius.circular(tokens.radiusMd),
+        border: tokens.showStructuralBorders
+            ? Border.all(color: tokens.structuralBorder, width: 1.0)
+            : null,
+        boxShadow: tokens.cardShadows,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SelectionContainer.disabled(
-            child: Container(
-              height: 36,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: headerBg,
-                border: Border(bottom: BorderSide(color: borderColor, width: 0.9)),
-              ),
-              child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+          if (isHeaderless)
+            SelectionContainer.disabled(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 10, 0),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     Text(
-                      displayLang,
+                      lineCount >= 10
+                          ? '$displayLang${context.l10n.chatCodeLinesSuffix(lineCount)}'
+                          : displayLang,
                       style: TextStyle(
                         fontFamily: AppFonts.codeFontFamily,
                         fontFamilyFallback: AppFonts.codeFallbacks,
-                        fontSize: 12,
+                        fontSize: 10.5,
                         fontWeight: FontWeight.w500,
-                        letterSpacing: 0.0,
-                        color: mutedText,
+                        letterSpacing: 0.2,
+                        color: tertiaryText,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
-                    if (lineCount >= 10)
-                      Text(
-                        context.l10n.chatCodeLinesSuffix(lineCount),
-                        style: TextStyle(
-                          fontFamily: AppFonts.codeFontFamily,
-                          fontFamilyFallback: AppFonts.codeFallbacks,
-                          fontSize: 11,
-                          color: tertiaryText,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                    const SizedBox(width: 8),
+                    InkWell(
+                      onTap: _handleCopy,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: tokens.cardBg,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: borderColor, width: 0.7),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _copied ? Icons.check_rounded : Icons.copy_rounded,
+                              size: 12,
+                              color: _copied ? statusOk : mutedText,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _copied ? context.l10n.chatCodeCopied : context.l10n.commonCopy,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: _copied ? statusOk : mutedText,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
+                    ),
                   ],
                 ),
-                InkWell(
-                  onTap: _handleCopy,
-                  borderRadius: BorderRadius.circular(6),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                    child: Row(
+              ),
+            )
+          else
+            SelectionContainer.disabled(
+              child: Container(
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(
+                  color: headerBg,
+                  border: Border(bottom: BorderSide(color: borderColor, width: 0.9)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          _copied ? Icons.check_rounded : Icons.copy_rounded,
-                          size: 13,
-                          color: _copied ? statusOk : mutedText,
-                        ),
-                        const SizedBox(width: 4),
                         Text(
-                          _copied ? context.l10n.chatCodeCopied : context.l10n.commonCopy,
+                          displayLang,
                           style: TextStyle(
+                            fontFamily: AppFonts.codeFontFamily,
+                            fontFamilyFallback: AppFonts.codeFallbacks,
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
-                            color: _copied ? statusOk : mutedText,
+                            letterSpacing: 0.0,
+                            color: mutedText,
                           ),
                         ),
+                        if (lineCount >= 10)
+                          Text(
+                            context.l10n.chatCodeLinesSuffix(lineCount),
+                            style: TextStyle(
+                              fontFamily: AppFonts.codeFontFamily,
+                              fontFamilyFallback: AppFonts.codeFallbacks,
+                              fontSize: 11,
+                              color: tertiaryText,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
                       ],
                     ),
-                  ),
+                    InkWell(
+                      onTap: _handleCopy,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _copied ? Icons.check_rounded : Icons.copy_rounded,
+                              size: 13,
+                              color: _copied ? statusOk : mutedText,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _copied ? context.l10n.chatCodeCopied : context.l10n.commonCopy,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: _copied ? statusOk : mutedText,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
               ),
             ),
-          ),
           LayoutBuilder(
             builder: (context, constraints) {
               final bodyFallbacks =
@@ -433,13 +530,13 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
                   constraints: BoxConstraints(minWidth: constraints.maxWidth),
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(
-                      14,
-                      12,
-                      14,
-                      isCollapsed ? 40 : 12,
+                      isHeaderless ? 16 : 14,
+                      isHeaderless ? 6 : 12,
+                      isHeaderless ? 16 : 14,
+                      isCollapsed ? 40 : (isHeaderless ? 14 : 12),
                     ),
                     child: Text.rich(
-                      _buildSelectableHighlightedSpan(codeTextStyle, trimmedQuery),
+                      _buildSelectableHighlightedSpan(tokens, codeTextStyle, trimmedQuery),
                     ),
                   ),
                 ),
@@ -475,7 +572,7 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                                 decoration: BoxDecoration(
-                                  color: widget.isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                                  color: tokens.cardBg,
                                   borderRadius: BorderRadius.circular(999),
                                   border: Border.all(color: borderColor, width: 0.9),
                                 ),
@@ -526,12 +623,10 @@ class _CodeBlockWidgetState extends State<CodeBlockWidget> {
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                               decoration: BoxDecoration(
-                                color: widget.isDark ? AppColors.darkCard : AppColors.lightBg,
+                                color: tokens.elevatedBg,
                                 borderRadius: BorderRadius.circular(999),
                                 border: Border.all(
-                                  color: widget.isDark
-                                      ? AppColors.darkBorderStrong
-                                      : AppColors.lightBorderStrong,
+                                  color: tokens.hairlineStrong,
                                 ),
                                 boxShadow: [
                                   BoxShadow(
@@ -583,7 +678,12 @@ class CodeElementBuilder extends MarkdownElementBuilder {
   });
 
   @override
-  Widget? visitElementAfter(md.Element element, TextStyle? preferredStyle) {
+  Widget? visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
     final textContent = element.textContent;
     final className = element.attributes['class'] ?? '';
     final isBlock = textContent.contains('\n') || className.startsWith('language-');
@@ -594,7 +694,7 @@ class CodeElementBuilder extends MarkdownElementBuilder {
         final baseStyle = preferredStyle ??
             TextStyle(
               backgroundColor: AppColors.inlineCodeBg(isDark),
-              color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+              color: context.surfaces.textPrimary,
               fontFamily: AppFonts.codeFontFamily,
               fontFamilyFallback: AppFonts.codeFallbacks,
               fontSize: 12.5,

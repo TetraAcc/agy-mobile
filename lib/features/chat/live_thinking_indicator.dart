@@ -3,20 +3,23 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../core/config/app_runtime_config.dart';
 import '../../core/l10n/l10n_ext.dart';
-import '../../core/theme/app_colors.dart';
+import '../../core/theme/surface_tokens.dart';
 import '../../core/utils/duration_utils.dart';
 
 class LiveThinkingIndicator extends StatefulWidget {
   final bool isDark;
   final String focusText;
   final DateTime? startedAt;
+  final bool? enableAnimations;
 
   const LiveThinkingIndicator({
     super.key,
     required this.isDark,
     required this.focusText,
     required this.startedAt,
+    this.enableAnimations,
   });
 
   @override
@@ -39,13 +42,23 @@ class _LiveThinkingIndicatorState extends State<LiveThinkingIndicator>
     _animController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2200),
+      value: 0.5,
     );
-    final isWidgetTest = WidgetsBinding.instance.runtimeType
-        .toString()
-        .contains('TestWidgetsFlutterBinding');
-    if (!isWidgetTest) {
-      _animController.repeat();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final allow = (widget.enableAnimations ?? AppRuntimeConfig.of(context).enableAmbientAnimations) &&
+        !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    if (allow) {
+      if (!_animController.isAnimating) {
+        _animController.repeat();
+      }
     } else {
+      if (_animController.isAnimating) {
+        _animController.stop();
+      }
       _animController.value = 0.5;
     }
   }
@@ -82,13 +95,12 @@ class _LiveThinkingIndicatorState extends State<LiveThinkingIndicator>
     final elapsed = DateTime.now().difference(_anchorTime);
     final elapsedText = formatLiveElapsed(elapsed);
     final primary = Theme.of(context).colorScheme.primary;
-    final surfaceBg = widget.isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final chipBg = widget.isDark ? AppColors.darkCard : AppColors.lightCard;
-    final borderColor = widget.isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final mutedColor =
-        widget.isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final peakColor =
-        widget.isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final tokens = context.surfaces;
+    final surfaceBg = tokens.cardBg;
+    final chipBg = tokens.elevatedBg;
+    final borderColor = tokens.hairline;
+    final mutedColor = tokens.textSecondary;
+    final peakColor = tokens.textPrimary;
 
     return RepaintBoundary(
       child: Padding(

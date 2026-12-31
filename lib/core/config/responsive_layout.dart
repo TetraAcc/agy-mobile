@@ -11,7 +11,9 @@ class ResponsiveLayout {
   static const double splitPaneBreakpoint = 980.0;
   static const double sidePanelBreakpoint = 1080.0;
   static const double permanentSidebarWidth = 280.0;
-  static const double desktopHeaderHeight = 54.0;
+  static const double compactSidebarWidth = 244.0;
+  static const double desktopTopbarHeight = 44.0;
+  static const double desktopHeaderHeight = 48.0;
 
   static double screenWidth(BuildContext context) => MediaQuery.sizeOf(context).width;
 
@@ -35,6 +37,8 @@ class ResponsiveLayout {
   /// Optimal centered reading & composer column width.
   static double contentMaxWidth(BuildContext context) {
     final width = screenWidth(context);
+    if (width >= 1440.0) return 900.0;
+    if (width >= 1200.0) return 840.0;
     if (width >= tabletBreakpoint) return 780.0;
     return 760.0;
   }

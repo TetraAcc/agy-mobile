@@ -3,7 +3,7 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_card"
+    android:background="@drawable/widget_bg_shell_slate_dark"
     android:orientation="horizontal"
     android:padding="12dp">
 
@@ -21,14 +21,15 @@
             android:orientation="horizontal">
             <ImageView
                 android:id="@+id/widget_breath_dot"
-                android:layout_width="9dp"
-                android:layout_height="9dp"
+                android:layout_width="8.5dp"
+                android:layout_height="8.5dp"
                 android:layout_marginEnd="7dp"
-                android:src="@drawable/widget_dot_green" />
+                android:scaleType="fitCenter" />
             <ImageView
                 android:id="@+id/widget_clock_img"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
                 android:scaleType="fitStart" />
         </LinearLayout>
 
@@ -37,25 +38,26 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="3dp"
-            android:paddingStart="16dp"
+            android:paddingStart="15dp"
+            android:adjustViewBounds="true"
             android:scaleType="fitStart" />
 
         <FrameLayout
             android:id="@+id/cal_grid_container"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/widget_bg_subcard"
-            android:padding="7dp">
+            android:layout_marginTop="8dp">
             <ImageView
                 android:id="@+id/cal_grid_img"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:scaleType="fitCenter" />
+                android:adjustViewBounds="true"
+                android:scaleType="fitXY" />
         </FrameLayout>
     </LinearLayout>
 
     <ImageView
+        android:id="@+id/widget_div_0"
         android:layout_width="1dp"
         android:layout_height="match_parent"
         android:layout_marginStart="10dp"
@@ -73,62 +75,56 @@
             android:id="@+id/agenda_row_0"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="5dp"
-            android:background="@drawable/widget_bg_subcard"
-            android:paddingStart="8dp" android:paddingEnd="8dp"
-            android:paddingTop="5dp" android:paddingBottom="5dp">
+            android:layout_marginBottom="5dp">
             <ImageView
                 android:id="@+id/agenda_img_0"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
                 android:scaleType="fitStart" />
         </FrameLayout>
         <FrameLayout
             android:id="@+id/agenda_row_1"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="5dp"
-            android:background="@drawable/widget_bg_subcard"
-            android:paddingStart="8dp" android:paddingEnd="8dp"
-            android:paddingTop="5dp" android:paddingBottom="5dp">
+            android:layout_marginBottom="5dp">
             <ImageView
                 android:id="@+id/agenda_img_1"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
                 android:scaleType="fitStart" />
         </FrameLayout>
         <FrameLayout
             android:id="@+id/agenda_row_2"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="@drawable/widget_bg_subcard"
-            android:paddingStart="8dp" android:paddingEnd="8dp"
-            android:paddingTop="5dp" android:paddingBottom="5dp">
+            android:layout_height="wrap_content">
             <ImageView
                 android:id="@+id/agenda_img_2"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
                 android:scaleType="fitStart" />
         </FrameLayout>
         <FrameLayout
             android:id="@+id/agenda_empty"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@drawable/widget_bg_subcard"
-            android:padding="10dp"
             android:visibility="gone">
             <ImageView
                 android:id="@+id/agenda_empty_img"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
                 android:scaleType="fitCenter" />
         </FrameLayout>
 
         <ImageView
+            android:id="@+id/widget_div_1"
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginTop="6dp"
-            android:layout_marginBottom="6dp"
+            android:layout_marginTop="7dp"
+            android:layout_marginBottom="7dp"
             android:background="@color/widget_divider" />
 
         <LinearLayout
@@ -141,11 +137,13 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:adjustViewBounds="true"
                 android:scaleType="fitStart" />
             <ImageView
                 android:id="@+id/nodes_sync_time_img"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
                 android:scaleType="fitEnd" />
         </LinearLayout>
 
@@ -160,49 +158,44 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="5dp"
-                android:layout_weight="1"
-                android:background="@drawable/widget_bg_subcard"
-                android:paddingStart="7dp" android:paddingEnd="7dp"
-                android:paddingTop="5dp" android:paddingBottom="5dp">
+                android:layout_weight="1">
                 <ImageView
                     android:id="@+id/node_img_0"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:scaleType="fitStart" />
+                    android:adjustViewBounds="true"
+                    android:scaleType="fitXY" />
             </FrameLayout>
             <FrameLayout
                 android:id="@+id/node_chip_1"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="5dp"
-                android:layout_weight="1"
-                android:background="@drawable/widget_bg_subcard"
-                android:paddingStart="7dp" android:paddingEnd="7dp"
-                android:paddingTop="5dp" android:paddingBottom="5dp">
+                android:layout_weight="1">
                 <ImageView
                     android:id="@+id/node_img_1"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:scaleType="fitStart" />
+                    android:adjustViewBounds="true"
+                    android:scaleType="fitXY" />
             </FrameLayout>
             <FrameLayout
                 android:id="@+id/node_chip_2"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:background="@drawable/widget_bg_subcard"
-                android:paddingStart="7dp" android:paddingEnd="7dp"
-                android:paddingTop="5dp" android:paddingBottom="5dp">
+                android:layout_weight="1">
                 <ImageView
                     android:id="@+id/node_img_2"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:scaleType="fitStart" />
+                    android:adjustViewBounds="true"
+                    android:scaleType="fitXY" />
             </FrameLayout>
         </LinearLayout>
     </LinearLayout>
 
     <ImageView
+        android:id="@+id/widget_div_2"
         android:layout_width="1dp"
         android:layout_height="match_parent"
         android:layout_marginStart="10dp"
@@ -221,26 +214,12 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal">
-            <LinearLayout
+            <ImageView
+                android:id="@+id/widget_online_badge_img"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="@drawable/widget_bg_pill_accent"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="8dp" android:paddingEnd="8dp"
-                android:paddingTop="4dp" android:paddingBottom="4dp">
-                <ImageView
-                    android:id="@+id/widget_online_dot"
-                    android:layout_width="7dp"
-                    android:layout_height="7dp"
-                    android:src="@drawable/widget_dot_green" />
-                <ImageView
-                    android:id="@+id/widget_online_text_img"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="5dp"
-                    android:scaleType="fitStart" />
-            </LinearLayout>
+                android:adjustViewBounds="true"
+                android:scaleType="fitStart" />
 
             <FrameLayout
                 android:layout_width="0dp"
@@ -249,18 +228,13 @@
 
             <FrameLayout
                 android:id="@+id/widget_refresh_box"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
-                android:background="@drawable/widget_bg_refresh">
-                <TextView
-                    android:id="@+id/widget_refresh_btn"
+                android:layout_width="26dp"
+                android:layout_height="26dp">
+                <ImageView
+                    android:id="@+id/widget_refresh_btn_img"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:gravity="center"
-                    android:text="↻"
-                    android:textColor="@color/widget_text_secondary"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
+                    android:scaleType="fitCenter" />
                 <ProgressBar
                     android:id="@+id/widget_refresh_spinner"
                     style="?android:attr/progressBarStyleSmall"
@@ -268,31 +242,21 @@
                     android:layout_height="16dp"
                     android:layout_gravity="center"
                     android:indeterminate="true"
-                    android:indeterminateTint="@color/widget_accent"
                     android:visibility="gone" />
             </FrameLayout>
 
-            <LinearLayout
+            <FrameLayout
                 android:id="@+id/widget_enter_app"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="5dp"
-                android:background="@drawable/widget_bg_pill"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="8dp" android:paddingEnd="8dp"
-                android:paddingTop="4dp" android:paddingBottom="4dp">
+                android:layout_marginStart="5dp">
                 <ImageView
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
-                    android:src="@mipmap/ic_launcher" />
-                <ImageView
-                    android:id="@+id/widget_enter_label_img"
+                    android:id="@+id/widget_enter_pill_img"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:scaleType="fitStart" />
-            </LinearLayout>
+                    android:adjustViewBounds="true"
+                    android:scaleType="fitEnd" />
+            </FrameLayout>
         </LinearLayout>
 
         <LinearLayout
@@ -306,16 +270,19 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:adjustViewBounds="true"
                 android:scaleType="fitStart" />
             <FrameLayout
                 android:id="@+id/widget_manage_btn"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:paddingTop="2dp" android:paddingBottom="2dp">
+                android:paddingTop="2dp"
+                android:paddingBottom="2dp">
                 <ImageView
                     android:id="@+id/widget_manage_btn_img"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:adjustViewBounds="true"
                     android:scaleType="fitEnd" />
             </FrameLayout>
         </LinearLayout>
@@ -324,70 +291,60 @@
             android:id="@+id/session_row_0"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:background="@drawable/widget_bg_subcard"
-            android:paddingStart="8dp" android:paddingEnd="8dp"
-            android:paddingTop="5dp" android:paddingBottom="5dp">
+            android:layout_marginTop="5dp">
             <ImageView
                 android:id="@+id/session_img_0"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
                 android:scaleType="fitStart" />
         </FrameLayout>
         <FrameLayout
             android:id="@+id/session_row_1"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:background="@drawable/widget_bg_subcard"
-            android:paddingStart="8dp" android:paddingEnd="8dp"
-            android:paddingTop="5dp" android:paddingBottom="5dp">
+            android:layout_marginTop="4dp">
             <ImageView
                 android:id="@+id/session_img_1"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
                 android:scaleType="fitStart" />
         </FrameLayout>
         <FrameLayout
             android:id="@+id/session_row_2"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:background="@drawable/widget_bg_subcard"
-            android:paddingStart="8dp" android:paddingEnd="8dp"
-            android:paddingTop="5dp" android:paddingBottom="5dp">
+            android:layout_marginTop="4dp">
             <ImageView
                 android:id="@+id/session_img_2"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
                 android:scaleType="fitStart" />
         </FrameLayout>
         <FrameLayout
             android:id="@+id/session_row_3"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:background="@drawable/widget_bg_subcard"
-            android:paddingStart="8dp" android:paddingEnd="8dp"
-            android:paddingTop="5dp" android:paddingBottom="5dp">
+            android:layout_marginTop="4dp">
             <ImageView
                 android:id="@+id/session_img_3"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
                 android:scaleType="fitStart" />
         </FrameLayout>
         <FrameLayout
             android:id="@+id/session_row_4"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:background="@drawable/widget_bg_subcard"
-            android:paddingStart="8dp" android:paddingEnd="8dp"
-            android:paddingTop="5dp" android:paddingBottom="5dp">
+            android:layout_marginTop="4dp">
             <ImageView
                 android:id="@+id/session_img_4"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
                 android:scaleType="fitStart" />
         </FrameLayout>
 
@@ -396,13 +353,12 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:background="@drawable/widget_bg_subcard"
-            android:padding="10dp"
             android:visibility="gone">
             <ImageView
                 android:id="@+id/sessions_empty_img"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:adjustViewBounds="true"
                 android:scaleType="fitStart" />
         </FrameLayout>
     </LinearLayout>

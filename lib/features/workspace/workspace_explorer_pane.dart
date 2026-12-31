@@ -11,6 +11,7 @@ import '../../core/utils/file_utils.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../core/widgets/context_menu_region.dart';
 import '../../models/models.dart';
+import '../../core/theme/surface_tokens.dart';
 
 /// IDE-style persistent workspace file explorer for the right workspace panel.
 ///
@@ -335,7 +336,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
           ),
       ],
     );
-    if (!mounted || action == null) return;
+    if (!context.mounted || action == null) return;
     switch (action) {
       case 'open':
         unawaited(widget.onOpenFile(_activeRootId, item));
@@ -347,7 +348,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
         break;
       case 'copy':
         await Clipboard.setData(ClipboardData(text: item.path));
-        if (mounted) AppTopToast.show(context, context.l10n.wsExplorerCopiedPathToast(item.path));
+        if (context.mounted) AppTopToast.show(context, context.l10n.wsExplorerCopiedPathToast(item.path));
         break;
       case 'download':
         unawaited(widget.onDownloadFile(_activeRootId, item));
@@ -363,11 +364,11 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
   Widget _buildExplorerColumn(BuildContext context, {bool compact = false}) {
     final isDark = widget.isDark;
     final primary = Theme.of(context).colorScheme.primary;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final cardBg = isDark ? AppColors.darkCard : AppColors.lightCard;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final border = context.surfaces.hairline;
+    final cardBg = context.surfaces.elevatedBg;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
+    final textTertiary = context.surfaces.textTertiary;
 
     final rootKey = _cacheKey(_activeRootId, '');
     final isLoadingRootDir = _loadingRoots || _loadingDirs.contains(rootKey);
@@ -410,7 +411,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
                                     : widget.roots.first.id,
                                 isExpanded: true,
                                 isDense: true,
-                                dropdownColor: isDark ? AppColors.darkCard : Colors.white,
+                                dropdownColor: context.surfaces.elevatedBg,
                                 icon: Icon(
                                   Icons.keyboard_arrow_down_rounded,
                                   size: 16,
@@ -486,7 +487,7 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
                     hintText: context.l10n.wsExplorerFilterHint,
                     hintStyle: TextStyle(fontSize: 11.5, color: textTertiary),
                     filled: true,
-                    fillColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+                    fillColor: context.surfaces.canvasBg,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(7),
@@ -715,10 +716,10 @@ class _WorkspaceExplorerPaneState extends State<WorkspaceExplorerPane> {
   @override
   Widget build(BuildContext context) {
     final hasPreview = widget.previewWidget != null;
-    final border = widget.isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final border = context.surfaces.hairline;
     final primary = Theme.of(context).colorScheme.primary;
     final textSecondary =
-        widget.isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+        context.surfaces.textSecondary;
 
     return LayoutBuilder(
       builder: (ctx, constraints) {

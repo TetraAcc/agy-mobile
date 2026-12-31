@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'surface_tokens.dart';
+
 class AccentThemeOption {
   final String id;
   final String name;
@@ -23,6 +25,8 @@ class AccentThemeOption {
     required this.lightPreviewColor,
   });
 
+  bool get isAuto => id == 'auto';
+
   Color primaryFor(bool isDark) => isDark ? primary : lightPrimary;
   Color secondaryFor(bool isDark) => isDark ? secondary : lightSecondary;
   Color previewFor(bool isDark) => isDark ? previewColor : lightPreviewColor;
@@ -39,8 +43,8 @@ class AppColors {
   static const Color darkUserBubble = Color(0xFF202733);
   static const Color darkCodeBg = Color(0xFF0F1318);
   static const Color darkTextPrimary = Color(0xFFF1F5F9);
-  static const Color darkTextSecondary = Color(0xFF9AA5B4);
-  static const Color darkTextTertiary = Color(0xFF7B8696);
+  static const Color darkTextSecondary = Color(0xFFACB6C6);
+  static const Color darkTextTertiary = Color(0xFFA2B2C6);
 
   static const Color lightRail = Color(0xFFF2F4F7);
   static const Color lightBg = Color(0xFFFFFFFF);
@@ -51,8 +55,8 @@ class AppColors {
   static const Color lightUserBubble = Color(0xFFEEF2F6);
   static const Color lightCodeBg = Color(0xFFF5F7FA);
   static const Color lightTextPrimary = Color(0xFF111827);
-  static const Color lightTextSecondary = Color(0xFF4B5565);
-  static const Color lightTextTertiary = Color(0xFF697586);
+  static const Color lightTextSecondary = Color(0xFF424C5C);
+  static const Color lightTextTertiary = Color(0xFF47566B);
 
   static const Color lightNewChatBg = Color(0xFFECFDF5);
   static const Color lightNewChatBorder = Color(0xFFA7F3D0);
@@ -70,7 +74,7 @@ class AppColors {
   static const Color warningAmber = Color(0xFFFBBF24);
   static const Color thinkingPurple = Color(0xFFCBA6F7);
 
-  static Color statusGreen(bool isDark) => isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0F766E);
+  static Color statusGreen(bool isDark) => isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D);
   static Color statusAmber(bool isDark) => isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
   static Color statusRed(bool isDark) => isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
   static Color diffAddFg(bool isDark) => isDark ? const Color(0xFF6EE7B7) : const Color(0xFF047857);
@@ -81,7 +85,7 @@ class AppColors {
       : Colors.black.withValues(alpha: 0.06);
   static Color accentForeground(bool isDark, [Color? background]) {
     if (background != null) {
-      for (final theme in accentThemes) {
+      for (final theme in [...accentThemes, slateDefaultAccent, warmDefaultAccent]) {
         if (theme.primary.toARGB32() == background.toARGB32()) {
           return theme.darkOnPrimary;
         }
@@ -101,76 +105,109 @@ class AppColors {
     return isDark ? const Color(0xFF11151C) : Colors.white;
   }
 
+  /// Slate default tool-blue accent (#2F6FEB light / #4C8DFF dark).
+  static const AccentThemeOption slateDefaultAccent = AccentThemeOption(
+    id: 'slate_default',
+    name: '石板蓝',
+    primary: Color(0xFF4C8DFF),
+    secondary: Color(0xFF75AEFF),
+    previewColor: Color(0xFF4C8DFF),
+    darkOnPrimary: Color(0xFF071322),
+    lightPrimary: Color(0xFF2F6FEB),
+    lightSecondary: Color(0xFF1F5BCF),
+    lightPreviewColor: Color(0xFF2F6FEB),
+  );
+
+  /// Warm default terracotta-orange accent (#B95025 light / #E0894F dark).
+  static const AccentThemeOption warmDefaultAccent = AccentThemeOption(
+    id: 'warm_default',
+    name: '暖炭橙',
+    primary: Color(0xFFE0894F),
+    secondary: Color(0xFFEEA16E),
+    previewColor: Color(0xFFE0894F),
+    darkOnPrimary: Color(0xFF26170D),
+    lightPrimary: Color(0xFFB95025),
+    lightSecondary: Color(0xFF923815),
+    lightPreviewColor: Color(0xFFB95025),
+  );
+
+  /// Sentinel option that automatically follows the active visual style's native accent.
+  static const AccentThemeOption followStyleAccent = AccentThemeOption(
+    id: 'auto',
+    name: '跟随风格',
+    primary: Color(0xFF4C8DFF),
+    secondary: Color(0xFF75AEFF),
+    previewColor: Color(0xFF4C8DFF),
+    darkOnPrimary: Color(0xFF071322),
+    lightPrimary: Color(0xFF2F6FEB),
+    lightSecondary: Color(0xFF1F5BCF),
+    lightPreviewColor: Color(0xFF2F6FEB),
+  );
+
+  static AccentThemeOption defaultAccentForStyle(AppVisualStyle style) {
+    return switch (style) {
+      AppVisualStyle.warmEditorial => warmDefaultAccent,
+      AppVisualStyle.studioShell => slateDefaultAccent,
+    };
+  }
+
   static const List<AccentThemeOption> accentThemes = [
+    followStyleAccent,
     AccentThemeOption(
       id: 'emerald',
-      name: '抹茶柔绿 (Catppuccin)',
+      name: '竹青',
       primary: Color(0xFF52D1A0),
       secondary: Color(0xFF5EEAD4),
       previewColor: Color(0xFF52D1A0),
       darkOnPrimary: Color(0xFF06281C),
       lightPrimary: Color(0xFF147A56),
-      lightSecondary: Color(0xFF0F766E),
+      lightSecondary: Color(0xFF0B5D56),
       lightPreviewColor: Color(0xFF147A56),
     ),
     AccentThemeOption(
-      id: 'amber',
-      name: '蜜桃暖杏 (Catppuccin)',
-      primary: Color(0xFFFAB387),
-      secondary: Color(0xFFF9E2AF),
-      previewColor: Color(0xFFFAB387),
-      darkOnPrimary: Color(0xFF2B1204),
-      lightPrimary: Color(0xFFC24E10),
-      lightSecondary: Color(0xFFB45309),
-      lightPreviewColor: Color(0xFFC24E10),
-    ),
-    AccentThemeOption(
-      id: 'nord_amber',
-      name: '麦芒柔金 (Nord)',
-      primary: Color(0xFFEBCB8B),
-      secondary: Color(0xFFD08770),
-      previewColor: Color(0xFFEBCB8B),
-      darkOnPrimary: Color(0xFF261B05),
-      lightPrimary: Color(0xFF9A6700),
-      lightSecondary: Color(0xFFA85432),
-      lightPreviewColor: Color(0xFF9A6700),
+      id: 'terracotta',
+      name: '赤陶',
+      primary: Color(0xFFE0894F),
+      secondary: Color(0xFFEEA16E),
+      previewColor: Color(0xFFE0894F),
+      darkOnPrimary: Color(0xFF26170D),
+      lightPrimary: Color(0xFFB95025),
+      lightSecondary: Color(0xFF8D3412),
+      lightPreviewColor: Color(0xFFB95025),
     ),
     AccentThemeOption(
       id: 'teal',
-      name: '霜雪湖蓝 (Nord)',
-      primary: Color(0xFF88C0D0),
-      secondary: Color(0xFF81A1C1),
-      previewColor: Color(0xFF88C0D0),
-      darkOnPrimary: Color(0xFF08222B),
-      lightPrimary: Color(0xFF1B6E84),
-      lightSecondary: Color(0xFF3B6287),
-      lightPreviewColor: Color(0xFF1B6E84),
+      name: '天青',
+      primary: Color(0xFF4C8DFF),
+      secondary: Color(0xFF82B4FF),
+      previewColor: Color(0xFF4C8DFF),
+      darkOnPrimary: Color(0xFF071322),
+      lightPrimary: Color(0xFF2F6FEB),
+      lightSecondary: Color(0xFF1A4FBD),
+      lightPreviewColor: Color(0xFF2F6FEB),
     ),
     AccentThemeOption(
-      id: 'violet',
-      name: '薰衣草雾紫 (Catppuccin)',
-      primary: Color(0xFFCBA6F7),
-      secondary: Color(0xFFB4BEFE),
-      previewColor: Color(0xFFCBA6F7),
-      darkOnPrimary: Color(0xFF1E1035),
-      lightPrimary: Color(0xFF6D3EC7),
-      lightSecondary: Color(0xFF4E58C8),
-      lightPreviewColor: Color(0xFF6D3EC7),
-    ),
-    AccentThemeOption(
-      id: 'blue',
-      name: '雾霾天青 (Catppuccin)',
-      primary: Color(0xFF89B4FA),
-      secondary: Color(0xFF74C7EC),
-      previewColor: Color(0xFF89B4FA),
-      darkOnPrimary: Color(0xFF091B38),
-      lightPrimary: Color(0xFF1D5CD6),
-      lightSecondary: Color(0xFF196B96),
-      lightPreviewColor: Color(0xFF1D5CD6),
+      id: 'graphite',
+      name: '墨灰',
+      primary: Color(0xFFE4E4E7),
+      secondary: Color(0xFFD4D4D8),
+      previewColor: Color(0xFFD4D4D8),
+      darkOnPrimary: Color(0xFF09090B),
+      lightPrimary: Color(0xFF27272A),
+      lightSecondary: Color(0xFF3F3F46),
+      lightPreviewColor: Color(0xFF3F3F46),
     ),
   ];
 
   static AccentThemeOption getThemeById(String id) {
-    return accentThemes.firstWhere((t) => t.id == id, orElse: () => accentThemes.first);
+    final cleaned = id.trim().toLowerCase();
+    final normalized = switch (cleaned) {
+      'amber' || 'nord_amber' => 'terracotta',
+      'blue' => 'teal',
+      'violet' => 'graphite',
+      'sage' => 'emerald',
+      _ => cleaned,
+    };
+    return accentThemes.firstWhere((t) => t.id == normalized, orElse: () => followStyleAccent);
   }
 }

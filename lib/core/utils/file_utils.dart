@@ -192,7 +192,14 @@ class FileUtils {
     if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
       s = s.substring(1, s.length - 1);
     }
-    return s.replaceAll(r'\n', '\n').replaceAll(r'\"', '"').replaceAll(r'\\', '\\');
+    return s.replaceAllMapped(RegExp(r'\\([n"\\])'), (m) {
+      return switch (m.group(1)) {
+        'n' => '\n',
+        '"' => '"',
+        '\\' => '\\',
+        _ => m.group(0)!,
+      };
+    });
   }
 
   static Map<String, dynamic> parseToolArgs(dynamic rawArgs) {

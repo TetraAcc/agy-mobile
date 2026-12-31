@@ -5,6 +5,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/utils/cron_utils.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class AutomationFormData {
   final String id;
@@ -170,10 +171,16 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
 
   bool get isDark => widget.isDark;
 
+  int _loadSeq = 0;
+
   @override
   void initState() {
     super.initState();
-    _loadData();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _loadData();
+      }
+    });
   }
 
   @override
@@ -193,7 +200,10 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
   }
 
   Future<void> _loadData() async {
-    if (widget.nodeId.isEmpty) {
+    final seq = ++_loadSeq;
+    final targetNodeId = widget.nodeId;
+    if (targetNodeId.isEmpty) {
+      if (!mounted) return;
       setState(() {
         _loading = false;
         _items = const [];
@@ -206,15 +216,15 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
       _error = null;
     });
     try {
-      final resp = await widget.onLoad(widget.nodeId);
-      if (!mounted) return;
+      final resp = await widget.onLoad(targetNodeId);
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _items = resp.items;
         _loading = false;
       });
       _notifyCount(resp.items);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _loading = false;
         _error = e.toString().replaceFirst('Exception: ', '');
@@ -247,6 +257,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
         context.l10n.autoToggledToast(updated.displayName, updated.enabled ? context.l10n.autoStateEnabled : context.l10n.autoStateDisabled),
       );
     } catch (e) {
+      if (!mounted) return;
       _showSnack(context.l10n.autoToggleFailed('$e'), isError: true);
     } finally {
       if (mounted) setState(() => _busyIds.remove(item.id));
@@ -271,6 +282,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
         ),
       );
     } catch (e) {
+      if (!mounted) return;
       _showSnack(context.l10n.autoTriggerFailed('$e'), isError: true);
     } finally {
       if (mounted) setState(() => _busyIds.remove(item.id));
@@ -293,6 +305,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
         _logsById[item.id] = res.lines;
       });
     } catch (e) {
+      if (!mounted) return;
       _showSnack(context.l10n.autoLoadLogFailed('$e'), isError: true);
     } finally {
       if (mounted) setState(() => _loadingLogIds.remove(item.id));
@@ -303,7 +316,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: isDark ? AppColors.darkCard : AppColors.lightBg,
+        backgroundColor: context.surfaces.elevatedBg,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         title: Text(context.l10n.autoDeleteTitle, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         content: Text(
@@ -326,7 +339,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (!mounted || confirmed != true) return;
 
     setState(() => _busyIds.add(item.id));
     try {
@@ -338,6 +351,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
       _notifyCount(_items);
       _showSnack(context.l10n.autoDeletedToast(item.displayName));
     } catch (e) {
+      if (!mounted) return;
       _showSnack(context.l10n.autoDeleteFailed('$e'), isError: true);
     } finally {
       if (mounted) setState(() => _busyIds.remove(item.id));
@@ -356,7 +370,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
         initialTemplate: initialTemplate,
       ),
     );
-    if (saved == null) return;
+    if (!mounted || saved == null) return;
 
     try {
       if (existing == null) {
@@ -375,6 +389,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
         _showSnack(context.l10n.autoUpdatedToast(updated.displayName));
       }
     } catch (e) {
+      if (!mounted) return;
       _showSnack(context.l10n.autoActionFailed(existing == null ? context.l10n.autoCreateVerb : context.l10n.autoUpdateVerb, '$e'), isError: true);
     }
   }
@@ -396,9 +411,9 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final cardBg = isDark ? AppColors.darkSurface : AppColors.lightBg;
-    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final muted = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final cardBg = context.surfaces.cardBg;
+    final borderColor = context.surfaces.hairline;
+    final muted = context.surfaces.textSecondary;
 
     return Column(
       children: [
@@ -517,10 +532,10 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
   }
 
   Widget _buildEmptyTemplatesState(Color primary, Color borderColor, Color muted) {
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
-    final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final iconBg = isDark ? AppColors.darkCard : AppColors.lightCard;
+    final textPrimary = context.surfaces.textPrimary;
+    final textTertiary = context.surfaces.textTertiary;
+    final surfaceBg = context.surfaces.cardBg;
+    final iconBg = context.surfaces.elevatedBg;
 
     return Center(
       child: SingleChildScrollView(
@@ -674,9 +689,9 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
     final primary = Theme.of(context).colorScheme.primary;
     final green = AppColors.statusGreen(isDark);
     final red = AppColors.statusRed(isDark);
-    final muted = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final cardBg = isDark ? AppColors.darkSurface : AppColors.lightBg;
+    final muted = context.surfaces.textSecondary;
+    final borderColor = context.surfaces.hairline;
+    final cardBg = context.surfaces.cardBg;
     final isBusy = _busyIds.contains(item.id);
     final histExpanded = _expandedHistoryIds.contains(item.id);
     final logExpanded = _expandedLogIds.contains(item.id);
@@ -998,7 +1013,7 @@ class _AutomationsPanelState extends State<AutomationsPanel> {
               width: double.infinity,
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: isDark ? AppColors.darkCodeBg : AppColors.lightSurface,
+                color: context.surfaces.codeBg,
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: borderColor, width: 0.7),
               ),
@@ -1185,7 +1200,7 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
     final cronPreview = 'CRON_TZ=${_tzCtrl.text.trim().isEmpty ? 'Asia/Tokyo' : _tzCtrl.text.trim()} ${_computedCron()}';
 
     return AlertDialog(
-      backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightBg,
+      backgroundColor: context.surfaces.cardBg,
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       title: Text(
@@ -1205,7 +1220,7 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
-                    color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                    color: context.surfaces.textSecondary,
                   ),
                 ),
                 const SizedBox(height: 6),
@@ -1227,11 +1242,11 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
                           ),
                           backgroundColor: active
                               ? primary.withValues(alpha: isDark ? 0.16 : 0.10)
-                              : (isDark ? AppColors.darkCard : AppColors.lightSurface),
+                              : context.surfaces.elevatedBg,
                           side: BorderSide(
                             color: active
                                 ? primary.withValues(alpha: 0.5)
-                                : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                                : (context.surfaces.hairline),
                           ),
                           visualDensity: VisualDensity.compact,
                           onPressed: () => setState(() => _applyTemplateFields(tpl)),
@@ -1387,7 +1402,7 @@ class _AutomationEditDialogState extends State<_AutomationEditDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(context.l10n.commonCancel)),
         ElevatedButton(
           key: const ValueKey('automation_form_submit'),
           onPressed: _submit,

@@ -3,22 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
-from typing import Any, Callable
+import re
+from typing import Any, AsyncIterator, Callable
 from urllib.parse import parse_qs
 
 import httpx
 import websockets
 from fastapi import Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
-from starlette.background import BackgroundTask
 
 from agy_hub.common.schemas import UserPermissionGrant, UserProfile
 from agy_hub.common.security import sign_internal_request
 from agy_hub.gateway.config import NodeConfig
 
 logger = logging.getLogger(__name__)
+
+_STREAM_UPLOAD_RE = re.compile(r"^/agent/sessions/[^/]+/uploads$")
+_MAX_WS_EARLY_FRAMES = 64
+_MAX_WS_EARLY_BYTES = 512 * 1024
+_MAX_BUFFERED_PROXY_BODY_BYTES = 16 * 1024 * 1024
 
 _FORWARD_REQ_HEADERS = {"content-type", "accept", "range", "if-none-match", "if-modified-since"}
 _SKIP_RESP_HEADERS = {
@@ -53,6 +59,7 @@ async def proxy_http_to_node(
     internal_secret: str,
     http_client: httpx.AsyncClient,
     override_query: str | None = None,
+    use_v2_signature: bool = True,
 ) -> Any:
     """Proxy an authorized HTTP request to a Node Agent with HMAC internal signatures."""
     query_str = request.url.query if override_query is None else override_query
@@ -61,57 +68,85 @@ async def proxy_http_to_node(
         target_url = f"{target_url}?{query_str}"
 
     perm_json = json.dumps(
-        {"can_write": perms.can_write, "can_delete": perms.can_delete},
+        {"can_write": perms.can_write, "can_delete": perms.can_delete, "role": user.role},
         separators=(",", ":"),
         sort_keys=True,
     )
-    signed_headers = sign_internal_request(
-        secret=internal_secret,
-        method=request.method,
-        path=upstream_path,
-        user=user.username,
-        permissions=perm_json,
+
+    is_stream_upload = (
+        upstream_path == "/agent/files/receive-transfer"
+        or bool(_STREAM_UPLOAD_RE.match(upstream_path))
     )
-
-    fwd_headers = dict(signed_headers)
-    is_stream_upload = upstream_path == "/agent/files/receive-transfer"
-    for k, v in request.headers.items():
-        kl = k.lower()
-        if kl in _FORWARD_REQ_HEADERS or (is_stream_upload and kl == "content-length"):
-            fwd_headers[k] = v
-
     if is_stream_upload:
         req_content: Any = request.stream()
+        body_sha256 = "stream"
         req_timeout: httpx.Timeout | None = httpx.Timeout(connect=10.0, read=600.0, write=600.0, pool=15.0)
         max_attempts = 1
     else:
         body = await request.body()
+        if len(body) > _MAX_BUFFERED_PROXY_BODY_BYTES:
+            return JSONResponse(status_code=413, content={"detail": "Request payload too large"})
         req_content = body if body else None
+        body_sha256 = hashlib.sha256(body).hexdigest()
         req_timeout = None
         max_attempts = 2 if request.method == "GET" else 1
 
-    upstream_resp: httpx.Response | None = None
-    last_exc: Exception | None = None
-    for attempt in range(max_attempts):
-        try:
-            build_kwargs: dict[str, Any] = {
+    async def _send_upstream(sig_v2: bool) -> tuple[httpx.Response | None, Exception | None]:
+        resp: httpx.Response | None = None
+        err: Exception | None = None
+        for attempt in range(max_attempts):
+            sign_kwargs: dict[str, Any] = {
+                "secret": internal_secret,
                 "method": request.method,
-                "url": target_url,
-                "headers": fwd_headers,
-                "content": req_content,
+                "path": upstream_path,
+                "user": user.username,
+                "permissions": perm_json,
             }
-            if req_timeout is not None:
-                build_kwargs["timeout"] = req_timeout
-            upstream_req = http_client.build_request(**build_kwargs)
-            upstream_resp = await http_client.send(upstream_req, stream=True)
-            break
-        except (httpx.RemoteProtocolError, httpx.ConnectTimeout) as exc:
-            last_exc = exc
-            if attempt + 1 < max_attempts:
-                continue
-        except httpx.HTTPError as exc:
-            last_exc = exc
-            break
+            if sig_v2:
+                sign_kwargs["query"] = query_str
+                sign_kwargs["body_sha256"] = body_sha256
+            signed_headers = sign_internal_request(**sign_kwargs)
+            fwd_headers = dict(signed_headers)
+            for k, v in request.headers.items():
+                kl = k.lower()
+                if kl in _FORWARD_REQ_HEADERS or (is_stream_upload and kl == "content-length"):
+                    fwd_headers[k] = v
+            try:
+                build_kwargs: dict[str, Any] = {
+                    "method": request.method,
+                    "url": target_url,
+                    "headers": fwd_headers,
+                    "content": req_content,
+                }
+                if req_timeout is not None:
+                    build_kwargs["timeout"] = req_timeout
+                upstream_req = http_client.build_request(**build_kwargs)
+                resp = await http_client.send(upstream_req, stream=True)
+                break
+            except (httpx.RemoteProtocolError, httpx.ConnectTimeout) as exc:
+                err = exc
+                if attempt + 1 < max_attempts:
+                    continue
+            except httpx.HTTPError as exc:
+                err = exc
+                break
+        return resp, err
+
+    upstream_resp, last_exc = await _send_upstream(use_v2_signature)
+
+    # Graceful rolling-upgrade fallback: if a buffered request signed with v2 hits an older
+    # Node Agent that rejects v2 signatures with 401, retry once with v1 before failing.
+    if (
+        upstream_resp is not None
+        and upstream_resp.status_code == 401
+        and use_v2_signature
+        and not is_stream_upload
+    ):
+        try:
+            await upstream_resp.aclose()
+        except Exception:
+            pass
+        upstream_resp, last_exc = await _send_upstream(False)
 
     if upstream_resp is None:
         logger.warning(
@@ -122,17 +157,45 @@ async def proxy_http_to_node(
         )
         return JSONResponse(status_code=502, content={"detail": f"Node unavailable: {last_exc}"})
 
+    # Never forward upstream Agent 401 (internal HMAC auth failure) as a client 401,
+    # otherwise the frontend misinterprets it as an expired user JWT and loops refresh/logout.
+    if upstream_resp.status_code == 401:
+        detail = "Invalid internal request signature"
+        try:
+            raw_err = await upstream_resp.aread()
+            parsed_err = json.loads(raw_err.decode("utf-8", errors="replace"))
+            if isinstance(parsed_err, dict) and parsed_err.get("detail"):
+                detail = str(parsed_err["detail"])
+        except Exception:
+            pass
+        finally:
+            try:
+                await upstream_resp.aclose()
+            except Exception:
+                pass
+        logger.warning("Upstream Agent rejected internal auth on %s: %s", target_url, detail)
+        return JSONResponse(
+            status_code=502,
+            content={"detail": f"Node internal authentication failed: {detail}"},
+        )
+
     has_content_encoding = any(k.lower() == "content-encoding" for k in upstream_resp.headers.keys())
     resp_headers = {
         k: v
         for k, v in upstream_resp.headers.items()
         if k.lower() not in _SKIP_RESP_HEADERS and not (has_content_encoding and k.lower() == "content-length")
     }
+    async def _iter_and_close() -> AsyncIterator[bytes]:
+        try:
+            async for chunk in upstream_resp.aiter_bytes():
+                yield chunk
+        finally:
+            await upstream_resp.aclose()
+
     return StreamingResponse(
-        upstream_resp.aiter_bytes(),
+        _iter_and_close(),
         status_code=upstream_resp.status_code,
         headers=resp_headers,
-        background=BackgroundTask(upstream_resp.aclose),
     )
 
 
@@ -147,24 +210,28 @@ async def proxy_ws_to_node(
     node_id: str = "",
     on_session_subscription_change: Callable[[str, str, bool], None] | None = None,
     upstream_query: str = "",
+    use_v2_signature: bool = True,
 ) -> None:
     """Bridge a single authenticated client WebSocket to the target Node Agent."""
     upstream_url = _to_ws_url(node_cfg.base_url, upstream_path)
     if upstream_query:
         upstream_url = f"{upstream_url}?{upstream_query}"
     perm_json = json.dumps(
-        {"can_write": perms.can_write, "can_delete": perms.can_delete},
+        {"can_write": perms.can_write, "can_delete": perms.can_delete, "role": user.role},
         separators=(",", ":"),
         sort_keys=True,
     )
-    signed_headers = sign_internal_request(
-        secret=internal_secret,
-        method="GET",
-        path=upstream_path,
-        user=user.username,
-        permissions=perm_json,
-    )
-    connector = ws_connector or websockets.connect
+    ws_sign_kwargs: dict[str, Any] = {
+        "secret": internal_secret,
+        "method": "GET",
+        "path": upstream_path,
+        "user": user.username,
+        "permissions": perm_json,
+    }
+    if use_v2_signature:
+        ws_sign_kwargs["query"] = upstream_query
+        ws_sign_kwargs["body_sha256"] = "stream"
+    signed_headers = sign_internal_request(**ws_sign_kwargs)
 
     # Accept the client WebSocket immediately so client->gateway handshake overlaps
     # with gateway->agent upstream connection, shaving a full round-trip latency.
@@ -213,6 +280,7 @@ async def proxy_ws_to_node(
     upstream_failed = False
     upstream_flushed = False
     early_frames: list[str | bytes] = []
+    early_bytes = 0
 
     async def _connect_upstream() -> None:
         nonlocal upstream_ctx, upstream_ws, upstream_failed
@@ -234,6 +302,7 @@ async def proxy_ws_to_node(
             logger.warning("Upstream WS connection failed to %s: [%s] %s", upstream_url, type(exc).__name__, exc)
 
     async def client_to_upstream() -> None:
+        nonlocal early_bytes
         try:
             while True:
                 msg = await client_ws.receive()
@@ -244,19 +313,28 @@ async def proxy_ws_to_node(
                     text_payload = msg["text"]
                     _track_client_command(text_payload)
                     if not upstream_flushed or upstream_ws is None:
+                        frame_len = len(text_payload.encode("utf-8", errors="ignore"))
+                        if len(early_frames) >= _MAX_WS_EARLY_FRAMES or (early_bytes + frame_len) > _MAX_WS_EARLY_BYTES:
+                            await client_ws.close(code=4429, reason="Too many buffered frames")
+                            break
                         early_frames.append(text_payload)
+                        early_bytes += frame_len
                     else:
                         await upstream_ws.send(text_payload)
                 elif "bytes" in msg and msg["bytes"] is not None:
                     byte_payload = msg["bytes"]
                     if not upstream_flushed or upstream_ws is None:
+                        if len(early_frames) >= _MAX_WS_EARLY_FRAMES or (early_bytes + len(byte_payload)) > _MAX_WS_EARLY_BYTES:
+                            await client_ws.close(code=4429, reason="Too many buffered frames")
+                            break
                         early_frames.append(byte_payload)
+                        early_bytes += len(byte_payload)
                     else:
                         await upstream_ws.send(byte_payload)
         except WebSocketDisconnect:
             pass
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("WS client_to_upstream ended: %s", exc)
 
     async def upstream_to_client() -> None:
         assert upstream_ws is not None
@@ -266,8 +344,8 @@ async def proxy_ws_to_node(
                     await client_ws.send_bytes(payload)
                 else:
                     await client_ws.send_text(str(payload))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("WS upstream_to_client ended: %s", exc)
 
     t_connect = asyncio.create_task(_connect_upstream())
     t_up = asyncio.create_task(client_to_upstream())

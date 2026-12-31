@@ -4,7 +4,7 @@
   <base href="$FLUTTER_BASE_HREF">
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="description" content="AGY Remote">
   <meta name="theme-color" content="#13171D" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
@@ -13,10 +13,13 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="AGY Remote">
   <meta name="format-detection" content="telephone=no">
-  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=5">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=5">
-  <link rel="icon" type="image/png" href="favicon.png?v=5">
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=3">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3">
+  <link rel="icon" type="image/png" href="favicon.png?v=3">
   <title>AGY Remote</title>
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
   <link rel="manifest" href="manifest.json">
   <script>
     (function () {
@@ -28,11 +31,13 @@
       var darkPref = null;
       var animPref = null;
       var accentPref = '';
+      var stylePref = '';
       try {
         modePref = parseStr(localStorage.getItem('flutter.app_theme_mode'));
         darkPref = localStorage.getItem('flutter.is_dark_mode');
         animPref = localStorage.getItem('flutter.splash_animation_enabled');
-        accentPref = parseStr(localStorage.getItem('flutter.accent_theme'));
+        accentPref = parseStr(localStorage.getItem('flutter.accent_theme')).toLowerCase();
+        stylePref = parseStr(localStorage.getItem('flutter.app_visual_style'));
       } catch (_) {}
       var sysDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)').matches : true;
       var isDark = modePref === 'dark'
@@ -47,13 +52,17 @@
       }
       var accentMap = {
         emerald:    { dark: [82, 209, 160],  light: [20, 122, 86] },
-        amber:      { dark: [250, 179, 135], light: [194, 78, 16] },
-        nord_amber: { dark: [235, 203, 139], light: [154, 103, 0] },
-        teal:       { dark: [136, 192, 208], light: [27, 110, 132] },
-        violet:     { dark: [203, 166, 247], light: [109, 62, 199] },
-        blue:       { dark: [137, 180, 250], light: [29, 92, 214] }
+        sage:       { dark: [82, 209, 160],  light: [20, 122, 86] },
+        terracotta: { dark: [224, 137, 79],  light: [185, 80, 37] },
+        amber:      { dark: [224, 137, 79],  light: [185, 80, 37] },
+        nord_amber: { dark: [224, 137, 79],  light: [185, 80, 37] },
+        teal:       { dark: [76, 141, 255],  light: [47, 111, 235] },
+        blue:       { dark: [76, 141, 255],  light: [47, 111, 235] },
+        graphite:   { dark: [228, 228, 231], light: [39, 39, 42] },
+        violet:     { dark: [228, 228, 231], light: [39, 39, 42] }
       };
-      var pair = accentMap[accentPref] || accentMap.emerald;
+      var defaultPair = stylePref === 'warmEditorial' ? accentMap.terracotta : accentMap.teal;
+      var pair = (!accentPref || accentPref === 'auto') ? defaultPair : (accentMap[accentPref] || defaultPair);
       var rgb = isDark ? pair.dark : pair.light;
       root.style.setProperty('--ts-accent-rgb', rgb[0] + ', ' + rgb[1] + ', ' + rgb[2]);
       root.style.setProperty('--ts-accent-hex', 'rgb(' + rgb[0] + ', ' + rgb[1] + ', ' + rgb[2] + ')');
@@ -158,14 +167,20 @@
     }
     #agy-splash .status {
       margin-top: 14px;
-      font-size: 12px;
+      font-size: 13.5px;
+      font-weight: 500;
+      letter-spacing: 0.01em;
+      color: #A6B0C0;
       opacity: 0;
-      transition: opacity 0.2s ease-out;
+      transition: opacity 0.25s ease-out;
       text-align: center;
       padding: 0 24px;
     }
+    html.ts-light #agy-splash .status {
+      color: #526071;
+    }
     #agy-splash .status.visible {
-      opacity: 0.65;
+      opacity: 0.94;
     }
     #agy-splash .retry-btn {
       display: none;
@@ -198,15 +213,58 @@
   </div>
   <script>
     (function () {
+      var lang = ((navigator.language || 'en') + '').toLowerCase();
+      var i18n = lang.indexOf('zh') === 0
+        ? {
+            loading: '正在加载工作台核心...',
+            downloading: '正在下载前端组件，首次加载请稍候...',
+            initializing: '正在初始化渲染引擎，即将进入...',
+            fallbackEngine: 'CDN 连接异常，正在切换本地渲染引擎...',
+            retry: '刷新重试',
+            slow: '加载时间较长，若仍无响应可点击下方刷新重试',
+            err: '页面资源加载异常，请点击刷新重试',
+          }
+        : (lang.indexOf('ja') === 0
+            ? {
+                loading: 'ワークスペースを起動中...',
+                downloading: 'フロントエンド資産を読み込み中です...',
+                initializing: '描画エンジンを初期化中、まもなく開始します...',
+                fallbackEngine: 'CDN 接続に失敗しました。ローカル描画エンジンに切替中...',
+                retry: '再読み込み',
+                slow: '読み込みに時間がかかっています。下のボタンで再読み込みできます',
+                err: 'リソースの読み込みに失敗しました。再読み込みしてください',
+              }
+            : {
+                loading: 'Starting workspace...',
+                downloading: 'Downloading workbench assets, please wait...',
+                initializing: 'Initializing rendering engine, almost ready...',
+                fallbackEngine: 'CDN unavailable, switching to local rendering engine...',
+                retry: 'Reload',
+                slow: 'Taking longer than expected. Click below to reload.',
+                err: 'Failed to load page assets. Please reload.',
+              });
+      var initStatusEl = document.getElementById('agy-splash-status');
+      var initRetryEl = document.getElementById('agy-splash-retry');
+      if (initStatusEl) initStatusEl.textContent = i18n.loading;
+      if (initRetryEl) initRetryEl.textContent = i18n.retry;
+
       var imgEl = document.getElementById('ts-splash-img');
-      if (imgEl && window.__tsSplashDark === false) {
+      if (imgEl) {
         imgEl.src = 'icons/Icon-192.png?v=5';
       }
 
       var dismissed = false;
+      var pollTimer = null;
+      function stopPoll() {
+        if (pollTimer !== null) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      }
       function dismissSplash() {
         if (dismissed) return;
         dismissed = true;
+        stopPoll();
         var el = document.getElementById('agy-splash');
         if (el) {
           if (window.__tsSplashNoAnim) {
@@ -229,16 +287,16 @@
         }).catch(function () {});
       }
 
-      // Poll fallback in case flutter-first-frame fired early or was missed
-      var pollTimer = setInterval(function () {
-        if (dismissed) {
-          clearInterval(pollTimer);
+      // Bounded poll fallback (max 30s) in case flutter-first-frame fired early or was missed
+      var pollAttempts = 0;
+      pollTimer = setInterval(function () {
+        if (dismissed || ++pollAttempts > 120) {
+          stopPoll();
           return;
         }
         var view = document.querySelector('flutter-view, flt-glass-pane');
         if (view && view.getBoundingClientRect().width > 0) {
           dismissSplash();
-          clearInterval(pollTimer);
         }
       }, 250);
 
@@ -258,15 +316,229 @@
           var statusEl = document.getElementById('agy-splash-status');
           if (statusEl) statusEl.classList.add('visible');
         }
-      }, 6000);
+      }, 350);
 
       setTimeout(function () {
-        showRetry('加载时间较长，若仍无响应可点击下方刷新重试');
-      }, 12000);
+        if (!dismissed) {
+          var statusEl = document.getElementById('agy-splash-status');
+          if (statusEl) {
+            statusEl.textContent = i18n.downloading;
+            statusEl.classList.add('visible');
+          }
+        }
+      }, 4000);
 
-      window.addEventListener('error', function () {
-        showRetry('页面资源加载异常，请点击刷新重试');
+      setTimeout(function () {
+        if (!dismissed) {
+          var statusEl = document.getElementById('agy-splash-status');
+          if (statusEl) {
+            statusEl.textContent = i18n.initializing;
+            statusEl.classList.add('visible');
+          }
+        }
+      }, 10500);
+
+      setTimeout(function () {
+        showRetry(i18n.slow);
+      }, 22000);
+
+      function isExternalAssetError(ev) {
+        var msg = '';
+        if (ev && ev.target && (ev.target.href || ev.target.src)) {
+          msg = String(ev.target.href || ev.target.src);
+        } else if (ev && ev.filename) {
+          msg = String(ev.filename);
+        } else if (ev && ev.reason) {
+          msg = String(ev.reason && (ev.reason.message || ev.reason));
+        } else if (ev && ev.message) {
+          msg = String(ev.message);
+        }
+        return /gstatic\.com|fonts\.googleapis\.com|cloudflareinsights\.com|CanvasKit timeout/i.test(msg);
+      }
+
+      window.addEventListener('error', function (ev) {
+        if (isExternalAssetError(ev)) return;
+        stopPoll();
+        showRetry(i18n.err);
       });
+      window.addEventListener('unhandledrejection', function (ev) {
+        if (isExternalAssetError(ev)) return;
+        stopPoll();
+        showRetry(i18n.err);
+      });
+
+      function detectChromiumCanvasKit() {
+        var isBlink = navigator.vendor === 'Google Inc.' || (navigator.userAgent || '').indexOf('Edg/') !== -1;
+        var hasImg = typeof ImageDecoder !== 'undefined';
+        var hasIter = typeof Intl !== 'undefined' && typeof Intl.v8BreakIterator !== 'undefined' && typeof Intl.Segmenter !== 'undefined';
+        return isBlink && hasImg && hasIter;
+      }
+
+      function tryLoadCanvasKit(baseUrl, subPath, headerTimeoutMs, totalTimeoutMs) {
+        var cleanBase = String(baseUrl || '').replace(/\/+$/, '');
+        var isCrossOrigin = cleanBase.indexOf('http://') === 0 || cleanBase.indexOf('https://') === 0;
+        var absBase = isCrossOrigin
+          ? cleanBase
+          : new URL(cleanBase + '/', document.baseURI).toString().replace(/\/+$/, '');
+        var verSuffix = (!isCrossOrigin && ckConfig && ckConfig.localVersion)
+          ? ('?v=' + encodeURIComponent(ckConfig.localVersion))
+          : '';
+        var wasmUrl = absBase + '/' + subPath + 'canvaskit.wasm' + verSuffix;
+        var jsUrl = absBase + '/' + subPath + 'canvaskit.js' + verSuffix;
+        var ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var headerTimer = null;
+        var totalTimer = null;
+        var headersReceived = false;
+
+        function clearTimers() {
+          if (headerTimer !== null) {
+            clearTimeout(headerTimer);
+            headerTimer = null;
+          }
+          if (totalTimer !== null) {
+            clearTimeout(totalTimer);
+            totalTimer = null;
+          }
+        }
+
+        var work = (async function () {
+          var fetchOpts = isCrossOrigin ? { mode: 'cors' } : { mode: 'same-origin' };
+          if (ac) fetchOpts.signal = ac.signal;
+          var wasmPromise = fetch(wasmUrl, fetchOpts).then(function (resp) {
+            headersReceived = true;
+            if (headerTimer !== null) {
+              clearTimeout(headerTimer);
+              headerTimer = null;
+            }
+            if (!resp.ok) throw new Error('HTTP ' + resp.status + ' for ' + wasmUrl);
+            if (typeof WebAssembly.compileStreaming === 'function') {
+              return WebAssembly.compileStreaming(resp).catch(function (err) {
+                if (ac && ac.signal.aborted) throw err;
+                return fetch(wasmUrl, fetchOpts).then(function (r2) {
+                  if (!r2.ok) throw new Error('HTTP ' + r2.status + ' for ' + wasmUrl);
+                  return r2.arrayBuffer();
+                }).then(function (buf) {
+                  return WebAssembly.compile(buf);
+                });
+              });
+            }
+            return resp.arrayBuffer().then(function (buf) {
+              return WebAssembly.compile(buf);
+            });
+          });
+          var modPromise = import(jsUrl);
+          var both = await Promise.all([wasmPromise, modPromise]);
+          var compiledModule = both[0];
+          var mod = both[1];
+          return await mod.default({
+            instantiateWasm: function (imports, receiveInstance) {
+              WebAssembly.instantiate(compiledModule, imports).then(function (inst) {
+                receiveInstance(inst, compiledModule);
+              });
+              return {};
+            },
+          });
+        })();
+
+        if ((!headerTimeoutMs || headerTimeoutMs <= 0) && (!totalTimeoutMs || totalTimeoutMs <= 0)) {
+          return work;
+        }
+        var timeout = new Promise(function (_, reject) {
+          if (headerTimeoutMs && headerTimeoutMs > 0) {
+            headerTimer = setTimeout(function () {
+              if (!headersReceived) {
+                if (ac) {
+                  try { ac.abort(); } catch (_) {}
+                }
+                reject(new Error('CanvasKit timeout after ' + headerTimeoutMs + 'ms (headers): ' + cleanBase));
+              }
+            }, headerTimeoutMs);
+          }
+          if (totalTimeoutMs && totalTimeoutMs > 0) {
+            totalTimer = setTimeout(function () {
+              if (ac) {
+                try { ac.abort(); } catch (_) {}
+              }
+              reject(new Error('CanvasKit timeout after ' + totalTimeoutMs + 'ms (total): ' + cleanBase));
+            }, totalTimeoutMs);
+          }
+        });
+        work.catch(function () {});
+        return Promise.race([work, timeout]).finally(clearTimers);
+      }
+
+      var CK_PREFER_LOCAL_KEY = 'ts_ck_prefer_local_until_ms';
+      var CK_LOCAL_TTL_MS = 24 * 60 * 60 * 1000;
+      var ckConfig = window.__tsCanvasKitConfig || null;
+      var ckPromise = null;
+      var ckBaseUrl = ckConfig ? (ckConfig.localBase || 'canvaskit') : '';
+
+      if (ckConfig && (ckConfig.gstaticBase || ckConfig.localBase)) {
+        var subPath = detectChromiumCanvasKit() ? 'chromium/' : '';
+        var headerTimeoutMs = ckConfig.headerTimeoutMs || 2500;
+        var totalTimeoutMs = Math.min(ckConfig.timeoutMs || 6000, 6000);
+        var fallbackBase = ckConfig.localBase || 'canvaskit';
+        var preferLocalUntil = 0;
+        try {
+          preferLocalUntil = Number(localStorage.getItem(CK_PREFER_LOCAL_KEY) || '0') || 0;
+        } catch (_) {}
+        var skipGstatic = preferLocalUntil > Date.now();
+        ckPromise = (async function () {
+          if (ckConfig.gstaticBase && !skipGstatic) {
+            try {
+              var ck = await tryLoadCanvasKit(ckConfig.gstaticBase, subPath, headerTimeoutMs, totalTimeoutMs);
+              ckBaseUrl = ckConfig.gstaticBase;
+              try { localStorage.removeItem(CK_PREFER_LOCAL_KEY); } catch (_) {}
+              return ck;
+            } catch (_) {
+              try { localStorage.setItem(CK_PREFER_LOCAL_KEY, String(Date.now() + CK_LOCAL_TTL_MS)); } catch (_) {}
+              if (!dismissed) {
+                var statusEl = document.getElementById('agy-splash-status');
+                if (statusEl) {
+                  statusEl.textContent = i18n.fallbackEngine;
+                  statusEl.classList.add('visible');
+                }
+              }
+            }
+          }
+          ckBaseUrl = fallbackBase;
+          return await tryLoadCanvasKit(fallbackBase, subPath, 0, 0);
+        })();
+        ckPromise.catch(function () {});
+      }
+
+      window.__tsBootFlutter = function () {
+        if (!ckPromise) {
+          return window._flutter.loader.load();
+        }
+        var entryUrl = (ckConfig && ckConfig.mainJsPath) ? ckConfig.mainJsPath : 'main.dart.js';
+        var fallbackBase = (ckConfig && ckConfig.localBase) || 'canvaskit';
+        if (typeof window._flutter.loader.loadEntrypoint === 'function') {
+          return window._flutter.loader.loadEntrypoint({
+            entrypointUrl: new URL(entryUrl, document.baseURI).toString(),
+            onEntrypointLoaded: function (engineInitializer) {
+              return ckPromise.then(function (ck) {
+                window.flutterCanvasKit = ck;
+                return engineInitializer.initializeEngine({ canvasKitBaseUrl: ckBaseUrl });
+              }).catch(function () {
+                return engineInitializer.initializeEngine({ canvasKitBaseUrl: fallbackBase });
+              }).then(function (appRunner) {
+                return appRunner.runApp();
+              });
+            },
+          });
+        }
+        return ckPromise.then(function (ck) {
+          window.flutterCanvasKit = ck;
+          return window._flutter.loader.load({
+            config: { canvasKitBaseUrl: ckBaseUrl },
+          });
+        }).catch(function () {
+          return window._flutter.loader.load({
+            config: { canvasKitBaseUrl: fallbackBase },
+          });
+        });
+      };
 
       var retryBtn = document.getElementById('agy-splash-retry');
       if (retryBtn) {

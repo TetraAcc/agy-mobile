@@ -6,6 +6,7 @@ import 'package:agy_remote/core/platform/android_native_bridge.dart';
 import 'package:agy_remote/core/platform/platform_bridge.dart';
 import 'package:agy_remote/core/theme/app_colors.dart';
 import 'package:agy_remote/core/theme/app_fonts.dart';
+import 'package:agy_remote/core/theme/surface_tokens.dart';
 import 'package:agy_remote/core/theme/theme_provider.dart';
 import 'package:agy_remote/core/utils/duration_utils.dart';
 import 'package:agy_remote/core/utils/file_utils.dart';
@@ -204,13 +205,13 @@ void main() {
           },
         ],
         'description': 'ok',
-        'account_email': 'al***@example.com',
+        'account_email': 'user@example.com',
         'account_tier': 'Google AI Pro',
       });
       expect(quota.groups.length, 1);
       expect(quota.groups.first.displayName, 'Gemini');
       expect(quota.groups.first.buckets.first.remainingFraction, closeTo(0.769, 0.0001));
-      expect(quota.accountEmail, 'al***@example.com');
+      expect(quota.accountEmail, 'user@example.com');
       expect(quota.accountTier, 'Google AI Pro');
     });
   });
@@ -221,8 +222,9 @@ void main() {
       expect(AppColors.darkBg.toARGB32(), 0xFF13171D);
       expect(AppColors.lightRail.toARGB32(), 0xFFF2F4F7);
       expect(AppColors.lightBg.toARGB32(), 0xFFFFFFFF);
-      expect(AppColors.accentThemes.length, 6);
-      expect(AppColors.getThemeById('non_existent').id, 'emerald');
+      expect(AppColors.accentThemes.length, 5);
+      expect(AppColors.getThemeById('non_existent').id, 'auto');
+      expect(AppColors.followStyleAccent.isAuto, true);
       for (final opt in AppColors.accentThemes) {
         expect(opt.lightPrimary, isNot(opt.primary));
         expect(opt.lightPrimary.computeLuminance(), lessThan(0.25));
@@ -238,6 +240,73 @@ void main() {
       expect(AppColors.statusRed(false).computeLuminance(), lessThan(0.25));
     });
 
+    test('AppSurfaceTokens 四态设计与跟随风格强调色解析', () {
+      final slateLight = AppSurfaceTokens.resolve(style: AppVisualStyle.studioShell, isDark: false);
+      final slateDark = AppSurfaceTokens.resolve(style: AppVisualStyle.studioShell, isDark: true);
+      final warmLight = AppSurfaceTokens.resolve(style: AppVisualStyle.warmEditorial, isDark: false);
+      final warmDark = AppSurfaceTokens.resolve(style: AppVisualStyle.warmEditorial, isDark: true);
+
+      // Slate tool palette & geometry
+      expect(slateLight.canvasBg, const Color(0xFFF7F9FC));
+      expect(slateLight.styleAccent, const Color(0xFF2F6FEB));
+      expect(slateDark.canvasBg, const Color(0xFF0F1620));
+      expect(slateDark.styleAccent, const Color(0xFF4C8DFF));
+      expect(slateDark.syntax.key, const Color(0xFF79B8FF));
+      expect(slateDark.radiusMd, 6.0);
+      expect(slateDark.showStructuralBorders, true);
+      expect(slateDark.showSelectedAccentBar, true);
+      expect(slateDark.useMonoMeta, true);
+
+      // Warm reading palette & geometry
+      expect(warmLight.canvasBg, const Color(0xFFF6F1EA));
+      expect(warmLight.styleAccent, const Color(0xFFB95025));
+      expect(warmLight.userBubble, const Color(0xFFB95025));
+      expect(warmLight.userBubbleText, const Color(0xFFFFFFFF));
+      expect(warmDark.canvasBg, const Color(0xFF1C1814));
+      expect(warmDark.styleAccent, const Color(0xFFE0894F));
+      expect(warmDark.userBubble, const Color(0xFF673D28));
+      expect(warmDark.syntax.key, const Color(0xFFF0A16F));
+      expect(warmDark.radiusMd, 12.0);
+      expect(warmDark.pillRadius, 999.0);
+      expect(warmDark.showStructuralBorders, false);
+      expect(warmDark.structuralBorder, Colors.transparent);
+      expect(warmDark.hairline.a, greaterThan(0));
+      expect(warmDark.useSerifHeadings, true);
+      expect(warmDark.bodyFontSize, 15.5);
+      expect(warmDark.bodyLineHeight, 1.80);
+
+      // Smooth lerp between Slate and Warm
+      final mid = slateDark.lerp(warmDark, 0.5);
+      expect(mid.radiusMd, closeTo(9.0, 1e-6));
+      expect(mid.bodyFontSize, closeTo(14.75, 1e-6));
+
+      // Follow-style accent vs manual override
+      const slateAuto = ThemeState(
+        visualStyle: AppVisualStyle.studioShell,
+        accent: AppColors.followStyleAccent,
+      );
+      const warmAuto = ThemeState(
+        visualStyle: AppVisualStyle.warmEditorial,
+        accent: AppColors.followStyleAccent,
+      );
+      expect(slateAuto.effectiveAccent.primary, const Color(0xFF4C8DFF));
+      expect(warmAuto.effectiveAccent.primary, const Color(0xFFE0894F));
+
+      final emerald = AppColors.getThemeById('emerald');
+      final warmEmerald = ThemeState(
+        visualStyle: AppVisualStyle.warmEditorial,
+        accent: emerald,
+      );
+      expect(warmEmerald.effectiveAccent.id, 'emerald');
+      final overridden = AppSurfaceTokens.resolve(
+        style: AppVisualStyle.warmEditorial,
+        isDark: false,
+        accentOverride: emerald,
+      );
+      expect(overridden.styleAccent, emerald.lightPrimary);
+      expect(overridden.userBubble, emerald.lightPrimary);
+    });
+
     test('FileUtils 二进制、图片与 PDF 识别与路径提取', () {
       expect(FileUtils.isBinaryFile('app.dart'), false);
       expect(FileUtils.isBinaryFile('bundle.zip'), true);
@@ -247,7 +316,7 @@ void main() {
       expect(FileUtils.isImageFile('shot.png'), true);
       expect(FileUtils.isImageFile('diagram.SVG'), true);
       expect(FileUtils.isImageFile('doc.pdf'), false);
-      final files = FileUtils.extractDownloadableFiles(r'生成文件 C:\temp\out.pdf 和 /home/deck/a.zip');
+      final files = FileUtils.extractDownloadableFiles(r'生成文件 C:\temp\out.pdf 和 /home/user/a.zip');
       expect(files.length, 2);
     });
 
@@ -696,8 +765,8 @@ void main() {
       expect(range.startLine, 12);
       expect(range.endLine, 28);
 
-      final reversed = FileUtils.parseFileLinkTarget('/home/deck/notes.md?raw=1#L40-20');
-      expect(reversed.cleanPath, '/home/deck/notes.md');
+      final reversed = FileUtils.parseFileLinkTarget('/home/user/notes.md?raw=1#L40-20');
+      expect(reversed.cleanPath, '/home/user/notes.md');
       expect(reversed.startLine, 20);
       expect(reversed.endLine, 40);
 
@@ -908,6 +977,87 @@ void main() {
       expect(AppFonts.getLatinById('latin_pixel'), AppFonts.latinPixel);
       expect(AppFonts.latinPixel.fontFamily, AppFonts.pixel.fontFamily);
       expect(AppFonts.latinPixel.remoteFile, AppFonts.pixel.remoteFile);
+    });
+
+    test('Theme Redesign Step 2: style typography roles, lazy preload isolation & user overrides', () {
+      final slateDefault = ThemeState(
+        visualStyle: AppVisualStyle.studioShell,
+        accent: AppColors.followStyleAccent,
+        cjkFont: AppFonts.system,
+        latinFont: AppFonts.inter,
+        fontMode: FontPairMode.unified,
+      );
+      expect(slateDefault.isUsingDefaultTypography, isTrue);
+      expect(slateDefault.resolvedFontFamily, 'AgyInter');
+      expect(slateDefault.resolvedHeadingFontFamilyForLocale('zh'), 'AgyInter');
+      expect(slateDefault.stylePreloadFonts, containsAll([AppFonts.inter, AppFonts.mono]));
+      expect(slateDefault.stylePreloadFonts, isNot(contains(AppFonts.serifHeading)));
+      expect(slateDefault.stylePreloadFonts, isNot(contains(AppFonts.sourceSans3)));
+
+      final warmDefault = ThemeState(
+        visualStyle: AppVisualStyle.warmEditorial,
+        accent: AppColors.followStyleAccent,
+        cjkFont: AppFonts.system,
+        latinFont: AppFonts.inter,
+        fontMode: FontPairMode.unified,
+      );
+      expect(warmDefault.isUsingDefaultTypography, isTrue);
+      expect(warmDefault.resolvedFontFamily, 'AgySourceSans3');
+      expect(warmDefault.resolvedHeadingFontFamilyForLocale('zh'), 'AgySerifHeading');
+      expect(
+        warmDefault.resolvedHeadingFontFallbackForLocale('zh'),
+        containsAll(['Noto Serif SC', 'Georgia', 'serif']),
+      );
+      expect(
+        warmDefault.stylePreloadFonts,
+        containsAll([AppFonts.sourceSans3, AppFonts.serifHeading, AppFonts.mono]),
+      );
+
+      // Explicit user font choice always overrides style default (even in Warm)
+      final warmCustom = ThemeState(
+        visualStyle: AppVisualStyle.warmEditorial,
+        accent: AppColors.followStyleAccent,
+        cjkFont: AppFonts.wenkai,
+        latinFont: AppFonts.inter,
+        fontMode: FontPairMode.unified,
+      );
+      expect(warmCustom.isUsingDefaultTypography, isFalse);
+      expect(warmCustom.resolvedFontFamily, 'AgyTsangerJinKai');
+      expect(warmCustom.resolvedHeadingFontFamilyForLocale('zh'), 'AgyTsangerJinKai');
+
+      // buildCompactTextTheme separates heading family from body family
+      final built = ThemeState.buildCompactTextTheme(
+        ThemeData.light().textTheme,
+        fontFamily: 'AgySourceSans3',
+        headingFontFamily: 'AgySerifHeading',
+      );
+      expect(built.headlineSmall?.fontFamily, 'AgySerifHeading');
+      expect(built.titleLarge?.fontFamily, 'AgySerifHeading');
+      expect(built.bodyMedium?.fontFamily, 'AgySourceSans3');
+      expect(built.labelMedium?.fontFamily, 'AgySourceSans3');
+
+      // AppSurfaceTokens metaStyle / headingStyle helpers
+      final slateTokens = AppSurfaceTokens.resolve(
+        style: AppVisualStyle.studioShell,
+        isDark: true,
+      );
+      final warmTokens = AppSurfaceTokens.resolve(
+        style: AppVisualStyle.warmEditorial,
+        isDark: true,
+      );
+      expect(slateTokens.metaStyle().fontFamily, AppFonts.codeFontFamily);
+      expect(slateTokens.metaStyle().fontSize, 11.5);
+      expect(warmTokens.metaStyle().fontFamily, isNull);
+      expect(warmTokens.metaStyle().fontSize, 12.5);
+      final warmTheme = ThemeData.dark().copyWith(textTheme: built);
+      expect(
+        warmTokens.headingStyle(const TextStyle(fontSize: 18), warmTheme).fontFamily,
+        'AgySerifHeading',
+      );
+      expect(
+        slateTokens.headingStyle(const TextStyle(fontSize: 18), warmTheme).fontFamily,
+        isNull,
+      );
     });
 
     test('AppReleaseInfo parses sha256 fields and PlatformBridge.computeFileSha256 matches digest', () async {

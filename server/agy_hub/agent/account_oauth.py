@@ -136,7 +136,12 @@ def _ensure_windows_rundll32_shim() -> Path | None:
     """Compile and cache a tiny native Windows rundll32.exe shim that captures OAuth URLs."""
     if sys.platform != "win32":
         return None
-    cache_dir = Path(tempfile.gettempdir()) / "agy_hub_shims"
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+    cache_dir = (
+        Path(local_app_data) / "TetraSync" / "shims"
+        if local_app_data
+        else Path(tempfile.gettempdir()) / "agy_hub_shims"
+    )
     target_exe = cache_dir / "rundll32_capture_v2.exe"
     if target_exe.is_file() and target_exe.stat().st_size > 0:
         return target_exe
@@ -372,8 +377,11 @@ class AccountOAuthManager:
 
         def _on_output(chunk: str) -> None:
             self._buffer += chunk
+            self._total_buffer_chars = getattr(self, "_total_buffer_chars", 0) + len(chunk)
             if len(self._buffer) > 64_000:
                 self._buffer = self._buffer[-48_000:]
+
+        self._total_buffer_chars = 0
 
         def _on_exit(code: int) -> None:
             self._exited = True
@@ -598,6 +606,17 @@ class AccountOAuthManager:
                 ),
             )
 
+    def _buffer_since(self, abs_offset: int) -> str:
+        total = getattr(self, "_total_buffer_chars", len(self._buffer))
+        buf_start = total - len(self._buffer)
+        rel = max(0, abs_offset - buf_start)
+        return self._buffer[rel:]
+
+    async def aclose(self) -> None:
+        async with self._lock:
+            self._cancel_ttl_task()
+            self._close_pty_sync(keep_shim=False)
+
     async def complete_switch(
         self,
         code_or_url: str,
@@ -630,6 +649,18 @@ class AccountOAuthManager:
                         ok=False,
                         message="本地回调链接格式无效，请粘贴完整的 http://localhost:<端口>/...?code=... 链接",
                     )
+                # Bind localhost callback port/path strictly to the active captured OAuth redirect_uri to prevent SSRF.
+                if self._auth_url:
+                    auth_qs = parse_qs(urlparse(self._auth_url).query)
+                    raw_redir = (auth_qs.get("redirect_uri") or [""])[0].strip()
+                    if raw_redir:
+                        exp_redir = urlparse(raw_redir)
+                        if exp_redir.hostname in ("127.0.0.1", "localhost") and exp_redir.port is not None:
+                            if parsed.port != exp_redir.port or (parsed.path or "/") != (exp_redir.path or "/"):
+                                return ActionAckResponse(
+                                    ok=False,
+                                    message="回调链接的端口或路径与当前授权会话不匹配，已拒绝转发",
+                                )
                 local_url = urlunparse(
                     (
                         "http",
@@ -650,7 +681,7 @@ class AccountOAuthManager:
                         )
                 except Exception as exc:
                     return ActionAckResponse(ok=False, message=f"转发本地回调失败: {exc}")
-                before_len = len(self._buffer)
+                before_len = getattr(self, "_total_buffer_chars", len(self._buffer))
             else:
                 pre_buf_low = strip_ansi(self._buffer).lower()
                 if (
@@ -673,7 +704,7 @@ class AccountOAuthManager:
                     qs = parse_qs(parsed.query)
                     if qs.get("code"):
                         code_to_send = qs["code"][0].strip()
-                before_len = len(self._buffer)
+                before_len = getattr(self, "_total_buffer_chars", len(self._buffer))
                 logger.info(
                     "Submitting OAuth code to agy PTY (code_len=%d, exited=%s)",
                     len(code_to_send),
@@ -691,7 +722,7 @@ class AccountOAuthManager:
             authenticated_ok = False
             while time.monotonic() < settle_deadline:
                 await asyncio.sleep(0.4)
-                delta = strip_ansi(self._buffer[before_len:]).lower()
+                delta = strip_ansi(self._buffer_since(before_len)).lower()
                 if any(
                     err_kw in delta
                     for err_kw in (
@@ -727,7 +758,7 @@ class AccountOAuthManager:
                 if self._exited:
                     break
 
-            tail_lines = [ln.strip() for ln in strip_ansi(self._buffer[before_len:]).splitlines() if ln.strip()][-4:]
+            tail_lines = [ln.strip() for ln in strip_ansi(self._buffer_since(before_len)).splitlines() if ln.strip()][-4:]
             tail_preview = " | ".join(tail_lines)[:240]
             self._close_pty_sync(keep_shim=False)
             if auth_failed_msg:

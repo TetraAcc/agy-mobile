@@ -88,4 +88,6 @@ android/key.properties
 .playwright-mcp/
 
 # Local build/trial dist outputs
+server/fonts/*.ttf
+server/fonts/*.otf
 /dist/

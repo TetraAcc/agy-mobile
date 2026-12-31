@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from agy_hub.common.extensions import GatewayExtensionsConfig
 from agy_hub.common.security import validate_secret
 
 
@@ -68,17 +69,34 @@ class NodeConfig(BaseModel):
         return self
 
 
+import threading
+from urllib.parse import urlparse
+
+_ALLOWED_DISCORD_WEBHOOK_HOSTS = {
+    "discord.com",
+    "discordapp.com",
+    "ptb.discord.com",
+    "canary.discord.com",
+}
+_CONFIG_WRITE_LOCK = threading.Lock()
+
+
 def normalize_discord_webhook_url(raw: str) -> str:
-    """Normalize Discord webhook URL (e.g. legacy discordapp.com -> discord.com)."""
+    """Normalize and validate Discord webhook URL (restrict host to Discord webhook endpoints)."""
     cleaned = (raw or "").strip()
     if not cleaned:
         return ""
-    if not (cleaned.startswith("https://") or cleaned.startswith("http://")):
+    parsed = urlparse(cleaned)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if scheme not in ("https", "http"):
         raise ValueError("discord_webhook_url must start with https:// or http://")
-    if "://discordapp.com/api/webhooks/" in cleaned:
-        cleaned = cleaned.replace("://discordapp.com/api/webhooks/", "://discord.com/api/webhooks/", 1)
-    if "://discord.com/" in cleaned and "/api/webhooks/" not in cleaned:
+    if host not in _ALLOWED_DISCORD_WEBHOOK_HOSTS:
+        raise ValueError("Discord Webhook 仅允许 discord.com / discordapp.com 域名")
+    if not (parsed.path or "").startswith("/api/webhooks/"):
         raise ValueError("Discord Webhook 地址应包含 /api/webhooks/<id>/<token>")
+    if host == "discordapp.com":
+        cleaned = cleaned.replace("://discordapp.com/api/webhooks/", "://discord.com/api/webhooks/", 1)
     return cleaned.rstrip("/")
 
 
@@ -128,6 +146,7 @@ class GatewayConfig(BaseModel):
     notify_channels: list[str] = Field(default_factory=list)
     notify_command_nodes: list[str] = Field(default_factory=list)
     notify_node_routes: dict[str, list[NotifyRouteTarget]] = Field(default_factory=dict)
+    assistant_node: str = ""
     notify_min_run_seconds: float = Field(default=15.0, ge=0.0, le=3600.0)
     notify_ask_question_delay_seconds: float = Field(default=10.0, ge=1.0, le=600.0)
     notify_poll_interval_seconds: float = Field(default=4.0, ge=0.5, le=60.0)
@@ -136,6 +155,7 @@ class GatewayConfig(BaseModel):
     auto_update_enabled: bool = False
     auto_update_check_interval_seconds: int = Field(default=3600, ge=300, le=86400)
     auto_update_idle_seconds: int = Field(default=300, ge=30, le=7200)
+    extensions: GatewayExtensionsConfig = Field(default_factory=GatewayExtensionsConfig)
     config_file_path: str | None = Field(default=None, exclude=True)
 
     @field_validator("discord_webhook_url")
@@ -166,10 +186,19 @@ class GatewayConfig(BaseModel):
     def _normalize_notify_channels(cls, value: list[str]) -> list[str]:
         return [ch.strip().lower() for ch in value if ch and ch.strip()]
 
-    @field_validator("notify_command")
+    @field_validator("notify_command", "assistant_node")
     @classmethod
     def _strip_optional_str(cls, value: str) -> str:
         return (value or "").strip()
+
+    @model_validator(mode="after")
+    def _sync_extensions_with_legacy_fields(self) -> "GatewayConfig":
+        """Synchronize legacy top-level fields with structured config.extensions."""
+        asst = self.extensions.assistant
+        if not asst.node_id and self.assistant_node:
+            asst.node_id = self.assistant_node
+        self.assistant_node = asst.node_id
+        return self
 
     @field_validator("signing_secret")
     @classmethod
@@ -260,15 +289,16 @@ def persist_gateway_notification_settings(config: GatewayConfig, updates: dict[s
     if not raw_path:
         return False
     cfg_path = Path(raw_path)
-    if not cfg_path.is_file():
-        return False
-    data = json.loads(cfg_path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        return False
-    for key, value in updates.items():
-        if key in _ALLOWED_NOTIFY_CONFIG_KEYS:
-            data[key] = value
-    write_restricted_json(cfg_path, data)
+    with _CONFIG_WRITE_LOCK:
+        if not cfg_path.is_file():
+            return False
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return False
+        for key, value in updates.items():
+            if key in _ALLOWED_NOTIFY_CONFIG_KEYS:
+                data[key] = value
+        write_restricted_json(cfg_path, data)
     return True
 
 
@@ -278,15 +308,16 @@ def persist_gateway_update_settings(config: GatewayConfig, updates: dict[str, ob
     if not raw_path:
         return False
     cfg_path = Path(raw_path)
-    if not cfg_path.is_file():
-        return False
-    data = json.loads(cfg_path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        return False
-    for key, value in updates.items():
-        if key in _ALLOWED_UPDATE_CONFIG_KEYS:
-            data[key] = value
-    write_restricted_json(cfg_path, data)
+    with _CONFIG_WRITE_LOCK:
+        if not cfg_path.is_file():
+            return False
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return False
+        for key, value in updates.items():
+            if key in _ALLOWED_UPDATE_CONFIG_KEYS:
+                data[key] = value
+        write_restricted_json(cfg_path, data)
     return True
 
 
@@ -296,13 +327,34 @@ def persist_gateway_nodes(config: GatewayConfig) -> bool:
     if not raw_path:
         return False
     cfg_path = Path(raw_path)
-    if not cfg_path.is_file():
+    with _CONFIG_WRITE_LOCK:
+        if not cfg_path.is_file():
+            return False
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return False
+        data["nodes"] = {nid: node.model_dump(mode="json") for nid, node in config.nodes.items()}
+        write_restricted_json(cfg_path, data)
+    return True
+
+
+def persist_gateway_extensions(config: GatewayConfig) -> bool:
+    """Persist config.extensions atomically to the active gateway_config.json file with 0600 mode."""
+    raw_path = (config.config_file_path or "").strip()
+    if not raw_path:
         return False
-    data = json.loads(cfg_path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        return False
-    data["nodes"] = {nid: node.model_dump(mode="json") for nid, node in config.nodes.items()}
-    write_restricted_json(cfg_path, data)
+    cfg_path = Path(raw_path)
+    with _CONFIG_WRITE_LOCK:
+        if not cfg_path.is_file():
+            return False
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return False
+        data["extensions"] = config.extensions.model_dump(mode="json")
+        # Keep top-level assistant_node alias in sync if present
+        if "assistant_node" in data or config.extensions.assistant.node_id:
+            data["assistant_node"] = config.extensions.assistant.node_id
+        write_restricted_json(cfg_path, data)
     return True
 
 

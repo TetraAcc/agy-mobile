@@ -62,20 +62,27 @@ class TaskCompletionBanner {
     required TaskCompletionNotice notice,
     required String statusLabel,
     required String actionLabel,
-    String dismissAllTooltip = '关闭全部',
+    String? dismissAllTooltip,
     required VoidCallback onJump,
     Duration duration = const Duration(seconds: 6),
   }) {
     final overlay = Overlay.maybeOf(context, rootOverlay: true) ??
         Overlay.maybeOf(context);
     if (overlay == null) return;
+    final lang = Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh';
+    final effectiveDismissAll = dismissAllTooltip ??
+        switch (lang) {
+          'en' => 'Dismiss all',
+          'ja' => 'すべて閉じる',
+          _ => '关闭全部',
+        };
 
     final key = notice.dedupKey;
     final req = _QueuedBannerRequest(
       notice: notice,
       statusLabel: statusLabel,
       actionLabel: actionLabel,
-      dismissAllTooltip: dismissAllTooltip,
+      dismissAllTooltip: effectiveDismissAll,
       onJump: onJump,
       duration: duration,
       theme: Theme.of(context),

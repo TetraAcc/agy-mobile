@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../core/l10n/l10n_ext.dart';
-import '../../core/theme/app_colors.dart';
 import '../../models/quote_item.dart';
+import '../../core/theme/surface_tokens.dart';
 
 /// Unified dock displayed above the chat composer whenever one or more text
 /// excerpts or annotations have been quoted from chat messages, diffs, files,
@@ -27,15 +27,15 @@ class QuoteDraftBar extends StatelessWidget {
   Widget build(BuildContext context) {
     if (items.isEmpty) return const SizedBox.shrink();
     final primary = Theme.of(context).colorScheme.primary;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final cardBg = isDark ? AppColors.darkCard : AppColors.lightCard;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final surface = context.surfaces.cardBg;
+    final cardBg = context.surfaces.elevatedBg;
+    final border = context.surfaces.hairline;
     final textPrimary =
-        isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+        context.surfaces.textPrimary;
     final textSecondary =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+        context.surfaces.textSecondary;
     final textTertiary =
-        isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+        context.surfaces.textTertiary;
 
     return Container(
       key: const ValueKey('quote_draft_bar'),

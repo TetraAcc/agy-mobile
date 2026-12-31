@@ -8,7 +8,7 @@ class WebEmbedFrame extends StatelessWidget {
   final String? htmlContent;
   final String? url;
   final bool isDark;
-  final Color primaryColor;
+  final Color? primaryColor;
   final int reloadNonce;
   final VoidCallback? onOpenExternal;
   final VoidCallback? onSwitchToSource;
@@ -29,11 +29,11 @@ class WebEmbedFrame extends StatelessWidget {
     super.key,
     required String this.url,
     required this.isDark,
+    this.primaryColor,
     this.reloadNonce = 0,
     this.onOpenExternal,
     this.onDownload,
   })  : htmlContent = null,
-        primaryColor = const Color(0xFF10B981),
         onSwitchToSource = null;
 
   @override
@@ -42,7 +42,7 @@ class WebEmbedFrame extends StatelessWidget {
       htmlContent: htmlContent,
       url: url,
       isDark: isDark,
-      primaryColor: primaryColor,
+      primaryColor: primaryColor ?? Theme.of(context).colorScheme.primary,
       reloadNonce: reloadNonce,
       onOpenExternal: onOpenExternal,
       onSwitchToSource: onSwitchToSource,

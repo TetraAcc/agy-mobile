@@ -18,6 +18,24 @@
   "notify_min_run_seconds": 15.0,
   "notify_ask_question_delay_seconds": 10.0,
   "public_base_url": "",
+  "extensions": {
+    "assistant": {
+      "enabled": false,
+      "node_id": "",
+      "allowed_roles": ["admin"],
+      "allowed_users": [],
+      "enabled_plugins": ["webclass", "mail", "quota"]
+    },
+    "widget_calendar": {
+      "enabled": false,
+      "timezone_offset_hours": 9,
+      "default_mail_db": "",
+      "default_timetable_path": "",
+      "default_webclass_path": "",
+      "room_labels": {},
+      "profiles": {}
+    }
+  },
   "nodes": {
     "deck": {
       "name": "Steam Deck",

@@ -10,6 +10,7 @@ import '../../core/config/server_config.dart';
 import '../../core/config/session_cache_store.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/token_store.dart';
+import '../../core/platform/android_native_bridge.dart';
 import '../../models/models.dart';
 
 enum AuthStatus { checking, unauthenticated, authenticated }
@@ -58,6 +59,7 @@ final apiClientProvider = Provider<ApiClient>((ref) {
   client.onSessionExpired = () {
     ref.read(authControllerProvider.notifier).handleSessionExpired();
   };
+  ref.onDispose(client.dispose);
   return client;
 });
 
@@ -122,6 +124,12 @@ class AuthController extends Notifier<AuthState> {
     if (direct.isEmpty || direct == primary || _api.isWebPlatform) return;
     try {
       final directOk = await _api.probeGatewayHealth(direct);
+      // Guard against gateway switch while probe was in flight.
+      final cur = state.serverConfig;
+      if (cur.effectivePrimaryUrl.trim() != primary ||
+          cur.directBaseUrl.trim() != direct) {
+        return;
+      }
       final target = directOk ? direct : primary;
       if (_api.serverConfig.baseUrl != target) {
         final updated = ServerConfig(
@@ -136,6 +144,19 @@ class AuthController extends Notifier<AuthState> {
     } catch (_) {}
   }
 
+  Future<void> _clearAllUserScopes(ServerConfig cfg, String userId) async {
+    final urls = <String>{
+      cfg.baseUrl,
+      cfg.effectivePrimaryUrl,
+      if (cfg.directBaseUrl.isNotEmpty) cfg.directBaseUrl,
+    };
+    for (final url in urls) {
+      final scope = SessionCacheStore.scopeKeyFor(baseUrl: url, userId: userId);
+      await OfflineOutboxStore.clear(scopeKey: scope);
+      await SessionCacheStore.clear(scopeKey: scope);
+    }
+  }
+
   Future<void> restoreSession() async {
     final cfg = await ServerConfig.load();
     _api.updateServerConfig(cfg);
@@ -148,18 +169,13 @@ class AuthController extends Notifier<AuthState> {
           state = state.copyWith(status: AuthStatus.authenticated, user: cached, errorMessage: '');
         }
         try {
-          final me = await _api.getMe();
+          final me = await _api.getMe().timeout(const Duration(seconds: 12));
           await _cacheUserProfile(me);
           state = state.copyWith(status: AuthStatus.authenticated, user: me, errorMessage: '');
           return;
         } on UnauthorizedException {
-          final refreshed = await _api.tryRefreshSession();
-          if (refreshed) {
-            final me = await _api.getMe();
-            await _cacheUserProfile(me);
-            state = state.copyWith(status: AuthStatus.authenticated, user: me, errorMessage: '');
-            return;
-          }
+          // ApiClient's 401 interceptor already performed a single locked
+          // /api/v2/auth/refresh attempt and retried getMe() before throwing.
           await _clearWebCachedUser();
         } catch (_) {
           if (cached != null) {
@@ -318,13 +334,12 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> logout() async {
-    final baseUrl = state.serverConfig.baseUrl;
+    final cfg = state.serverConfig;
     final userId = state.user != null ? '${state.user!.id}' : '';
-    final scope = SessionCacheStore.scopeKeyFor(baseUrl: baseUrl, userId: userId);
     await _api.logout();
     await _clearWebCachedUser();
-    await OfflineOutboxStore.clear(scopeKey: scope);
-    await SessionCacheStore.clear(scopeKey: scope);
+    await _clearAllUserScopes(cfg, userId);
+    unawaited(AndroidNativeBridge.clearWidgetAuth());
     state = state.copyWith(
       status: AuthStatus.unauthenticated,
       clearUser: true,
@@ -335,12 +350,11 @@ class AuthController extends Notifier<AuthState> {
 
   void handleSessionExpired() {
     if (state.status == AuthStatus.authenticated) {
-      final baseUrl = state.serverConfig.baseUrl;
+      final cfg = state.serverConfig;
       final userId = state.user != null ? '${state.user!.id}' : '';
-      final scope = SessionCacheStore.scopeKeyFor(baseUrl: baseUrl, userId: userId);
       unawaited(_clearWebCachedUser());
-      unawaited(OfflineOutboxStore.clear(scopeKey: scope));
-      unawaited(SessionCacheStore.clear(scopeKey: scope));
+      unawaited(_clearAllUserScopes(cfg, userId));
+      unawaited(AndroidNativeBridge.clearWidgetAuth());
       state = state.copyWith(
         status: AuthStatus.unauthenticated,
         clearUser: true,

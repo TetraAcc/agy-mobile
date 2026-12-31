@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../core/l10n/l10n_ext.dart';
-import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class ArchivedSessionsDialog extends StatefulWidget {
   final bool isDark;
@@ -90,8 +90,8 @@ class _ArchivedSessionsDialogState extends State<ArchivedSessionsDialog> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final primary = Theme.of(context).colorScheme.primary;
-    final muted = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final muted = context.surfaces.textSecondary;
+    final borderColor = context.surfaces.hairline;
     final q = _query.trim().toLowerCase();
     final filtered = q.isEmpty
         ? _items

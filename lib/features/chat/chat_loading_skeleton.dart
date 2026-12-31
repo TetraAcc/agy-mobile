@@ -1,18 +1,21 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_colors.dart';
+import '../../core/config/app_runtime_config.dart';
+import '../../core/theme/surface_tokens.dart';
 
 /// Soft pulsing skeleton placeholder shown while loading or switching chat sessions.
 class ChatLoadingSkeleton extends StatefulWidget {
   final bool isDark;
   final double maxContentWidth;
   final String? statusText;
+  final bool? enableAnimations;
 
   const ChatLoadingSkeleton({
     super.key,
     required this.isDark,
     this.maxContentWidth = 780.0,
     this.statusText,
+    this.enableAnimations,
   });
 
   @override
@@ -30,18 +33,28 @@ class _ChatLoadingSkeletonState extends State<ChatLoadingSkeleton>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1100),
+      value: 0.6,
     );
-    final isWidgetTest = WidgetsBinding.instance.runtimeType
-        .toString()
-        .contains('TestWidgetsFlutterBinding');
-    if (!isWidgetTest) {
-      _controller.repeat(reverse: true);
-    } else {
-      _controller.value = 0.6;
-    }
     _opacity = Tween<double>(begin: 0.42, end: 0.88).animate(
       CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final allow = (widget.enableAnimations ?? AppRuntimeConfig.of(context).enableAmbientAnimations) &&
+        !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    if (allow) {
+      if (!_controller.isAnimating) {
+        _controller.repeat(reverse: true);
+      }
+    } else {
+      if (_controller.isAnimating) {
+        _controller.stop();
+      }
+      _controller.value = 0.6;
+    }
   }
 
   @override
@@ -52,10 +65,10 @@ class _ChatLoadingSkeletonState extends State<ChatLoadingSkeleton>
 
   @override
   Widget build(BuildContext context) {
-    final blockColor = widget.isDark ? AppColors.darkCard : AppColors.lightCard;
-    final surfaceColor = widget.isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final borderColor = widget.isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final mutedText = widget.isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final blockColor = context.surfaces.elevatedBg;
+    final surfaceColor = context.surfaces.cardBg;
+    final borderColor = context.surfaces.hairline;
+    final mutedText = context.surfaces.textSecondary;
 
     Widget bar({double? width, required double height, double radius = 6, Color? color}) {
       return Container(
@@ -103,9 +116,7 @@ class _ChatLoadingSkeletonState extends State<ChatLoadingSkeleton>
                     decoration: BoxDecoration(
                       border: Border(
                         left: BorderSide(
-                          color: widget.isDark
-                              ? AppColors.darkBorderStrong
-                              : AppColors.lightBorderStrong,
+                          color: context.surfaces.hairlineStrong,
                           width: 2,
                         ),
                       ),

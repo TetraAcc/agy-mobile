@@ -110,6 +110,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   Win32Window::Point origin(40, 40);
   Win32Window::Size size(1360, 860);
   if (!window.Create(L"TetraSync", origin, size)) {
+    ::CoUninitialize();
     if (single_mutex) {
       ::CloseHandle(single_mutex);
     }

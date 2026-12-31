@@ -4,6 +4,7 @@ import 'package:agy_remote/models/models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:agy_remote/core/config/app_runtime_config.dart';
 
 void main() {
   const user = UserProfile(
@@ -11,12 +12,12 @@ void main() {
     username: 'tetra',
     displayName: 'Tetra',
     role: 'admin',
-    defaultNode: 'node_c',
+    defaultNode: 'lab_pc',
   );
   const nodes = [
     HostNode(id: 'windows', name: 'Windows PC', isOnline: true, engineAlive: true, canWrite: true),
-    HostNode(id: 'node_c', name: 'Lab PC', isOnline: true, engineAlive: true, canWrite: true),
-    HostNode(id: 'node_b', name: 'node_b PC', isOnline: false, engineAlive: false, canWrite: true),
+    HostNode(id: 'lab_pc', name: 'Lab PC', isOnline: true, engineAlive: true, canWrite: true),
+    HostNode(id: 'alice_pc', name: 'Alice PC', isOnline: false, engineAlive: false, canWrite: true),
   ];
 
   testWidgets('顶部横向药丸清爽展示节点名（无 Tooltip），支持展开列表与回调', (tester) async {
@@ -24,7 +25,7 @@ void main() {
     bool expandedFull = false;
 
     await tester.pumpWidget(
-      ProviderScope(
+      AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
         child: MaterialApp(
           home: Scaffold(
             body: Center(
@@ -41,7 +42,7 @@ void main() {
             ),
           ),
         ),
-      ),
+      )),
     );
     await tester.pump();
 
@@ -52,7 +53,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
 
     expect(find.text('Windows PC'), findsOneWidget);
-    expect(find.text('node_b PC'), findsOneWidget);
+    expect(find.text('Alice PC'), findsOneWidget);
     expect(find.text('离线'), findsOneWidget);
 
     await tester.tap(find.text('Windows PC'));
@@ -69,7 +70,7 @@ void main() {
     DesktopWindowService.instance.capsuleDockNotifier.value = CapsuleDockEdge.right;
 
     await tester.pumpWidget(
-      const ProviderScope(
+      const AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
         child: MaterialApp(
           home: Scaffold(
             body: Center(
@@ -85,7 +86,7 @@ void main() {
             ),
           ),
         ),
-      ),
+      )),
     );
     await tester.pump();
 
@@ -98,7 +99,7 @@ void main() {
     DesktopWindowService.instance.capsuleDockNotifier.value = CapsuleDockEdge.top;
 
     await tester.pumpWidget(
-      const ProviderScope(
+      const AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
         child: MaterialApp(
           home: Scaffold(
             body: Center(
@@ -114,7 +115,7 @@ void main() {
             ),
           ),
         ),
-      ),
+      )),
     );
     await tester.pump();
 
@@ -130,7 +131,7 @@ void main() {
     DesktopWindowService.instance.capsuleDockNotifier.value = CapsuleDockEdge.top;
 
     await tester.pumpWidget(
-      const ProviderScope(
+      const AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
         child: MaterialApp(
           home: Scaffold(
             body: Center(
@@ -146,7 +147,7 @@ void main() {
             ),
           ),
         ),
-      ),
+      )),
     );
     await tester.pump();
 
@@ -166,7 +167,7 @@ void main() {
     DesktopWindowService.instance.capsuleDockNotifier.value = CapsuleDockEdge.top;
 
     await tester.pumpWidget(
-      const ProviderScope(
+      const AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
         child: MaterialApp(
           home: Scaffold(
             body: Center(
@@ -182,7 +183,7 @@ void main() {
             ),
           ),
         ),
-      ),
+      )),
     );
     await tester.pump();
 

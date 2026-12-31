@@ -15,7 +15,7 @@ import 'package:agy_remote/models/session_item.dart';
 
 void main() {
   test('P1-14: ServerConfig.normalizeBaseUrl defaults remote hosts to https and LAN to http', () {
-    expect(ServerConfig.normalizeBaseUrl('192.168.0.21:8768'), 'http://192.168.0.21:8768');
+    expect(ServerConfig.normalizeBaseUrl('192.168.1.10:8768'), 'http://192.168.1.10:8768');
     expect(ServerConfig.normalizeBaseUrl('100.64.0.10:8768'), 'http://100.64.0.10:8768');
     expect(ServerConfig.normalizeBaseUrl('localhost:8768'), 'http://localhost:8768');
     expect(ServerConfig.normalizeBaseUrl('agy.example.com'), 'https://agy.example.com');

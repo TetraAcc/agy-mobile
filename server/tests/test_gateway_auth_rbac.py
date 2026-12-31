@@ -106,13 +106,14 @@ def test_refresh_token_rotation_and_reuse_detection(tmp_path: Path) -> None:
         rt2 = r2.json()["tokens"]["refresh_token"]
         assert rt2 != rt1
 
-        # Concurrent retry within 30s grace window succeeds without revoking rt2
+        # Concurrent retry / aborted reload within 30s grace window succeeds and heals cookie jar
         client.cookies.clear()
         grace = client.post("/api/v2/auth/refresh", json={"refresh_token": rt1})
         assert grace.status_code == 200
-        assert grace.json()["tokens"]["refresh_token"] == ""
+        rt3 = grace.json()["tokens"]["refresh_token"]
+        assert rt3 and rt3 not in (rt1, rt2)
 
-        # Simulate elapsed grace window (>30s), then replaying old rt1 must fail & revoke rt2
+        # Simulate elapsed grace window (>30s), then replaying old rt1 must fail & revoke rt3
         with db._open() as conn:
             conn.execute(
                 "UPDATE refresh_sessions SET revoked_at = ? WHERE token_hash = ?",
@@ -125,7 +126,7 @@ def test_refresh_token_rotation_and_reuse_detection(tmp_path: Path) -> None:
         assert replay.status_code == 401
 
         client.cookies.clear()
-        after_reuse = client.post("/api/v2/auth/refresh", json={"refresh_token": rt2})
+        after_reuse = client.post("/api/v2/auth/refresh", json={"refresh_token": rt3})
         assert after_reuse.status_code == 401
     db.close()
 
@@ -432,7 +433,7 @@ def test_private_repo_apk_signed_redirect(tmp_path: Path, monkeypatch) -> None:
     cfg = GatewayConfig(
         signing_secret="test-secret-012345678901234567890123456789",
         internal_secret="internal-secret-01234567890123456789",
-        github_repo="TetraAcc/TetraSync",
+        github_repo="TetraAcc/agy-mobile",
         nodes={},
     )
     db = HubDatabase(tmp_path / "hub_apk.db")
@@ -462,9 +463,9 @@ def test_private_repo_apk_signed_redirect(tmp_path: Path, monkeypatch) -> None:
                     "assets": [
                         {
                             "id": 844030957,
-                            "name": "tetrasync-v2.5.3-b5038.apk",
+                            "name": "agy-remote-v2.5.3-b5038.apk",
                             "size": 25705073,
-                            "browser_download_url": "https://github.com/TetraAcc/TetraSync/releases/download/v2.5.3/tetrasync-v2.5.3-b5038.apk",
+                            "browser_download_url": "https://github.com/TetraAcc/agy-mobile/releases/download/v2.5.3/agy-remote-v2.5.3-b5038.apk",
                         }
                     ],
                 },
@@ -485,22 +486,22 @@ def test_private_repo_apk_signed_redirect(tmp_path: Path, monkeypatch) -> None:
         hdr = {
             "Authorization": f"Bearer {login.json()['tokens']['access_token']}",
             "X-Forwarded-Proto": "https",
-            "X-Forwarded-Host": "agy.tetraacc.me",
+            "X-Forwarded-Host": "gateway.example.com",
         }
         r = client.get("/api/v2/app/latest", headers=hdr)
         assert r.status_code == 200
         apk_url = r.json()["apk_url"]
-        assert apk_url.startswith("https://agy.tetraacc.me/api/v2/app/latest/apk?asset_id=844030957&")
+        assert apk_url.startswith("https://gateway.example.com/api/v2/app/latest/apk?asset_id=844030957&")
         exp_val = int(apk_url.split("exp=")[1].split("&")[0])
         assert exp_val - int(time.time()) >= 36000
 
         # Valid signed URL proxies & caches binary without requiring JWT or leaking Authorization to CDN
-        rel_path = apk_url.replace("https://agy.tetraacc.me", "")
+        rel_path = apk_url.replace("https://gateway.example.com", "")
         dl1 = client.get(rel_path, follow_redirects=False)
         assert dl1.status_code == 200
         assert dl1.content == b"APK_BINARY_PAYLOAD_12345"
         assert dl1.headers.get("x-release-cache") == "MISS"
-        assert "tetrasync-v2.5.3-b5038.apk" in dl1.headers.get("content-disposition", "")
+        assert "agy-remote-v2.5.3-b5038.apk" in dl1.headers.get("content-disposition", "")
         assert cdn_calls == 1
 
         dl2 = client.get(rel_path, follow_redirects=False)

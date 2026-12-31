@@ -117,13 +117,17 @@ Future<({bool ok, bool cancelled, String? error})> implDownloadUrlToLocalFile({
         headers: const {'User-Agent': 'tetrasync-android-updater'},
       ),
     );
-    await dio.download(
-      url,
-      tmpPath,
-      cancelToken: cancelToken is CancelToken ? cancelToken : null,
-      deleteOnError: true,
-      onReceiveProgress: onProgress,
-    );
+    try {
+      await dio.download(
+        url,
+        tmpPath,
+        cancelToken: cancelToken is CancelToken ? cancelToken : null,
+        deleteOnError: true,
+        onReceiveProgress: onProgress,
+      );
+    } finally {
+      dio.close();
+    }
     if (await file.exists()) {
       await file.delete();
     }
@@ -164,3 +168,13 @@ String _formatDownloadDioError(DioException e) {
       return msg.isNotEmpty ? '安装包下载失败：$msg' : '安装包下载失败';
   }
 }
+
+Future<T> implRunWithCrossTabAuthLock<T>({
+  required String lockName,
+  required Future<T> Function() task,
+}) =>
+    task();
+
+int? implReadWebStorageInt(String key) => null;
+
+void implWriteWebStorageInt(String key, int value) {}

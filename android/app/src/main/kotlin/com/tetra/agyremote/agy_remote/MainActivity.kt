@@ -36,7 +36,7 @@ import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
     companion object {
-        private const val CHANNEL_NAME = "com.tetra.agyremote/android_native"
+        private const val CHANNEL_NAME = "com.tetra.agyremote.agy_remote/android_native"
         private const val ALERT_CHANNEL_ID = "agy_alerts"
         private const val REQ_CAPTURE_PHOTO = 4101
         private const val REQ_NOTIF_PERMISSION = 4102
@@ -197,6 +197,14 @@ class MainActivity : FlutterActivity() {
                             if (k != null) sumObj.put(k.toString(), JSONObject.wrap(v))
                         }
                         TetraWidgetStore.saveSummaryJson(applicationContext, sumObj.toString())
+                    }
+                    val themeMap = call.argument<Map<*, *>>("themeConfig")
+                    if (themeMap != null) {
+                        val themeObj = JSONObject()
+                        for ((k, v) in themeMap) {
+                            if (k != null) themeObj.put(k.toString(), JSONObject.wrap(v))
+                        }
+                        TetraWidgetStore.saveThemeConfig(applicationContext, themeObj.toString())
                     }
                     TetraWidgetStore.notifyAllWidgets(applicationContext)
                     result.success(null)

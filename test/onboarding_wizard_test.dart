@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:agy_remote/core/config/app_runtime_config.dart';
 
 class _TestAuthController extends AuthController {
   @override
@@ -159,7 +160,7 @@ void main() {
 
   testWidgets('LoginScreen exposes onboarding button and opens wizard', (tester) async {
     await tester.pumpWidget(
-      ProviderScope(
+      AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
         overrides: [
           authControllerProvider.overrideWith(_TestAuthController.new),
         ],
@@ -169,7 +170,7 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           home: LoginScreen(),
         ),
-      ),
+      )),
     );
     await tester.pumpAndSettle();
 

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:agy_remote/core/config/app_runtime_config.dart';
 
 AgentMessage _makeUserMsg(int step, String content, {String ts = '2026-11-29T10:00:00Z'}) {
   return AgentMessage(
@@ -271,10 +272,10 @@ void main() {
       );
 
       await tester.pumpWidget(
-        ProviderScope(
+        AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
           overrides: [hubControllerProvider.overrideWith(() => fakeHub)],
           child: const MaterialApp(home: HomeScreen(user: testUser)),
-        ),
+        )),
       );
       await tester.pumpAndSettle();
 
@@ -332,10 +333,10 @@ void main() {
       );
 
       await tester.pumpWidget(
-        ProviderScope(
+        AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
           overrides: [hubControllerProvider.overrideWith(() => fakeHub)],
           child: const MaterialApp(home: HomeScreen(user: testUser)),
-        ),
+        )),
       );
       await tester.pumpAndSettle();
 
@@ -399,10 +400,10 @@ void main() {
       ];
 
       await tester.pumpWidget(
-        ProviderScope(
+        AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
           overrides: [hubControllerProvider.overrideWith(() => fakeHub)],
           child: const MaterialApp(home: HomeScreen(user: testUser)),
-        ),
+        )),
       );
       await tester.pumpAndSettle();
 
@@ -449,10 +450,10 @@ void main() {
       );
 
       await tester.pumpWidget(
-        ProviderScope(
+        AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
           overrides: [hubControllerProvider.overrideWith(() => fakeHub)],
           child: const MaterialApp(home: HomeScreen(user: testUser)),
-        ),
+        )),
       );
       await tester.pumpAndSettle();
 
@@ -546,10 +547,10 @@ void main() {
       );
 
       await tester.pumpWidget(
-        ProviderScope(
+        AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
           overrides: [hubControllerProvider.overrideWith(() => fakeHub)],
           child: const MaterialApp(home: HomeScreen(user: testUser)),
-        ),
+        )),
       );
       await tester.pumpAndSettle();
 
@@ -600,10 +601,10 @@ void main() {
       );
 
       await tester.pumpWidget(
-        ProviderScope(
+        AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
           overrides: [hubControllerProvider.overrideWith(() => fakeHub)],
           child: const MaterialApp(home: HomeScreen(user: testUser)),
-        ),
+        )),
       );
       await tester.pumpAndSettle();
 

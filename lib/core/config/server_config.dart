@@ -163,17 +163,27 @@ class ServerConfig {
   }) async {
     final normalized = normalizeBaseUrl(rawUrl);
     final prefs = await SharedPreferences.getInstance();
+    final prevRaw = (prefs.getString(_prefKey) ?? '').trim();
+    final prevPrimary = prevRaw.isNotEmpty ? normalizeBaseUrl(prevRaw) : '';
+    final primaryChanged = prevPrimary.isNotEmpty && prevPrimary != normalized;
     await prefs.setString(_prefKey, normalized);
     String direct;
     if (directUrl != null) {
       final cleanDirect = directUrl.trim();
       if (cleanDirect.isEmpty) {
         await prefs.remove(_directPrefKey);
+        await prefs.remove(_fastActivePrefKey);
         direct = '';
       } else {
         direct = normalizeBaseUrl(cleanDirect);
         await prefs.setString(_directPrefKey, direct);
       }
+    } else if (primaryChanged) {
+      // Switching to a different primary gateway must clear any previous
+      // gateway's LAN direct URL so racing cannot send credentials to the old host.
+      await prefs.remove(_directPrefKey);
+      await prefs.remove(_fastActivePrefKey);
+      direct = '';
     } else {
       final existing = (prefs.getString(_directPrefKey) ?? '').trim();
       direct = existing.isNotEmpty ? normalizeBaseUrl(existing) : '';
@@ -221,40 +231,62 @@ class ServerConfig {
     }
   }
 
-  static Future<List<SavedGatewayEntry>> recordGateway({
-    required String rawUrl,
-    String username = '',
-  }) async {
-    final normUrl = _normalizeUrlOrNull(rawUrl);
-    if (normUrl == null) return loadSavedGateways();
-    final existing = await loadSavedGateways();
-    final cleanUser = username.trim();
-    final prev = existing.where((e) => e.url == normUrl).firstOrNull;
-    final next = <SavedGatewayEntry>[
-      SavedGatewayEntry(
-        url: normUrl,
-        lastUsername: cleanUser.isNotEmpty ? cleanUser : (prev?.lastUsername ?? ''),
-        lastUsedMs: DateTime.now().millisecondsSinceEpoch,
-      ),
-      ...existing.where((e) => e.url != normUrl),
-    ].take(_maxSavedGateways).toList(growable: false);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _savedGatewaysPrefKey,
-      jsonEncode(next.map((e) => e.toJson()).toList(growable: false)),
-    );
+  static Future<void> _savedGatewaysWriteChain = Future<void>.value();
+
+  static Future<T> _serializeGatewayWrite<T>(Future<T> Function() action) {
+    final next = _savedGatewaysWriteChain.then((_) => action());
+    _savedGatewaysWriteChain = next.then((_) {}, onError: (_) {});
     return next;
   }
 
-  static Future<List<SavedGatewayEntry>> removeSavedGateway(String rawUrl) async {
-    final normUrl = _normalizeUrlOrNull(rawUrl) ?? rawUrl.trim();
-    final existing = await loadSavedGateways();
-    final next = existing.where((e) => e.url != normUrl).toList(growable: false);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _savedGatewaysPrefKey,
-      jsonEncode(next.map((e) => e.toJson()).toList(growable: false)),
-    );
-    return next;
+  static Future<List<SavedGatewayEntry>> recordGateway({
+    required String rawUrl,
+    String username = '',
+  }) {
+    return _serializeGatewayWrite(() async {
+      try {
+        final normUrl = _normalizeUrlOrNull(rawUrl);
+        if (normUrl == null) return await loadSavedGateways();
+        final existing = await loadSavedGateways();
+        final cleanUser = username.trim();
+        final prev = existing.where((e) => e.url == normUrl).firstOrNull;
+        final next = <SavedGatewayEntry>[
+          SavedGatewayEntry(
+            url: normUrl,
+            lastUsername:
+                cleanUser.isNotEmpty ? cleanUser : (prev?.lastUsername ?? ''),
+            lastUsedMs: DateTime.now().millisecondsSinceEpoch,
+          ),
+          ...existing.where((e) => e.url != normUrl),
+        ].take(_maxSavedGateways).toList(growable: false);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          _savedGatewaysPrefKey,
+          jsonEncode(next.map((e) => e.toJson()).toList(growable: false)),
+        );
+        return next;
+      } catch (_) {
+        return const [];
+      }
+    });
+  }
+
+  static Future<List<SavedGatewayEntry>> removeSavedGateway(String rawUrl) {
+    return _serializeGatewayWrite(() async {
+      try {
+        final normUrl = _normalizeUrlOrNull(rawUrl) ?? rawUrl.trim();
+        final existing = await loadSavedGateways();
+        final next =
+            existing.where((e) => e.url != normUrl).toList(growable: false);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          _savedGatewaysPrefKey,
+          jsonEncode(next.map((e) => e.toJson()).toList(growable: false)),
+        );
+        return next;
+      } catch (_) {
+        return const [];
+      }
+    });
   }
 }

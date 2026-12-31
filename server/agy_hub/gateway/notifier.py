@@ -199,7 +199,7 @@ class DiscordNotificationMonitor:
         if self._webhook_sender is not None:
             return await self._webhook_sender(url, payload)
         headers = {
-            "User-Agent": "AGYRemoteHub/2.5 (+https://github.com/TetraAcc/TetraSync)",
+            "User-Agent": "AGYRemoteHub/2.5 (+https://github.com/TetraAcc/agy-mobile)",
             "Accept": "application/json",
         }
         try:
@@ -374,6 +374,7 @@ class DiscordNotificationMonitor:
         cleaned_to = (to or "").strip()
         if cleaned_to:
             argv.extend(["--to", cleaned_to])
+        proc: asyncio.subprocess.Process | None = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv,
@@ -390,6 +391,15 @@ class DiscordNotificationMonitor:
             err = (stderr or stdout or b"").decode("utf-8", errors="replace").strip()[:180]
             return False, f"{channel} 推送失败 (exit {proc.returncode}): {err}"
         except asyncio.TimeoutError:
+            if proc is not None and proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=3.0)
+                except Exception:
+                    pass
             return False, f"{channel} 推送超时 (>15s)"
         except Exception as exc:
             return False, f"{channel} 推送异常: {exc}"
@@ -734,6 +744,12 @@ class DiscordNotificationMonitor:
                         project_name=tracked.project_name,
                         duration_label=_format_duration_label(elapsed),
                     )
+
+            # Prune stale non-running sessions that disappeared from meta_map to avoid unbounded growth.
+            for t_key in [k for k in self._tracked if k[0] == node_id]:
+                t_state = self._tracked.get(t_key)
+                if t_state is not None and not t_state.running and t_key[1] not in meta_map and t_key[1] not in running_ids:
+                    self._tracked.pop(t_key, None)
 
             if not is_primed:
                 self._primed_nodes.add(node_id)

@@ -3,7 +3,7 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_card"
+    android:background="@drawable/widget_bg_shell_slate_dark"
     android:orientation="vertical"
     android:padding="13dp">
     <LinearLayout
@@ -19,9 +19,10 @@
             android:adjustViewBounds="true"
             android:scaleType="fitStart" />
         <ImageView
+            android:id="@+id/widget_breath_dot"
             android:layout_width="7dp"
             android:layout_height="7dp"
-            android:src="@drawable/widget_dot_green" />
+            android:scaleType="fitCenter" />
     </LinearLayout>
 
     <ImageView

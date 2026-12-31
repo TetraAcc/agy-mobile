@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import sys
 from pathlib import Path
 
@@ -24,7 +25,7 @@ def build_user_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
     p_add = subparsers.add_parser("add", help="Create a new user")
     p_add.add_argument("--db", default="hub.db", help="Path to hub.db")
     p_add.add_argument("--username", required=True)
-    p_add.add_argument("--password", required=True)
+    p_add.add_argument("--password", default="", help="Password (omit to prompt interactively)")
     p_add.add_argument("--display-name", default="")
     p_add.add_argument("--role", choices=["admin", "member"], default="member")
     p_add.add_argument("--nodes", nargs="*", default=[], help="Allowed node IDs")
@@ -38,7 +39,7 @@ def build_user_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
     p_pwd = subparsers.add_parser("passwd", help="Reset a user password")
     p_pwd.add_argument("--db", default="hub.db")
     p_pwd.add_argument("--username", required=True)
-    p_pwd.add_argument("--password", required=True)
+    p_pwd.add_argument("--password", default="", help="New password (omit to prompt interactively)")
 
     p_grant = subparsers.add_parser("grant", help="Grant node access to a user")
     p_grant.add_argument("--db", default="hub.db")
@@ -70,10 +71,14 @@ def run_user_command(args: argparse.Namespace) -> int:
     try:
         cmd = args.user_cmd
         if cmd == "add":
+            password = args.password or getpass.getpass("Password (min 8 chars): ")
+            if len(password) < 8:
+                print("[-] Password must be at least 8 characters", file=sys.stderr)
+                return 1
             grants = _parse_grants(args.nodes, can_write=not args.readonly, can_delete=args.allow_delete)
             profile = db.create_user(
                 username=args.username,
-                password=args.password,
+                password=password,
                 display_name=args.display_name,
                 role=args.role,
                 default_node=args.default_node,
@@ -96,7 +101,11 @@ def run_user_command(args: argparse.Namespace) -> int:
             return 0
 
         if cmd == "passwd":
-            ok = db.update_password(args.username, args.password)
+            password = args.password or getpass.getpass("New password (min 8 chars): ")
+            if len(password) < 8:
+                print("[-] Password must be at least 8 characters", file=sys.stderr)
+                return 1
+            ok = db.update_password(args.username, password)
             print("[+] Password updated" if ok else "[-] User not found", file=sys.stdout if ok else sys.stderr)
             return 0 if ok else 1
 

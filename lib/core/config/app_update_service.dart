@@ -8,7 +8,7 @@ import '../platform/android_native_bridge.dart';
 import '../platform/platform_bridge.dart';
 import '../platform/windows_updater.dart';
 
-const String kFallbackAppVersion = '3.0.1';
+const String kFallbackAppVersion = '3.1.0';
 const String kAppVersionDefine = String.fromEnvironment('APP_VERSION', defaultValue: '');
 
 class AppReleaseInfo {
@@ -183,13 +183,16 @@ class AppUpdateService {
     if (kIsWeb) {
       final cached = _cachedWebVersion;
       if (cached != null && cached.isNotEmpty) return cached;
+      final dio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 3),
+          receiveTimeout: const Duration(seconds: 3),
+        ),
+      );
       try {
-        final resp = await Dio(
-          BaseOptions(
-            connectTimeout: const Duration(seconds: 3),
-            receiveTimeout: const Duration(seconds: 3),
-          ),
-        ).get<dynamic>(Uri.base.resolve('version.json').toString());
+        final resp = await dio.get<dynamic>(
+          Uri.base.resolve('version.json').toString(),
+        );
         if (resp.statusCode == 200) {
           final data = resp.data;
           final map = data is Map
@@ -203,7 +206,10 @@ class AppUpdateService {
             }
           }
         }
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        dio.close();
+      }
     }
     return kFallbackAppVersion;
   }
@@ -236,6 +242,15 @@ class AppUpdateService {
     } catch (_) {}
   }
 
+  static final RegExp _sha256HexRe = RegExp(r'^[0-9a-f]{64}$');
+
+  static bool _isAllowedDownloadUrl(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null) return false;
+    final scheme = uri.scheme.toLowerCase();
+    return (scheme == 'https' || scheme == 'http') && uri.host.isNotEmpty;
+  }
+
   static Future<({String? path, String? error, bool cancelled})> downloadApkToCache({
     required String apkUrl,
     required String filename,
@@ -246,8 +261,16 @@ class AppUpdateService {
     if (!AndroidNativeBridge.isAndroidNative) {
       return (path: null, error: '仅支持 Android 原生客户端内下载更新', cancelled: false);
     }
-    if (apkUrl.trim().isEmpty) {
+    if (!_isAllowedDownloadUrl(apkUrl)) {
       return (path: null, error: '未提供有效 APK 下载链接', cancelled: false);
+    }
+    final expectedHash = expectedSha256.trim().toLowerCase();
+    if (!_sha256HexRe.hasMatch(expectedHash)) {
+      return (
+        path: null,
+        error: '缺少有效的安装包 SHA256 校验值，已拒绝自动下载，请手动前往 GitHub Release 下载',
+        cancelled: false,
+      );
     }
     final dir = await AndroidNativeBridge.getDownloadsDir();
     if (dir == null || dir.isEmpty) {
@@ -269,13 +292,10 @@ class AppUpdateService {
     if (!dl.ok) {
       return (path: null, error: dl.error ?? '下载安装包失败', cancelled: false);
     }
-    final expectedHash = expectedSha256.trim().toLowerCase();
-    if (expectedHash.isNotEmpty) {
-      final actualHash = await PlatformBridge.computeFileSha256(savePath);
-      if (actualHash == null || actualHash != expectedHash) {
-        await PlatformBridge.deleteLocalFile(savePath);
-        return (path: null, error: '安装包 SHA256 校验失败，已删除损坏文件，请重试', cancelled: false);
-      }
+    final actualHash = await PlatformBridge.computeFileSha256(savePath);
+    if (actualHash == null || actualHash != expectedHash) {
+      await PlatformBridge.deleteLocalFile(savePath);
+      return (path: null, error: '安装包 SHA256 校验失败，已删除损坏文件，请重试', cancelled: false);
     }
     return (path: savePath, error: null, cancelled: false);
   }
@@ -290,8 +310,16 @@ class AppUpdateService {
     if (!WindowsUpdater.isWindowsNative) {
       return (path: null, error: '仅支持 Windows 原生客户端内下载更新', cancelled: false);
     }
-    if (windowsUrl.trim().isEmpty) {
+    if (!_isAllowedDownloadUrl(windowsUrl)) {
       return (path: null, error: '当前 Release 暂未附带 Windows 便携版压缩包', cancelled: false);
+    }
+    final expectedHash = expectedSha256.trim().toLowerCase();
+    if (!_sha256HexRe.hasMatch(expectedHash)) {
+      return (
+        path: null,
+        error: '缺少有效的安装包 SHA256 校验值，已拒绝自动更新，请手动前往 GitHub Release 下载',
+        cancelled: false,
+      );
     }
     final dir = await WindowsUpdater.getUpdateTempDir();
     if (dir == null || dir.isEmpty) {
@@ -312,13 +340,10 @@ class AppUpdateService {
     if (!dl.ok) {
       return (path: null, error: dl.error ?? '下载更新包失败', cancelled: false);
     }
-    final expectedHash = expectedSha256.trim().toLowerCase();
-    if (expectedHash.isNotEmpty) {
-      final actualHash = await PlatformBridge.computeFileSha256(savePath);
-      if (actualHash == null || actualHash != expectedHash) {
-        await PlatformBridge.deleteLocalFile(savePath);
-        return (path: null, error: '安装包 SHA256 校验失败，已删除损坏文件，请重试', cancelled: false);
-      }
+    final actualHash = await PlatformBridge.computeFileSha256(savePath);
+    if (actualHash == null || actualHash != expectedHash) {
+      await PlatformBridge.deleteLocalFile(savePath);
+      return (path: null, error: '安装包 SHA256 校验失败，已删除损坏文件，请重试', cancelled: false);
     }
     return (path: savePath, error: null, cancelled: false);
   }

@@ -29,7 +29,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get langEn => 'English';
 
   @override
-  String get loginSubtitle => 'Remote Agent Workspace';
+  String get loginSubtitle => 'Remote Collaboration Workbench';
 
   @override
   String get loginUsernameLabel => 'Username';
@@ -2529,7 +2529,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get hubNewBuild => 'Start building';
 
   @override
-  String get hubNewTuning => 'Start tuning';
+  String get hubNewTuning => 'Start a new session';
 
   @override
   String get hubNewChat => 'Start new chat';
@@ -4158,7 +4158,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsDirectUrlHint =>
-      'http://192.168.0.21:8768 or Tailscale URL (optional)';
+      'http://192.168.1.10:8768 or Tailscale URL (optional)';
 
   @override
   String get settingsNotifySection => 'Task Notifications';
@@ -4960,4 +4960,31 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get bannerPreviewSampleTitle =>
       'Sample: Background analysis & tests finished';
+
+  @override
+  String get hubSplitToHorizontalTip => 'Switch to left/right split';
+
+  @override
+  String get hubSplitToVerticalTip => 'Switch to top/bottom split';
+
+  @override
+  String get hubSwapVerticalSplitTip => 'Swap top/bottom panes';
+
+  @override
+  String get chatMsgForkShort => 'Fork';
+
+  @override
+  String get chatMsgForkedToast => 'Forked into new session';
+
+  @override
+  String get chatMsgForkedSessionTitle => 'Forked Session';
+
+  @override
+  String get chatPlanReviewTitle => 'Plan Review';
+
+  @override
+  String get chatPlanProceed => 'Proceed';
+
+  @override
+  String get chatPlanProceeded => 'Proceeded';
 }

@@ -7,6 +7,7 @@ import '../../core/network/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../models/models.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class NodeTransferDialog extends StatefulWidget {
   final bool isDark;
@@ -159,15 +160,15 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
   Widget build(BuildContext context) {
     final isDark = widget.isDark;
     final primary = Theme.of(context).colorScheme.primary;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final cardBg = isDark ? AppColors.darkCard : AppColors.lightCard;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final surface = context.surfaces.cardBg;
+    final cardBg = context.surfaces.elevatedBg;
+    final border = context.surfaces.hairline;
     final textPrimary =
-        isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+        context.surfaces.textPrimary;
     final textSecondary =
-        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+        context.surfaces.textSecondary;
     final textTertiary =
-        isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+        context.surfaces.textTertiary;
 
     return Dialog(
       backgroundColor: surface,
@@ -261,7 +262,7 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
                     child: DropdownButton<String>(
                       value: _selectedNodeId,
                       isExpanded: true,
-                      dropdownColor: isDark ? AppColors.darkCard : Colors.white,
+                      dropdownColor: context.surfaces.elevatedBg,
                       items: widget.targetNodes
                           .map(
                             (n) => DropdownMenuItem<String>(
@@ -316,7 +317,7 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
                     child: DropdownButton<String>(
                       value: _selectedRootId,
                       isExpanded: true,
-                      dropdownColor: isDark ? AppColors.darkCard : Colors.white,
+                      dropdownColor: context.surfaces.elevatedBg,
                       items: _roots
                           .map(
                             (r) => DropdownMenuItem<String>(
@@ -347,7 +348,7 @@ class _NodeTransferDialogState extends State<NodeTransferDialog> {
                   hintText: context.l10n.wsTransferSubdirHint,
                   hintStyle: TextStyle(fontSize: 12, color: textTertiary),
                   filled: true,
-                  fillColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+                  fillColor: context.surfaces.canvasBg,
                   contentPadding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),

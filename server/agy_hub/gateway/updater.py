@@ -73,8 +73,16 @@ def _parse_checksum_for_asset(text: str, asset_name: str) -> str:
     return ""
 
 
+_MAX_TAR_MEMBERS = 20000
+_MAX_TAR_TOTAL_BYTES = 512 * 1024 * 1024
+
+
 def _is_safe_tar_member(member: tarfile.TarInfo) -> bool:
-    if member.issym() or member.islnk() or member.isdev():
+    if not (member.isfile() or member.isdir()):
+        return False
+    if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+        return False
+    if member.size < 0 or member.size > _MAX_TAR_TOTAL_BYTES:
         return False
     name = member.name.replace("\\", "/")
     if not name or name.startswith("/") or re.match(r"^[a-zA-Z]:", name):
@@ -146,7 +154,7 @@ class GatewayUpdater:
         return (os.environ.get("AGY_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
 
     def _repo(self) -> str:
-        return (self.config.github_repo or "TetraAcc/TetraSync").strip().strip("/")
+        return (self.config.github_repo or "TetraAcc/agy-mobile").strip().strip("/")
 
     async def _gh_get(
         self,
@@ -166,8 +174,10 @@ class GatewayUpdater:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=follow_redirects) as gh_client:
             return await gh_client.get(url, headers=headers)
 
-    async def _count_running_sessions(self) -> int:
+    async def _count_running_sessions(self) -> tuple[int, bool]:
+        """Return (running_count, probe_ok). probe_ok is False if any online node failed probing."""
         total = 0
+        probe_ok = True
         nodes = self.registry.get_all_nodes()
         for node in nodes:
             if not node.online:
@@ -181,7 +191,7 @@ class GatewayUpdater:
                 method="GET",
                 path=path,
                 user="gateway-updater",
-                permissions="read",
+                permissions='{"can_write":false,"can_delete":false}',
             )
             try:
                 resp = await self.http_client.get(
@@ -195,9 +205,16 @@ class GatewayUpdater:
                         running = data.get("running_session_ids")
                         if isinstance(running, list):
                             total += len(running)
+                        else:
+                            probe_ok = False
+                    else:
+                        probe_ok = False
+                else:
+                    probe_ok = False
             except Exception:
+                probe_ok = False
                 continue
-        return total
+        return total, probe_ok
 
     def _build_status(self, running_sessions: int, *, message: str = "") -> GatewayUpdateStatusResponse:
         update_available = _is_newer_version(self._latest_version, __version__)
@@ -315,7 +332,7 @@ class GatewayUpdater:
 
     async def get_status(self, force: bool = False) -> GatewayUpdateStatusResponse:
         await self._refresh_release_metadata(force=force)
-        running = await self._count_running_sessions()
+        running, _probe_ok = await self._count_running_sessions()
         return self._build_status(running)
 
     async def _download_asset(self, asset_id: int, fallback_url: str, dest: Path) -> None:
@@ -359,10 +376,19 @@ class GatewayUpdater:
             staging = Path(staging_raw)
             with tarfile.open(bundle_path, "r:gz") as tf:
                 members = tf.getmembers()
+                if len(members) > _MAX_TAR_MEMBERS:
+                    raise ValueError(f"Archive contains too many entries ({len(members)})")
+                total_size = 0
                 for member in members:
                     if not _is_safe_tar_member(member):
                         raise ValueError(f"Unsafe archive entry blocked: {member.name}")
-                tf.extractall(staging, members=members)
+                    total_size += member.size
+                    if total_size > _MAX_TAR_TOTAL_BYTES:
+                        raise ValueError("Archive uncompressed size exceeds safety limit")
+                try:
+                    tf.extractall(staging, members=members, filter="data")
+                except TypeError:
+                    tf.extractall(staging, members=members)
 
             staged_web = staging / "web"
             staged_server = staging / "server"
@@ -407,7 +433,12 @@ class GatewayUpdater:
                     dest_bridge = hub_new / "im_bridge"
                     if dest_bridge.exists():
                         shutil.rmtree(dest_bridge)
-                    shutil.copytree(existing_bridge, dest_bridge)
+                    shutil.copytree(
+                        existing_bridge,
+                        dest_bridge,
+                        symlinks=True,
+                        ignore_dangling_symlinks=True,
+                    )
                 for src in target_hub.rglob("*"):
                     if not src.is_file():
                         continue
@@ -437,15 +468,15 @@ class GatewayUpdater:
                     shutil.move(str(target_hub), str(hub_bak))
                 shutil.move(str(hub_new), str(target_hub))
             except Exception:
-                if hub_bak.exists() and not target_hub.exists():
-                    shutil.move(str(hub_bak), str(target_hub))
-                elif hub_bak.exists() and target_hub.exists():
-                    shutil.rmtree(target_hub, ignore_errors=True)
-                    shutil.move(str(hub_bak), str(target_hub))
+                if hub_bak.exists():
+                    if target_hub.exists():
+                        shutil.rmtree(target_hub, ignore_errors=True)
+                    if not target_hub.exists():
+                        shutil.move(str(hub_bak), str(target_hub))
                 if web_swapped:
                     if target_web.exists():
                         shutil.rmtree(target_web, ignore_errors=True)
-                    if web_bak.exists():
+                    if web_bak.exists() and not target_web.exists():
                         shutil.move(str(web_bak), str(target_web))
                 elif web_bak.exists() and not target_web.exists():
                     shutil.move(str(web_bak), str(target_web))
@@ -474,7 +505,19 @@ class GatewayUpdater:
             return
         try:
             loop = asyncio.get_running_loop()
-            loop.call_later(1.0, os._exit, 0)
+            if os.name != "nt":
+                import signal
+
+                def _graceful_stop() -> None:
+                    try:
+                        os.kill(os.getpid(), signal.SIGTERM)
+                    except OSError:
+                        os._exit(0)
+
+                loop.call_later(1.0, _graceful_stop)
+                loop.call_later(8.0, os._exit, 0)
+            else:
+                loop.call_later(1.0, os._exit, 0)
         except RuntimeError:
             pass
 
@@ -576,8 +619,8 @@ class GatewayUpdater:
             updates["auto_update_idle_seconds"] = self.config.auto_update_idle_seconds
         if not self.config.auto_update_enabled:
             self._idle_since = None
-        persist_gateway_update_settings(self.config, updates)
-        running = await self._count_running_sessions()
+        await asyncio.to_thread(persist_gateway_update_settings, self.config, updates)
+        running, _probe_ok = await self._count_running_sessions()
         return self._build_status(running)
 
     async def tick_auto_update(self, now: float | None = None) -> bool:
@@ -586,14 +629,18 @@ class GatewayUpdater:
             self._idle_since = None
             return False
         ts = time.monotonic() if now is None else now
+        fail_until = getattr(self, "_auto_retry_after", 0.0)
+        if fail_until > ts:
+            return False
         if self._cache_ts <= 0 or (ts - self._cache_ts) >= float(self.config.auto_update_check_interval_seconds):
             await self._refresh_release_metadata(force=True)
         update_available = _is_newer_version(self._latest_version, __version__)
         if not update_available or not self._bundle_url:
             self._idle_since = None
             return False
-        running = await self._count_running_sessions()
-        if running > 0:
+        running, probe_ok = await self._count_running_sessions()
+        # Fail-safe: if any online node failed probing, treat cluster as busy and never auto-restart.
+        if not probe_ok or running > 0:
             self._idle_since = None
             return False
         if self._idle_since is None:
@@ -601,7 +648,13 @@ class GatewayUpdater:
             return False
         if (ts - self._idle_since) >= float(self.config.auto_update_idle_seconds):
             res = await self.apply_update(force=False)
-            return bool(res.ok and res.updated)
+            if not (res.ok and res.updated):
+                self._idle_since = None
+                backoff = max(300.0, float(self.config.auto_update_check_interval_seconds))
+                self._auto_retry_after = ts + backoff
+                return False
+            self._auto_retry_after = 0.0
+            return True
         return False
 
     async def _loop(self) -> None:

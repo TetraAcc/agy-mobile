@@ -81,7 +81,7 @@ def _make_release_client(
         )
     release_json = {
         "tag_name": f"v{version}",
-        "html_url": f"https://github.com/TetraAcc/TetraSync/releases/tag/v{version}",
+        "html_url": f"https://github.com/TetraAcc/agy-mobile/releases/tag/v{version}",
         "published_at": "2026-12-19T12:00:00Z",
         "assets": assets,
     }
@@ -400,7 +400,7 @@ def test_app_latest_populates_apk_and_windows_sha256(tmp_path: Path) -> None:
         "html_url": "https://github.com/TetraAcc/agy-mobile/releases/tag/v2.9.16",
         "assets": [
             {"id": 1, "name": "app-v2.9.16.apk", "size": 100, "browser_download_url": "https://example.invalid/app.apk"},
-            {"id": 2, "name": "agy-remote-windows-v2.9.16.zip", "size": 200, "browser_download_url": "https://example.invalid/win.zip"},
+            {"id": 2, "name": "tetrasync-windows-v2.9.16.zip", "size": 200, "browser_download_url": "https://example.invalid/win.zip"},
             {"id": 3, "name": "SHA256SUMS-android.txt", "size": 80, "browser_download_url": "https://example.invalid/SHA256SUMS-android.txt"},
             {"id": 4, "name": "SHA256SUMS-windows.txt", "size": 90, "browser_download_url": "https://example.invalid/SHA256SUMS-windows.txt"},
         ],
@@ -412,7 +412,7 @@ def test_app_latest_populates_apk_and_windows_sha256(tmp_path: Path) -> None:
         if request.url.path.endswith("SHA256SUMS-android.txt") or request.url.path.endswith("/releases/assets/3"):
             return httpx.Response(200, text=f"{apk_hash}  app-v2.9.16.apk\n")
         if request.url.path.endswith("SHA256SUMS-windows.txt") or request.url.path.endswith("/releases/assets/4"):
-            return httpx.Response(200, text=f"{win_hash}  agy-remote-windows-v2.9.16.zip\n")
+            return httpx.Response(200, text=f"{win_hash}  tetrasync-windows-v2.9.16.zip\n")
         return httpx.Response(404)
 
     gh_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))

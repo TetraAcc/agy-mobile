@@ -1854,7 +1854,7 @@ def test_portal_inbox_text_file_and_read_lifecycle(tmp_agent_env: dict) -> None:
         # 3. Receive cross-node file transfer -> updates latest unread kind to file
         f_resp = client.post(
             "/agent/files/receive-transfer",
-            params={"root_id": "scratch", "filename": "hello.txt", "from_node": "node_c"},
+            params={"root_id": "scratch", "filename": "hello.txt", "from_node": "lab_pc"},
             content=b"file payload",
             headers=_signed_headers("POST", "/agent/files/receive-transfer", can_write=True),
         )

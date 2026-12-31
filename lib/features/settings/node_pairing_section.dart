@@ -9,6 +9,7 @@ import '../../core/platform/desktop_window_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class NodePairingSection extends StatefulWidget {
   final ApiClient api;
@@ -109,6 +110,7 @@ class _NodePairingSectionState extends State<NodePairingSection> {
     final port = int.tryParse(_portCtrl.text.trim()) ?? 8765;
     final baseUrl = 'http://$ip:$port';
 
+    final configWriteErrMsg = context.l10n.pairingConfigWriteErr;
     setState(() => _pairingSelf = true);
     try {
       final res = await widget.api.pairAdminNode(
@@ -122,7 +124,7 @@ class _NodePairingSectionState extends State<NodePairingSection> {
         internalSecret: res.internalSecret,
       );
       if (!okWrite) {
-        throw Exception(context.l10n.pairingConfigWriteErr);
+        throw Exception(configWriteErrMsg);
       }
       if (!_localOnline) {
         await DesktopWindowService.instance.launchTrayAgentDaemon();
@@ -166,8 +168,8 @@ class _NodePairingSectionState extends State<NodePairingSection> {
   Widget build(BuildContext context) {
     final isDark = widget.isDark;
     final primary = Theme.of(context).colorScheme.primary;
-    final muted = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final muted = context.surfaces.textSecondary;
+    final border = context.surfaces.hairline;
     final green = AppColors.statusGreen(isDark);
 
     return Column(
@@ -214,7 +216,7 @@ class _NodePairingSectionState extends State<NodePairingSection> {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+              color: context.surfaces.cardBg,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: border, width: 0.8),
             ),
@@ -296,11 +298,13 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                     if (!_localOnline && _hostInfo?.hasConfig == true)
                       OutlinedButton(
                         onPressed: () async {
+                          final startedToast = context.l10n.pairingTrayStartedToast;
+                          final notFoundToast = context.l10n.pairingTrayNotFoundToast;
                           final ok = await DesktopWindowService.instance.launchTrayAgentDaemon();
                           await Future<void>.delayed(const Duration(milliseconds: 1200));
                           await _refreshLocalHostState();
-                          if (context.mounted) {
-                            AppTopToast.show(context, ok ? context.l10n.pairingTrayStartedToast : context.l10n.pairingTrayNotFoundToast, isError: !ok);
+                          if (mounted) {
+                            AppTopToast.show(this.context, ok ? startedToast : notFoundToast, isError: !ok);
                           }
                         },
                         child: Text(context.l10n.pairingLaunchTrayBtn, style: const TextStyle(fontSize: 12)),
@@ -315,12 +319,13 @@ class _NodePairingSectionState extends State<NodePairingSection> {
                     title: Text(context.l10n.pairingAutoStartTitle, style: const TextStyle(fontSize: 12)),
                     value: _autostart,
                     onChanged: (v) async {
+                      final errToast = context.l10n.pairingAutoStartErr;
                       final ok = await DesktopWindowService.instance.setTrayAutostartEnabled(v);
                       if (!mounted) return;
                       if (ok) {
                         setState(() => _autostart = v);
                       } else {
-                        AppTopToast.show(context, context.l10n.pairingAutoStartErr, isError: true);
+                        AppTopToast.show(this.context, errToast, isError: true);
                       }
                     },
                   ),

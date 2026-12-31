@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/l10n/l10n_ext.dart';
-import '../../core/theme/app_colors.dart';
 
 /// Opens an immersive full-screen image lightbox with optional [heroTag],
 /// pinch-to-zoom, tap-outside dismiss, and vertical swipe-down-to-dismiss
@@ -188,7 +187,7 @@ class _ImmersiveImageLightboxPageState
                       child: Container(
                         padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
                         decoration: BoxDecoration(
-                          color: AppColors.darkCard.withValues(alpha: 0.78),
+                          color: Colors.black.withValues(alpha: 0.62),
                           borderRadius: BorderRadius.circular(999),
                           border: Border.all(
                             color: Colors.white.withValues(alpha: 0.14),
@@ -211,7 +210,7 @@ class _ImmersiveImageLightboxPageState
                                 style: const TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600,
-                                  color: AppColors.darkTextPrimary,
+                                  color: Colors.white,
                                 ),
                               ),
                             ),

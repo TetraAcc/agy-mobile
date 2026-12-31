@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/l10n/l10n_ext.dart';
-import '../../core/theme/app_colors.dart';
 import '../../l10n/generated/app_localizations_zh.dart';
 import '../../models/models.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class PromptRailAnchor {
   final int msgIdx;
@@ -504,9 +504,9 @@ class _PromptJumpRailState extends State<PromptJumpRail> {
     final borderColor = _dragCancelled
         ? const Color(0xFFEF4444)
         : (widget.isDark ? Colors.white.withValues(alpha: 0.14) : Colors.black.withValues(alpha: 0.12));
-    final titleColor = widget.isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final subColor = widget.isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final metaColor = widget.isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final titleColor = context.surfaces.textPrimary;
+    final subColor = context.surfaces.textSecondary;
+    final metaColor = context.surfaces.textTertiary;
 
     final String promptTitle;
     final String replyBody;

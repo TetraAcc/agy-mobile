@@ -10,6 +10,8 @@ from pathlib import Path
 
 SUPPORTED_OFFICE_EXTENSIONS: frozenset[str] = frozenset({".docx", ".xlsx", ".pptx"})
 MAX_OFFICE_FILE_BYTES = 15 * 1024 * 1024  # 15 MB
+MAX_XML_MEMBER_BYTES = 10 * 1024 * 1024  # 10 MB per XML entry
+MAX_TOTAL_UNCOMPRESSED_BYTES = 32 * 1024 * 1024  # 32 MB cumulative per document
 MAX_PREVIEW_CHARS = 200_000
 MAX_XLSX_ROWS = 200
 MAX_XLSX_COLS = 30
@@ -56,11 +58,42 @@ def _col_letters_to_index(ref: str) -> int | None:
     return idx - 1
 
 
-def _parse_xml_member(zf: zipfile.ZipFile, member_name: str) -> ET.Element | None:
+def _parse_xml_member(
+    zf: zipfile.ZipFile,
+    member_name: str,
+    budget: list[int] | None = None,
+) -> ET.Element | None:
     try:
-        raw = zf.read(member_name)
+        info = zf.getinfo(member_name)
     except KeyError:
         return None
+    if info.file_size > MAX_XML_MEMBER_BYTES:
+        raise OfficePreviewError(
+            "文档内部 XML 体积过大，已阻止展开，请下载原文件查看",
+            status_code=413,
+        )
+    chunks: list[bytes] = []
+    read_total = 0
+    with zf.open(info, "r") as stream:
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                break
+            read_total += len(chunk)
+            if read_total > MAX_XML_MEMBER_BYTES:
+                raise OfficePreviewError(
+                    "文档内部 XML 解压超出安全上限，已阻止展开",
+                    status_code=413,
+                )
+            if budget is not None:
+                budget[0] += len(chunk)
+                if budget[0] > MAX_TOTAL_UNCOMPRESSED_BYTES:
+                    raise OfficePreviewError(
+                        "文档解压后总体积超出安全上限，已阻止展开",
+                        status_code=413,
+                    )
+            chunks.append(chunk)
+    raw = b"".join(chunks)
     try:
         return ET.fromstring(raw)
     except ET.ParseError as exc:
@@ -101,8 +134,8 @@ def _detect_word_paragraph_prefix(p_elem: ET.Element) -> str:
     return ""
 
 
-def _extract_docx(zf: zipfile.ZipFile) -> tuple[str, bool]:
-    root = _parse_xml_member(zf, "word/document.xml")
+def _extract_docx(zf: zipfile.ZipFile, budget: list[int]) -> tuple[str, bool]:
+    root = _parse_xml_member(zf, "word/document.xml", budget=budget)
     if root is None:
         raise OfficePreviewError("DOCX 文档缺少 word/document.xml 主体内容")
 
@@ -111,14 +144,21 @@ def _extract_docx(zf: zipfile.ZipFile) -> tuple[str, bool]:
         return "", False
 
     blocks: list[str] = []
+    char_count = 0
+    truncated = False
     for child in body:
+        if char_count > MAX_PREVIEW_CHARS:
+            truncated = True
+            break
         lname = _local_name(child.tag)
         if lname == "p":
             text = _extract_word_paragraph_text(child)
             if not text:
                 continue
             prefix = _detect_word_paragraph_prefix(child)
-            blocks.append(f"{prefix}{text}")
+            block = f"{prefix}{text}"
+            blocks.append(block)
+            char_count += len(block) + 2
         elif lname == "tbl":
             rows_data: list[list[str]] = []
             for tr in child.findall(f"{{{_WORD_NS}}}tr"):
@@ -144,9 +184,11 @@ def _extract_docx(zf: zipfile.ZipFile) -> tuple[str, bool]:
             ]
             for r in normalized[1:]:
                 md_lines.append("| " + " | ".join(r) + " |")
-            blocks.append("\n".join(md_lines))
+            block = "\n".join(md_lines)
+            blocks.append(block)
+            char_count += len(block) + 2
 
-    return "\n\n".join(blocks), False
+    return "\n\n".join(blocks), truncated
 
 
 def _load_xlsx_shared_strings(zf: zipfile.ZipFile) -> list[str]:
@@ -322,7 +364,7 @@ def _extract_pptx_paragraphs(container: ET.Element) -> list[str]:
     return paragraphs
 
 
-def _extract_pptx(zf: zipfile.ZipFile) -> tuple[str, bool]:
+def _extract_pptx(zf: zipfile.ZipFile, budget: list[int]) -> tuple[str, bool]:
     slide_entries: list[tuple[int, str]] = []
     for member in zf.namelist():
         m = _SLIDE_MEMBER_RE.match(member)
@@ -334,8 +376,13 @@ def _extract_pptx(zf: zipfile.ZipFile) -> tuple[str, bool]:
         raise OfficePreviewError("PPTX 文档未包含可读的幻灯片页面")
 
     sections: list[str] = []
+    char_count = 0
+    truncated = False
     for slide_no, member in slide_entries:
-        slide_root = _parse_xml_member(zf, member)
+        if char_count > MAX_PREVIEW_CHARS:
+            truncated = True
+            break
+        slide_root = _parse_xml_member(zf, member, budget=budget)
         if slide_root is None:
             continue
         lines: list[str] = []
@@ -350,11 +397,13 @@ def _extract_pptx(zf: zipfile.ZipFile) -> tuple[str, bool]:
 
         header = f"## 第 {slide_no} 页"
         if lines:
-            sections.append(f"{header}\n\n" + "\n\n".join(lines))
+            section = f"{header}\n\n" + "\n\n".join(lines)
         else:
-            sections.append(f"{header}\n\n> （本页无文本内容）")
+            section = f"{header}\n\n> （本页无文本内容）"
+        sections.append(section)
+        char_count += len(section) + 2
 
-    return "\n\n".join(sections), False
+    return "\n\n".join(sections), truncated
 
 
 def extract_office_preview_markdown(target: Path) -> tuple[str, bool]:
@@ -380,14 +429,15 @@ def extract_office_preview_markdown(target: Path) -> tuple[str, bool]:
             status_code=413,
         )
 
+    budget = [0]
     try:
         with zipfile.ZipFile(target, "r") as zf:
             if suffix == ".docx":
-                md_text, truncated = _extract_docx(zf)
+                md_text, truncated = _extract_docx(zf, budget)
             elif suffix == ".xlsx":
                 md_text, truncated = _extract_xlsx(zf)
             else:
-                md_text, truncated = _extract_pptx(zf)
+                md_text, truncated = _extract_pptx(zf, budget)
     except OfficePreviewError:
         raise
     except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError) as exc:

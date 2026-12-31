@@ -650,7 +650,7 @@ void main() {
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
 
     final nativeCalls = <MethodCall>[];
-    const nativeChannel = MethodChannel('com.tetra.agyremote/android_native');
+    const nativeChannel = MethodChannel('com.tetra.tetrasync/android_native');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       nativeChannel,
       (call) async {

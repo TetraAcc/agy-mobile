@@ -8,9 +8,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/config/app_runtime_config.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/network/api_client.dart';
 import '../../core/platform/desktop_window_service.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/surface_tokens.dart';
+import '../../core/widgets/tetra_brand_mark.dart';
 import '../../models/models.dart';
 import '../auth/auth_controller.dart';
 
@@ -22,6 +26,7 @@ class PortalCapsuleView extends ConsumerStatefulWidget {
   final VoidCallback? onExpandFull;
   final VoidCallback? onCloseFrontend;
   final bool? initialAwake;
+  final bool? enableAmbientAnimations;
 
   const PortalCapsuleView({
     super.key,
@@ -30,6 +35,7 @@ class PortalCapsuleView extends ConsumerStatefulWidget {
     this.onExpandFull,
     this.onCloseFrontend,
     this.initialAwake,
+    this.enableAmbientAnimations,
   });
 
   @override
@@ -38,17 +44,8 @@ class PortalCapsuleView extends ConsumerStatefulWidget {
 
 class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
     with TickerProviderStateMixin {
-  static const Color _surface = Color(0xFF10151F);
-  static const Color _elevated = Color(0xFF171E2C);
-  static const Color _border = Color(0x20FFFFFF);
-  static const Color _textMain = Color(0xFFEEF3FB);
-  static const Color _textMuted = Color(0xFF8E9BB2);
-  static const Color _cyan = Color(0xFF67D4FF);
-  static const Color _blue = Color(0xFF6E8EFF);
-  static const Color _okGreen = Color(0xFF38D399);
-  static const Color _amber = Color(0xFFFBBF24);
-  static const Color _errRed = Color(0xFFF26D6D);
   static const String _prefAutoCopyText = 'tetrasync_portal_auto_copy_text';
+  static const Duration _transferSpinCycle = Duration(milliseconds: 1500);
 
   late final AnimationController _ringCtrl;
   late final AnimationController _breathCtrl;
@@ -59,6 +56,10 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
   Timer? _inboxPollTimer;
   Timer? _sleepTimer;
   Timer? _collapseEndTimer;
+  Timer? _resetIdleTimer;
+  bool _pollingInbox = false;
+  bool _didInitProbes = false;
+  bool _allowAnimations = false;
 
   List<HostNode> _nodes = const [];
   String _selectedNodeId = '';
@@ -81,26 +82,18 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
   String _transferInboxDir = '';
   final Set<String> _autoCopiedIds = <String>{};
 
-  bool get _isWidgetTest => WidgetsBinding.instance.runtimeType
-      .toString()
-      .contains('TestWidgetsFlutterBinding');
-
   @override
   void initState() {
     super.initState();
     _ringCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 3200),
+      duration: _transferSpinCycle,
     );
     _breathCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 4500),
+      value: 0.5,
     );
-    if (!_isWidgetTest) {
-      _breathCtrl.repeat(reverse: true);
-    } else {
-      _breathCtrl.value = 0.5;
-    }
 
     _isAwake = widget.initialAwake ?? true;
     _nodes = widget.initialNodes ?? const [];
@@ -115,15 +108,40 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
     _pollTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       if (mounted) unawaited(_refreshNodes());
     });
-    if (!_isWidgetTest) {
-      unawaited(_loadAutoCopyPref());
-      _inboxPollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
-        if (mounted) unawaited(_pollLocalInbox());
-      });
-    }
-    _syncRingAnimation();
     if (DesktopWindowService.isWindowsDesktop && widget.initialAwake == null) {
       _scheduleAutoSleep(delayMs: 1200);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final runtimeCfg = AppRuntimeConfig.of(context);
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final nextAllow = (widget.enableAmbientAnimations ?? runtimeCfg.enableAmbientAnimations) &&
+        !reduceMotion;
+    if (nextAllow != _allowAnimations || !_didInitProbes) {
+      _allowAnimations = nextAllow;
+      if (_allowAnimations) {
+        if (!_breathCtrl.isAnimating) {
+          _breathCtrl.repeat(reverse: true);
+        }
+      } else {
+        if (_breathCtrl.isAnimating) {
+          _breathCtrl.stop();
+        }
+        _breathCtrl.value = 0.5;
+      }
+      _syncRingAnimation();
+    }
+    if (!_didInitProbes) {
+      _didInitProbes = true;
+      if (runtimeCfg.enableBackgroundProbes) {
+        unawaited(_loadAutoCopyPref());
+        _inboxPollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+          if (mounted) unawaited(_pollLocalInbox());
+        });
+      }
     }
   }
 
@@ -144,6 +162,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
     DesktopWindowService.instance.capsuleDockNotifier.removeListener(_onDockEdgeChanged);
     _sleepTimer?.cancel();
     _collapseEndTimer?.cancel();
+    _resetIdleTimer?.cancel();
     _pollTimer?.cancel();
     _inboxPollTimer?.cancel();
     _dropSub?.cancel();
@@ -271,8 +290,10 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
   }
 
   Future<void> _pollLocalInbox() async {
+    if (_pollingInbox) return;
     final selfId = _resolveSelfNodeId();
     if (selfId.isEmpty) return;
+    _pollingInbox = true;
     try {
       final data = await ref.read(apiClientProvider).getPortalInbox(selfId);
       if (!mounted) return;
@@ -290,6 +311,9 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
           final iid = it['id']?.toString() ?? '';
           final txt = it['content']?.toString() ?? '';
           if (iid.isNotEmpty && txt.isNotEmpty && _autoCopiedIds.add(iid)) {
+            if (_autoCopiedIds.length > 200) {
+              _autoCopiedIds.remove(_autoCopiedIds.first);
+            }
             unawaited(Clipboard.setData(ClipboardData(text: txt)));
           }
         }
@@ -307,7 +331,10 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
           _transferInboxDir = inboxDir;
         }
       });
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _pollingInbox = false;
+    }
   }
 
   Future<void> _markInboxRead([String itemId = '']) async {
@@ -436,22 +463,19 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
   }
 
   void _syncRingAnimation() {
-    final shouldSpin = (_isAwake || _expanded) && !_isCollapsing && !_isWidgetTest;
+    final shouldSpin = (_isAwake || _expanded) &&
+        !_isCollapsing &&
+        _stage == _CapsuleStage.transferring &&
+        _allowAnimations;
     if (!shouldSpin) {
       if (_ringCtrl.isAnimating) {
         _ringCtrl.stop();
       }
+      _ringCtrl.value = 0.0;
       return;
     }
-    final targetDuration = _stage == _CapsuleStage.transferring
-        ? const Duration(milliseconds: 720)
-        : const Duration(milliseconds: 3200);
-    if (_ringCtrl.duration != targetDuration) {
-      _ringCtrl.duration = targetDuration;
-      if (_ringCtrl.isAnimating) {
-        _ringCtrl.repeat();
-        return;
-      }
+    if (_ringCtrl.duration != _transferSpinCycle) {
+      _ringCtrl.duration = _transferSpinCycle;
     }
     if (!_ringCtrl.isAnimating) {
       _ringCtrl.repeat();
@@ -688,6 +712,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
   }
 
   void _drainOrResetTransfer() {
+    _resetIdleTimer?.cancel();
     if (_transferQueue.isNotEmpty) {
       final next = _transferQueue.removeAt(0);
       setState(() => _stage = _CapsuleStage.idle);
@@ -698,8 +723,9 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
   }
 
   void _scheduleResetIdle() {
-    Future<void>.delayed(const Duration(seconds: 2), () {
-      if (!mounted) return;
+    _resetIdleTimer?.cancel();
+    _resetIdleTimer = Timer(const Duration(seconds: 2), () {
+      if (!mounted || _stage == _CapsuleStage.transferring) return;
       setState(() {
         _stage = _CapsuleStage.idle;
         _progress = 0.0;
@@ -711,9 +737,12 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
   }
 
   Future<void> _showContextMenu(Offset globalPos) async {
+    final tokens = context.surfaces;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final errRed = AppColors.statusRed(isDark);
     final choice = await showMenu<String>(
       context: context,
-      color: _elevated,
+      color: tokens.elevatedBg,
       position: RelativeRect.fromLTRB(
         globalPos.dx,
         globalPos.dy,
@@ -723,21 +752,30 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
       items: [
         PopupMenuItem(
           value: 'full',
-          child: Text(context.l10n.portalMenuExpandConsole, style: const TextStyle(fontSize: 13, color: _textMain)),
+          child: Text(
+            context.l10n.portalMenuExpandConsole,
+            style: TextStyle(fontSize: 13, color: tokens.textPrimary),
+          ),
         ),
         PopupMenuItem(
           value: 'open_dir',
-          child: Text(context.l10n.portalMenuOpenInbox, style: const TextStyle(fontSize: 13, color: _textMain)),
+          child: Text(
+            context.l10n.portalMenuOpenInbox,
+            style: TextStyle(fontSize: 13, color: tokens.textPrimary),
+          ),
         ),
         PopupMenuItem(
           value: 'view_log',
-          child: Text(context.l10n.portalMenuViewLogs, style: const TextStyle(fontSize: 13, color: _textMain)),
+          child: Text(
+            context.l10n.portalMenuViewLogs,
+            style: TextStyle(fontSize: 13, color: tokens.textPrimary),
+          ),
         ),
         PopupMenuItem(
           value: 'express',
           child: Text(
             _expressDrop ? context.l10n.portalMenuExpressOn : context.l10n.portalMenuExpressOff,
-            style: const TextStyle(fontSize: 13, color: _textMain),
+            style: TextStyle(fontSize: 13, color: tokens.textPrimary),
           ),
         ),
         const PopupMenuDivider(),
@@ -746,13 +784,16 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
           checked: _autoCopyIncomingText,
           child: Text(
             context.l10n.portalMenuAutoCopyText,
-            style: const TextStyle(fontSize: 13, color: _textMain),
+            style: TextStyle(fontSize: 13, color: tokens.textPrimary),
           ),
         ),
         const PopupMenuDivider(),
         PopupMenuItem(
           value: 'exit',
-          child: Text(context.l10n.portalMenuTrayOnly, style: const TextStyle(fontSize: 13, color: _errRed)),
+          child: Text(
+            context.l10n.portalMenuTrayOnly,
+            style: TextStyle(fontSize: 13, color: errRed),
+          ),
         ),
       ],
     );
@@ -808,6 +849,13 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
   }
 
   Widget _buildTextComposerBody() {
+    final tokens = context.surfaces;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primary = Theme.of(context).colorScheme.primary;
+    final ctaBg = tokens.useMonochromePrimaryCta ? tokens.editorialCtaBg : primary;
+    final ctaFg = tokens.useMonochromePrimaryCta
+        ? tokens.editorialCtaFg
+        : AppColors.accentForeground(isDark, primary);
     final target = _targetNode;
     final onlineNodes = _nodes.where((n) => n.isOnline).toList();
     return Padding(
@@ -832,10 +880,14 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: selected ? _blue.withValues(alpha: 0.22) : Colors.white.withValues(alpha: 0.06),
+                            color: selected
+                                ? primary.withValues(alpha: isDark ? 0.18 : 0.12)
+                                : tokens.hoverBg,
                             borderRadius: BorderRadius.circular(999),
                             border: Border.all(
-                              color: selected ? _cyan.withValues(alpha: 0.7) : Colors.white.withValues(alpha: 0.12),
+                              color: selected
+                                  ? primary.withValues(alpha: 0.65)
+                                  : tokens.hairline,
                               width: 1,
                             ),
                           ),
@@ -845,7 +897,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                              color: selected ? _textMain : _textMuted,
+                              color: selected ? tokens.textPrimary : tokens.textSecondary,
                             ),
                           ),
                         ),
@@ -860,9 +912,9 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                     unawaited(_syncNativeCapsuleGeometry());
                   },
                   borderRadius: BorderRadius.circular(6),
-                  child: const Padding(
-                    padding: EdgeInsets.all(4),
-                    child: Icon(Icons.list_rounded, size: 15, color: _textMuted),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(Icons.list_rounded, size: 15, color: tokens.textSecondary),
                   ),
                 ),
               ],
@@ -875,25 +927,25 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
               controller: _textInputCtrl,
               maxLines: 3,
               minLines: 2,
-              style: const TextStyle(fontSize: 12, color: _textMain, height: 1.35),
+              style: TextStyle(fontSize: 12, color: tokens.textPrimary, height: 1.35),
               decoration: InputDecoration(
                 hintText: context.l10n.portalTextInputHint(target?.name ?? context.l10n.portalTargetFallback),
-                hintStyle: const TextStyle(fontSize: 11.5, color: _textMuted),
+                hintStyle: TextStyle(fontSize: 11.5, color: tokens.textTertiary),
                 isDense: true,
                 filled: true,
-                fillColor: _surface,
+                fillColor: tokens.canvasBg,
                 contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(color: _border, width: 1),
+                  borderSide: BorderSide(color: tokens.hairline, width: 1),
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(color: _border, width: 1),
+                  borderSide: BorderSide(color: tokens.hairline, width: 1),
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide(color: _cyan.withValues(alpha: 0.7), width: 1),
+                  borderSide: BorderSide(color: primary.withValues(alpha: 0.7), width: 1),
                 ),
               ),
             ),
@@ -917,8 +969,8 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                         await _sendTextToTarget(text);
                       },
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: _textMain,
-                  side: const BorderSide(color: _border, width: 1),
+                  foregroundColor: tokens.textPrimary,
+                  side: BorderSide(color: tokens.hairline, width: 1),
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   minimumSize: Size.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -931,8 +983,8 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                 key: const ValueKey('capsule_confirm_send_text_btn'),
                 onPressed: _sendingText ? null : () => _sendTextToTarget(_textInputCtrl.text),
                 style: FilledButton.styleFrom(
-                  backgroundColor: _cyan,
-                  foregroundColor: const Color(0xFF0A101A),
+                  backgroundColor: ctaBg,
+                  foregroundColor: ctaFg,
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                   minimumSize: Size.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -968,6 +1020,12 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
   }
 
   Widget _buildInboxPanelBody() {
+    final tokens = context.surfaces;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primary = Theme.of(context).colorScheme.primary;
+    final okGreen = AppColors.statusGreen(isDark);
+    final amber = AppColors.statusAmber(isDark);
+    final errRed = AppColors.statusRed(isDark);
     final hasUnread = _inboxItems.any((it) => it['direction'] != 'sent' && it['read'] != true);
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
@@ -978,7 +1036,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
             children: [
               Text(
                 context.l10n.portalLogsTitle,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _textMain),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tokens.textPrimary),
               ),
               const Spacer(),
               InkWell(
@@ -990,9 +1048,9 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.folder_open_rounded, size: 13, color: _cyan),
+                      Icon(Icons.folder_open_rounded, size: 13, color: primary),
                       const SizedBox(width: 4),
-                      Text(context.l10n.portalOpenDirShort, style: const TextStyle(fontSize: 11, color: _cyan)),
+                      Text(context.l10n.portalOpenDirShort, style: TextStyle(fontSize: 11, color: primary)),
                     ],
                   ),
                 ),
@@ -1002,7 +1060,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                 TextButton(
                   onPressed: () => unawaited(_markInboxRead()),
                   style: TextButton.styleFrom(
-                    foregroundColor: _textMuted,
+                    foregroundColor: tokens.textSecondary,
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -1018,7 +1076,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                 ? Center(
                     child: Text(
                       context.l10n.portalNoLogs,
-                      style: const TextStyle(fontSize: 12, color: _textMuted),
+                      style: TextStyle(fontSize: 12, color: tokens.textSecondary),
                     ),
                   )
                 : ListView.separated(
@@ -1040,20 +1098,20 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                       final filePath = item['file_path']?.toString() ?? '';
                       final absPath = item['abs_path']?.toString() ?? '';
                       final preview = isFile ? (title.isNotEmpty ? title : filePath) : content;
-                      final badgeColor = isErr ? _errRed : (isFile ? _okGreen : _amber);
+                      final badgeColor = isErr ? errRed : (isFile ? okGreen : amber);
                       final timeStr = _formatShortTime(item['created_at']);
 
                       return Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                         decoration: BoxDecoration(
                           color: isErr
-                              ? _errRed.withValues(alpha: 0.08)
-                              : (unread ? badgeColor.withValues(alpha: 0.08) : _surface),
+                              ? errRed.withValues(alpha: 0.08)
+                              : (unread ? badgeColor.withValues(alpha: 0.08) : tokens.canvasBg),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
                             color: isErr
-                                ? _errRed.withValues(alpha: 0.45)
-                                : (unread ? badgeColor.withValues(alpha: 0.45) : _border),
+                                ? errRed.withValues(alpha: 0.45)
+                                : (unread ? badgeColor.withValues(alpha: 0.45) : tokens.hairline),
                             width: 0.8,
                           ),
                         ),
@@ -1064,7 +1122,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                   ? Icons.error_outline_rounded
                                   : (isSent ? Icons.north_east_rounded : Icons.south_west_rounded),
                               size: 13,
-                              color: isErr ? _errRed : (isSent ? _blue : badgeColor),
+                              color: isErr ? errRed : (isSent ? primary : badgeColor),
                             ),
                             const SizedBox(width: 6),
                             Expanded(
@@ -1088,7 +1146,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                             isSent ? '→ $peer' : '← $peer',
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(fontSize: 10.5, color: _textMuted),
+                                            style: TextStyle(fontSize: 10.5, color: tokens.textSecondary),
                                           ),
                                         ),
                                       ],
@@ -1096,10 +1154,10 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                         const SizedBox(width: 5),
                                         Text(
                                           timeStr,
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontSize: 10,
-                                            color: _textMuted,
-                                            fontFeatures: [FontFeature.tabularFigures()],
+                                            color: tokens.textTertiary,
+                                            fontFeatures: const [FontFeature.tabularFigures()],
                                           ),
                                         ),
                                       ],
@@ -1113,7 +1171,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       fontFamily: 'monospace',
-                                      color: isErr ? _errRed : _textMain,
+                                      color: isErr ? errRed : tokens.textPrimary,
                                     ),
                                   ),
                                 ],
@@ -1140,12 +1198,12 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                                 decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.08),
+                                  color: tokens.hoverBg,
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
                                   isFile ? context.l10n.portalLocateBtn : context.l10n.commonCopy,
-                                  style: const TextStyle(fontSize: 10.5, color: _textMain),
+                                  style: TextStyle(fontSize: 10.5, color: tokens.textPrimary),
                                 ),
                               ),
                             ),
@@ -1164,6 +1222,10 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
     required bool isVerticalEdge,
     required bool reduceMotion,
   }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primary = Theme.of(context).colorScheme.primary;
+    final okGreen = AppColors.statusGreen(isDark);
+    final amber = AppColors.statusAmber(isDark);
     return GestureDetector(
       key: const ValueKey('capsule_glow_strip'),
       behavior: HitTestBehavior.opaque,
@@ -1178,9 +1240,9 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                 : (0.26 + 0.30 * Curves.easeInOut.transform(_breathCtrl.value));
             final opacity = _isMagnetic ? 0.92 : breath;
             final stripColor = switch (_inboxUnreadKind) {
-              'file' => _okGreen,
-              'text' => _amber,
-              _ => _cyan,
+              'file' => okGreen,
+              'text' => amber,
+              _ => primary,
             };
             return Container(
               width: isVerticalEdge ? 3.0 : double.infinity,
@@ -1210,7 +1272,11 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
   Widget _buildRingWithStatus({
     required Widget ringWidget,
     required bool isOnline,
+    required bool showOnlineDot,
   }) {
+    final tokens = context.surfaces;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final okGreen = AppColors.statusGreen(isDark);
     return SizedBox(
       width: 28,
       height: 28,
@@ -1218,19 +1284,20 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
         clipBehavior: Clip.none,
         children: [
           Positioned.fill(child: ringWidget),
-          Positioned(
-            right: 0,
-            bottom: 0,
-            child: Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: isOnline ? _okGreen : _textMuted,
-                border: Border.all(color: _surface, width: 1.5),
+          if (showOnlineDot)
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: isOnline ? okGreen : tokens.textTertiary,
+                  border: Border.all(color: tokens.canvasBg, width: 1.5),
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -1242,17 +1309,21 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
     required VoidCallback onPressed,
     double iconSize = 14,
   }) {
+    final tokens = context.surfaces;
     return Material(
-      color: Colors.white.withValues(alpha: 0.07),
+      color: Colors.transparent,
       shape: const CircleBorder(),
       child: InkWell(
         key: key,
         customBorder: const CircleBorder(),
+        hoverColor: tokens.hoverBg,
+        splashColor: tokens.activeBg,
+        highlightColor: tokens.activeBg,
         onTap: onPressed,
         child: SizedBox(
           width: 26,
           height: 26,
-          child: Icon(icon, size: iconSize, color: _textMain),
+          child: Icon(icon, size: iconSize, color: tokens.textSecondary),
         ),
       ),
     );
@@ -1274,27 +1345,35 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.surfaces;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primary = Theme.of(context).colorScheme.primary;
+    final okGreen = AppColors.statusGreen(isDark);
+    final amber = AppColors.statusAmber(isDark);
+    final errRed = AppColors.statusRed(isDark);
+    final tetraPalette = TetraBrandMark.resolvePalette(context, isDarkOverride: isDark);
     final target = _targetNode;
     final targetTitle = target?.name ?? (_nodes.isEmpty ? context.l10n.hubConnecting : context.l10n.portalUnselectedNode);
     final isTargetOnline = target?.isOnline ?? false;
-    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final reduceMotion = !_allowAnimations;
+    final isTransferring = _stage == _CapsuleStage.transferring;
 
     final Color ringColor = switch (_stage) {
-      _CapsuleStage.done => _okGreen,
-      _CapsuleStage.error => _errRed,
-      _CapsuleStage.transferring => _cyan,
+      _CapsuleStage.done => okGreen,
+      _CapsuleStage.error => errRed,
+      _CapsuleStage.transferring => primary,
       _CapsuleStage.idle => switch (_inboxUnreadKind) {
-          'file' => _okGreen,
-          'text' => _amber,
-          _ => isTargetOnline ? _cyan : _textMuted,
+          'file' => okGreen,
+          'text' => amber,
+          _ => tokens.textPrimary.withValues(alpha: 0.14),
         },
     };
 
     final Color activeBorderColor = switch (_stage) {
-      _CapsuleStage.transferring => _cyan.withValues(alpha: 0.78),
-      _CapsuleStage.done => _okGreen.withValues(alpha: 0.72),
-      _CapsuleStage.error => _errRed.withValues(alpha: 0.72),
-      _CapsuleStage.idle => _border,
+      _CapsuleStage.transferring => primary.withValues(alpha: 0.65),
+      _CapsuleStage.done => okGreen.withValues(alpha: 0.65),
+      _CapsuleStage.error => errRed.withValues(alpha: 0.65),
+      _CapsuleStage.idle => tokens.hairlineStrong,
     };
 
     final dockEdge = DesktopWindowService.instance.capsuleDockNotifier.value;
@@ -1322,12 +1401,15 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
         height: 28,
         child: CustomPaint(
           painter: _PortalRingPainter(
-            angle: reduceMotion ? 0.0 : _ringCtrl.value * 2 * math.pi,
+            yaw: (isTransferring && !reduceMotion)
+                ? evalPortalTetraSpinYaw(_ringCtrl.value)
+                : 0.0,
             progress: _progress,
-            color: ringColor,
-            secondaryColor: _blue,
-            active: _stage == _CapsuleStage.transferring ||
-                _nodes.any((n) => n.isOnline && n.engineAlive),
+            trackColor: tokens.textPrimary.withValues(alpha: 0.14),
+            accentColor: ringColor,
+            faceLight: tetraPalette.light,
+            faceDark: tetraPalette.dark,
+            edgeColor: tetraPalette.edge,
             isDone: _stage == _CapsuleStage.done,
           ),
         ),
@@ -1336,60 +1418,65 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
     final ringWithStatus = _buildRingWithStatus(
       ringWidget: ringWidget,
       isOnline: isTargetOnline,
+      showOnlineDot: _stage == _CapsuleStage.idle,
     );
 
     // 右/左侧贴边竖向药丸（46×144 R23，无多余侧边文字）
     if (!_expanded && isVerticalEdge) {
       return Material(
-        color: _surface,
+        color: tokens.canvasBg,
         child: GestureDetector(
           behavior: HitTestBehavior.translucent,
           onSecondaryTapUp: (d) => _showContextMenu(d.globalPosition),
-          child: Container(
+          child: SizedBox(
             width: 46,
             height: 144,
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            decoration: BoxDecoration(
-              color: _surface,
-              borderRadius: BorderRadius.circular(23),
-              border: Border.all(color: activeBorderColor, width: 1),
-            ),
-            child: _buildAnimatedContent(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _inboxUnreadKind != 'none' ? _openDefaultOrInboxPanel : null,
-                    onPanStart: (_) => DesktopWindowService.instance.startWindowDrag(),
-                    onDoubleTap: () =>
-                        (widget.onExpandFull ?? DesktopWindowService.instance.enterFullMode)(),
-                    child: ringWithStatus,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: tokens.canvasBg,
+                borderRadius: BorderRadius.circular(23),
+                border: Border.all(color: activeBorderColor, width: 1),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: _buildAnimatedContent(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _inboxUnreadKind != 'none' ? _openDefaultOrInboxPanel : null,
+                        onPanStart: (_) => DesktopWindowService.instance.startWindowDrag(),
+                        onDoubleTap: () =>
+                            (widget.onExpandFull ?? DesktopWindowService.instance.enterFullMode)(),
+                        child: ringWithStatus,
+                      ),
+                      Container(
+                        width: 18,
+                        height: 1,
+                        color: tokens.hairline,
+                      ),
+                      _buildRoundActionButton(
+                        key: const ValueKey('capsule_send_text_btn'),
+                        icon: Icons.edit_note_rounded,
+                        iconSize: 15,
+                        onPressed: _openTextComposerPanel,
+                      ),
+                      _buildRoundActionButton(
+                        key: const ValueKey('capsule_toggle_nodes_btn'),
+                        icon: Icons.sync_rounded,
+                        onPressed: _openDefaultOrInboxPanel,
+                      ),
+                      _buildRoundActionButton(
+                        key: const ValueKey('capsule_expand_full_btn'),
+                        icon: Icons.open_in_full_rounded,
+                        iconSize: 13,
+                        onPressed: () =>
+                            (widget.onExpandFull ?? DesktopWindowService.instance.enterFullMode)(),
+                      ),
+                    ],
                   ),
-                  Container(
-                    width: 18,
-                    height: 1,
-                    color: Colors.white.withValues(alpha: 0.12),
-                  ),
-                  _buildRoundActionButton(
-                    key: const ValueKey('capsule_send_text_btn'),
-                    icon: Icons.edit_note_rounded,
-                    iconSize: 15,
-                    onPressed: _openTextComposerPanel,
-                  ),
-                  _buildRoundActionButton(
-                    key: const ValueKey('capsule_toggle_nodes_btn'),
-                    icon: Icons.sync_rounded,
-                    onPressed: _openDefaultOrInboxPanel,
-                  ),
-                  _buildRoundActionButton(
-                    key: const ValueKey('capsule_expand_full_btn'),
-                    icon: Icons.open_in_full_rounded,
-                    iconSize: 13,
-                    onPressed: () =>
-                        (widget.onExpandFull ?? DesktopWindowService.instance.enterFullMode)(),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -1401,13 +1488,13 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
     final showSubStatus = _statusLine.isNotEmpty;
     final pillRadius = _expanded ? 24.0 : 999.0;
     return Material(
-      color: _surface,
+      color: tokens.canvasBg,
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onSecondaryTapUp: (d) => _showContextMenu(d.globalPosition),
-        child: Container(
+        child: DecoratedBox(
           decoration: BoxDecoration(
-            color: _surface,
+            color: tokens.canvasBg,
             borderRadius: BorderRadius.circular(pillRadius),
             border: Border.all(color: activeBorderColor, width: 1),
           ),
@@ -1441,10 +1528,10 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                         targetTitle,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,
-                                          color: _textMain,
+                                          color: tokens.textPrimary,
                                           height: 1.2,
                                         ),
                                       ),
@@ -1458,10 +1545,10 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                             fontSize: 10,
                                             fontFeatures: const [FontFeature.tabularFigures()],
                                             color: _stage == _CapsuleStage.error
-                                                ? _errRed
+                                                ? errRed
                                                 : (_stage == _CapsuleStage.done
-                                                    ? _okGreen
-                                                    : _textMuted),
+                                                    ? okGreen
+                                                    : tokens.textSecondary),
                                             height: 1.15,
                                           ),
                                         ),
@@ -1501,10 +1588,10 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                 if (_expanded)
                   Expanded(
                     child: Container(
-                      decoration: const BoxDecoration(
-                        color: _elevated,
-                        border: Border(top: BorderSide(color: _border, width: 1)),
-                        borderRadius: BorderRadius.vertical(bottom: Radius.circular(23)),
+                      decoration: BoxDecoration(
+                        color: tokens.cardBg,
+                        border: Border(top: BorderSide(color: tokens.hairline, width: 1)),
+                        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(23)),
                       ),
                       child: _showTextComposer
                           ? _buildTextComposerBody()
@@ -1518,7 +1605,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                           ? Center(
                                               child: Text(
                                                 context.l10n.sidebarNoNodesAvailable,
-                                                style: const TextStyle(fontSize: 12, color: _textMuted),
+                                                style: TextStyle(fontSize: 12, color: tokens.textSecondary),
                                               ),
                                             )
                                           : ListView.builder(
@@ -1545,7 +1632,7 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                                     padding: const EdgeInsets.symmetric(horizontal: 8),
                                                     decoration: BoxDecoration(
                                                       color: selected
-                                                          ? _blue.withValues(alpha: 0.14)
+                                                          ? tokens.activeBg
                                                           : Colors.transparent,
                                                       borderRadius: BorderRadius.circular(8),
                                                     ),
@@ -1557,8 +1644,8 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                                           decoration: BoxDecoration(
                                                             shape: BoxShape.circle,
                                                             color: node.isOnline
-                                                                ? _okGreen
-                                                                : _textMuted.withValues(alpha: 0.4),
+                                                                ? okGreen
+                                                                : tokens.textTertiary.withValues(alpha: 0.45),
                                                           ),
                                                         ),
                                                         const SizedBox(width: 8),
@@ -1570,16 +1657,24 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                                             style: TextStyle(
                                                               fontSize: 12.5,
                                                               fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                                                              color: node.isOnline ? _textMain : _textMuted,
+                                                              color: node.isOnline
+                                                                  ? tokens.textPrimary
+                                                                  : tokens.textTertiary,
                                                             ),
                                                           ),
                                                         ),
                                                         if (!node.isOnline)
-                                                          Text(context.l10n.hubStatusOffline, style: TextStyle(fontSize: 12, color: _textMuted))
+                                                          Text(
+                                                            context.l10n.hubStatusOffline,
+                                                            style: TextStyle(fontSize: 12, color: tokens.textTertiary),
+                                                          )
                                                         else if (_pendingPaths.isNotEmpty)
-                                                          Text(context.l10n.portalSendHere, style: TextStyle(fontSize: 12, color: _cyan))
+                                                          Text(
+                                                            context.l10n.portalSendHere,
+                                                            style: TextStyle(fontSize: 12, color: primary),
+                                                          )
                                                         else if (selected)
-                                                          const Icon(Icons.check_rounded, size: 14, color: _cyan),
+                                                          Icon(Icons.check_rounded, size: 14, color: primary),
                                                       ],
                                                     ),
                                                   ),
@@ -1590,8 +1685,8 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                     Container(
                                       height: 30,
                                       padding: const EdgeInsets.symmetric(horizontal: 8),
-                                      decoration: const BoxDecoration(
-                                        border: Border(top: BorderSide(color: _border, width: 0.8)),
+                                      decoration: BoxDecoration(
+                                        border: Border(top: BorderSide(color: tokens.hairline, width: 0.8)),
                                       ),
                                       child: Row(
                                         children: [
@@ -1604,9 +1699,12 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                               child: Row(
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  const Icon(Icons.folder_open_rounded, size: 13, color: _cyan),
+                                                  Icon(Icons.folder_open_rounded, size: 13, color: primary),
                                                   const SizedBox(width: 4),
-                                                  Text(context.l10n.portalOpenInboxBtn, style: const TextStyle(fontSize: 11, color: _cyan)),
+                                                  Text(
+                                                    context.l10n.portalOpenInboxBtn,
+                                                    style: TextStyle(fontSize: 11, color: primary),
+                                                  ),
                                                 ],
                                               ),
                                             ),
@@ -1628,9 +1726,12 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
                                               child: Row(
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  const Icon(Icons.history_rounded, size: 13, color: _textMuted),
+                                                  Icon(Icons.history_rounded, size: 13, color: tokens.textSecondary),
                                                   const SizedBox(width: 4),
-                                                  Text(context.l10n.portalLogsTitle, style: const TextStyle(fontSize: 11, color: _textMuted)),
+                                                  Text(
+                                                    context.l10n.portalLogsTitle,
+                                                    style: TextStyle(fontSize: 11, color: tokens.textSecondary),
+                                                  ),
                                                 ],
                                               ),
                                             ),
@@ -1652,109 +1753,92 @@ class _PortalCapsuleViewState extends ConsumerState<PortalCapsuleView>
 }
 
 class _PortalRingPainter extends CustomPainter {
-  final double angle;
+  final double yaw;
   final double progress;
-  final Color color;
-  final Color secondaryColor;
-  final bool active;
+  final Color trackColor;
+  final Color accentColor;
+  final Color faceLight;
+  final Color faceDark;
+  final Color edgeColor;
   final bool isDone;
 
   const _PortalRingPainter({
-    required this.angle,
+    required this.yaw,
     required this.progress,
-    required this.color,
-    required this.secondaryColor,
-    required this.active,
+    required this.trackColor,
+    required this.accentColor,
+    required this.faceLight,
+    required this.faceDark,
+    required this.edgeColor,
     required this.isDone,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final outerR = size.width * 0.44;
-    final coreR = size.width * 0.24;
+    final outerR = size.width * 0.43;
+    final strokeW = math.max(1.8, size.width * 0.072);
 
     final trackPaint = Paint()
-      ..color = color.withValues(alpha: 0.22)
+      ..color = trackColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0;
+      ..strokeWidth = strokeW
+      ..isAntiAlias = true;
     canvas.drawCircle(center, outerR, trackPaint);
 
-    if (progress > 0.0) {
+    final arcPct = isDone ? 1.0 : progress.clamp(0.0, 1.0);
+    if (arcPct > 0.005 || accentColor != trackColor) {
+      final sweep = arcPct > 0.005 ? 2.0 * math.pi * arcPct : 2.0 * math.pi;
       final progPaint = Paint()
-        ..color = color
+        ..color = accentColor
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round
-        ..strokeWidth = 2.4;
+        ..strokeWidth = strokeW
+        ..isAntiAlias = true;
       canvas.drawArc(
         Rect.fromCircle(center: center, radius: outerR),
         -math.pi / 2,
-        2 * math.pi * progress.clamp(0.0, 1.0),
+        sweep,
         false,
         progPaint,
-      );
-    } else {
-      final start = angle;
-      final primaryArc = Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeWidth = 2.1;
-      canvas.drawArc(
-        Rect.fromCircle(center: center, radius: outerR),
-        start,
-        math.pi * 0.72,
-        false,
-        primaryArc,
-      );
-
-      final secondaryArc = Paint()
-        ..color = secondaryColor.withValues(alpha: active ? 0.92 : 0.65)
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeWidth = 2.1;
-      canvas.drawArc(
-        Rect.fromCircle(center: center, radius: outerR),
-        start + math.pi,
-        math.pi * 0.46,
-        false,
-        secondaryArc,
       );
     }
 
     if (isDone) {
       final checkPaint = Paint()
-        ..color = color
+        ..color = accentColor
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
-        ..strokeWidth = 2.0;
+        ..strokeWidth = math.max(1.9, size.width * 0.078)
+        ..isAntiAlias = true;
+      final r = outerR * 0.72;
       final path = Path()
-        ..moveTo(center.dx - 3.8, center.dy + 0.3)
-        ..lineTo(center.dx - 0.8, center.dy + 3.2)
-        ..lineTo(center.dx + 4.4, center.dy - 2.8);
+        ..moveTo(center.dx - r * 0.42, center.dy + r * 0.02)
+        ..lineTo(center.dx - r * 0.10, center.dy + r * 0.34)
+        ..lineTo(center.dx + r * 0.46, center.dy - r * 0.30);
       canvas.drawPath(path, checkPaint);
     } else {
-      final coreRect = Rect.fromCircle(center: center, radius: coreR);
-      final corePaint = Paint()
-        ..shader = RadialGradient(
-          colors: [
-            const Color(0xFFA8E8FF).withValues(alpha: active ? 0.95 : 0.72),
-            color.withValues(alpha: active ? 0.70 : 0.45),
-            secondaryColor.withValues(alpha: 0.0),
-          ],
-          stops: const [0.0, 0.65, 1.0],
-        ).createShader(coreRect);
-      canvas.drawCircle(center, coreR, corePaint);
+      paintTetraFacetedMark(
+        canvas,
+        center,
+        outerR * 0.62,
+        yaw: yaw,
+        faceLight: faceLight,
+        faceDark: faceDark,
+        edgeColor: edgeColor,
+      );
     }
   }
 
   @override
   bool shouldRepaint(covariant _PortalRingPainter old) =>
-      old.angle != angle ||
+      old.yaw != yaw ||
       old.progress != progress ||
-      old.color != color ||
-      old.secondaryColor != secondaryColor ||
-      old.active != active ||
+      old.trackColor != trackColor ||
+      old.accentColor != accentColor ||
+      old.faceLight != faceLight ||
+      old.faceDark != faceDark ||
+      old.edgeColor != edgeColor ||
       old.isDone != isDone;
 }

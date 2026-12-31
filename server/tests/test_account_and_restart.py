@@ -580,7 +580,8 @@ def test_win_tray_resolve_bind_host_fallback(monkeypatch) -> None:
             raise OSError(10049, "The requested address is not valid in its context")
 
     monkeypatch.setattr(win_tray.socket, "socket", lambda *a, **kw: _FailSock())
-    assert win_tray._resolve_bind_host("100.82.7.111") == "0.0.0.0"
+    monkeypatch.setattr(win_tray.time, "sleep", lambda _s: None)
+    assert win_tray._resolve_bind_host("198.51.100.10") == "127.0.0.1"
     assert win_tray._resolve_bind_host("127.0.0.1") == "127.0.0.1"
     # Unmocked check doesn't crash on loopback
     monkeypatch.undo()

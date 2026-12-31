@@ -4,6 +4,7 @@ import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../models/models.dart';
 import 'model_brand_icon.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class _ModelFamilyGroup {
   final String familyName;
@@ -370,10 +371,11 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
           }
         }
       }
+      final resolvedBrand = isOrch ? 'orchestrator' : inferModelBrand(first.id, list);
       return _ModelFamilyGroup(
         familyName: family,
         group: isOrch ? 'Orchestrator' : (first.group.isNotEmpty ? first.group : 'Other'),
-        icon: first.icon,
+        icon: resolvedBrand,
         tag: first.thinkingBadge,
         remainingFraction: rem,
         isOrchestrator: isOrch,
@@ -396,7 +398,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
   }
 
   Color _quotaColor(double frac) {
-    if (frac >= 0.5) return AppColors.statusGreen(widget.isDark);
+    if (frac >= 0.5) return Theme.of(context).colorScheme.primary;
     if (frac >= 0.15) return AppColors.statusAmber(widget.isDark);
     return AppColors.statusRed(widget.isDark);
   }
@@ -435,7 +437,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
     if (frac == null) return const SizedBox.shrink();
     final pct = (frac * 100).round().clamp(0, 100);
     final color = _quotaColor(frac);
-    final muted = widget.isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final muted = context.surfaces.textTertiary;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -444,7 +446,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
             width: 44,
             height: 4.5,
             decoration: BoxDecoration(
-              color: widget.isDark ? AppColors.darkBorder : AppColors.lightBorder,
+              color: context.surfaces.hairline,
               borderRadius: BorderRadius.circular(99),
             ),
             alignment: Alignment.centerLeft,
@@ -481,10 +483,10 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
   }) {
     final isDark = widget.isDark;
     final primary = Theme.of(context).colorScheme.primary;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final surface = context.surfaces.cardBg;
+    final border = context.surfaces.hairline;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
     final lang = Localizations.localeOf(context).languageCode;
 
     final titleText = switch (lang) {
@@ -516,8 +518,8 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
     final allFamilies = _buildFamilies(nonOrchModels);
     final plannerFamilies = _filterOrchestratorFamilies(allFamilies, _orchPlannerKeywords);
     final execFamilies = _filterOrchestratorFamilies(allFamilies, _orchExecKeywords);
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
-    final menuBg = isDark ? AppColors.darkCard : Colors.white;
+    final textTertiary = context.surfaces.textTertiary;
+    final menuBg = context.surfaces.elevatedBg;
     final hoverBg = isDark
         ? Colors.white.withValues(alpha: 0.06)
         : Colors.black.withValues(alpha: 0.04);
@@ -805,10 +807,10 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
   }) {
     final isDark = widget.isDark;
     final primary = Theme.of(context).colorScheme.primary;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final surface = context.surfaces.cardBg;
+    final border = context.surfaces.hairline;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
 
     if (family.isOrchestrator) {
       final nonOrch = widget.models.where((m) => !_isOrchestratorOption(m)).toList();
@@ -902,9 +904,9 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
   }) {
     final isDark = widget.isDark;
     final primary = Theme.of(context).colorScheme.primary;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
+    final textTertiary = context.surfaces.textTertiary;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -977,11 +979,11 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
   Widget build(BuildContext context) {
     final isDark = widget.isDark;
     final primary = Theme.of(context).colorScheme.primary;
-    final cardBg = isDark ? AppColors.darkCard : Colors.white;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final cardBg = context.surfaces.elevatedBg;
+    final surface = context.surfaces.cardBg;
+    final border = context.surfaces.hairline;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
     final isWide = MediaQuery.sizeOf(context).width >= 580;
 
     final query = _query.trim().toLowerCase();
@@ -1369,9 +1371,8 @@ class _CustomModelIdDialogState extends State<_CustomModelIdDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = widget.isDark;
     return AlertDialog(
-      backgroundColor: isDark ? AppColors.darkCard : Colors.white,
+      backgroundColor: context.surfaces.elevatedBg,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       title: Text(context.l10n.chatModelCustomDialogTitle, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
       content: TextField(

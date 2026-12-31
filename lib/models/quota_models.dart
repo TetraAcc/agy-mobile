@@ -70,13 +70,22 @@ class TokenUsageBucket {
 
   bool get hasAny => totalTokens > 0 || turns > 0;
 
+  static int _parseInt(dynamic raw) {
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    if (raw is String) return int.tryParse(raw.trim()) ?? 0;
+    return 0;
+  }
+
   factory TokenUsageBucket.fromJson(Map<String, dynamic> json) {
     return TokenUsageBucket(
-      inputTokens: (json['input_tokens'] ?? json['inputTokens'] as num?)?.toInt() ?? 0,
-      cacheReadTokens: (json['cache_read_tokens'] ?? json['cacheReadTokens'] as num?)?.toInt() ?? 0,
-      outputTokens: (json['output_tokens'] ?? json['outputTokens'] as num?)?.toInt() ?? 0,
-      thinkingTokens: (json['thinking_tokens'] ?? json['thinkingTokens'] as num?)?.toInt() ?? 0,
-      turns: (json['turns'] as num?)?.toInt() ?? 0,
+      inputTokens: _parseInt(json['input_tokens'] ?? json['inputTokens']),
+      cacheReadTokens:
+          _parseInt(json['cache_read_tokens'] ?? json['cacheReadTokens']),
+      outputTokens: _parseInt(json['output_tokens'] ?? json['outputTokens']),
+      thinkingTokens:
+          _parseInt(json['thinking_tokens'] ?? json['thinkingTokens']),
+      turns: _parseInt(json['turns']),
     );
   }
 }

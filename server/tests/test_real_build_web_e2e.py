@@ -111,7 +111,7 @@ async def test_real_compiled_web_and_cli_user_e2e(tmp_agent_env: dict) -> None:
             # Verify compiled build/web assets and cache headers
             root_resp = await client.get("/")
             assert root_resp.status_code == 200
-            assert "TetraSync" in root_resp.text or "AGY Remote" in root_resp.text
+            assert "AGY Remote" in root_resp.text
             assert "no-store" in root_resp.headers.get("cache-control", "")
 
             boot_resp = await client.get("/flutter_bootstrap.js")
@@ -126,7 +126,8 @@ async def test_real_compiled_web_and_cli_user_e2e(tmp_agent_env: dict) -> None:
 
             js_ver_resp = await client.get(f"/{m_ver.group(1)}")
             assert js_ver_resp.status_code == 200
-            assert "max-age=86400" in js_ver_resp.headers.get("cache-control", "")
+            assert "max-age=31536000" in js_ver_resp.headers.get("cache-control", "")
+            assert "immutable" in js_ver_resp.headers.get("cache-control", "")
             assert len(js_ver_resp.content) == (REAL_BUILD_WEB / "main.dart.js").stat().st_size
 
             # Verify FontManifest & versioned MaterialIcons font cache busting
@@ -138,7 +139,8 @@ async def test_real_compiled_web_and_cli_user_e2e(tmp_agent_env: dict) -> None:
 
             font_ver_resp = await client.get(f"/assets/fonts/{m_font.group(1)}")
             assert font_ver_resp.status_code == 200
-            assert "max-age=86400" in font_ver_resp.headers.get("cache-control", "")
+            assert "max-age=31536000" in font_ver_resp.headers.get("cache-control", "")
+            assert "immutable" in font_ver_resp.headers.get("cache-control", "")
             assert len(font_ver_resp.content) == (
                 REAL_BUILD_WEB / "assets" / "fonts" / "MaterialIcons-Regular.otf"
             ).stat().st_size

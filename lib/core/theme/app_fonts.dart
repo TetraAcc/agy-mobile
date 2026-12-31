@@ -103,6 +103,79 @@ class AppFonts {
     slot: AppFontSlot.latin,
   );
 
+  /// 轻量化自托管简体中文兜底子集（GB2312 一级字库 3755 字 + 假名 + 标点），
+  /// 避免 Web 首屏及日文字体缺简体字（如「优」）时回落到 fonts.gstatic.com 出现方框。
+  static const AppFontOption cjkUiFallback = AppFontOption(
+    id: 'cjk_ui_fallback',
+    name: 'UI 中文兜底子集',
+    description: '自托管 Noto Sans SC GB2312 一级字库子集',
+    fontFamily: 'AgyCjkUiFallback',
+    remoteFile: 'NotoSansSC-UiSubset.ttf',
+    fallbacks: [
+      'PingFang SC',
+      'Microsoft YaHei UI',
+      'Noto Sans CJK SC',
+      'sans-serif',
+    ],
+    slot: AppFontSlot.cjk,
+  );
+
+  /// Warm 风格默认正文人文无衬线字体（按需从服务端 /static-fonts 加载，未托管时优雅回退）。
+  static const AppFontOption sourceSans3 = AppFontOption(
+    id: 'source_sans_3',
+    name: 'Source Sans 3',
+    description: '人文无衬线 · 暖炭阅读默认',
+    fontFamily: 'AgySourceSans3',
+    remoteFile: 'SourceSans3-Regular.ttf',
+    fallbacks: [
+      'Source Sans 3',
+      'Segoe UI',
+      'PingFang SC',
+      'Microsoft YaHei UI',
+      'Noto Sans CJK SC',
+      'sans-serif',
+    ],
+    slot: AppFontSlot.latin,
+  );
+
+  /// Warm 风格标题专用精简衬线子集（仅切到暖炭风格时按需加载，不影响石板首屏）。
+  static const AppFontOption serifHeading = AppFontOption(
+    id: 'serif_heading',
+    name: '思源宋体标题子集',
+    description: '暖炭标题专用轻量衬线子集',
+    fontFamily: 'AgySerifHeading',
+    remoteFile: 'NotoSerifSC-Headings.ttf',
+    fallbacks: [
+      'Noto Serif SC',
+      'Noto Serif CJK SC',
+      'Songti SC',
+      'STSong',
+      'SimSun',
+      'Georgia',
+      'serif',
+    ],
+    slot: AppFontSlot.cjk,
+  );
+
+  static const List<String> warmHeadingSerifFallbacks = [
+    'Noto Serif SC',
+    'Noto Serif CJK SC',
+    'Songti SC',
+    'STSong',
+    'SimSun',
+    'Georgia',
+    'serif',
+  ];
+
+  static const List<String> warmJaHeadingSerifFallbacks = [
+    'Shippori Mincho',
+    'Hiragino Mincho ProN',
+    'Yu Mincho',
+    'Noto Serif JP',
+    'Georgia',
+    'serif',
+  ];
+
   static const AppFontOption mono = AppFontOption(
     id: 'mono',
     name: 'JetBrains Mono',
@@ -203,6 +276,8 @@ class AppFonts {
     }
     if (id == latinSystem.id) return latinSystem;
     if (id == latinPixel.id) return latinPixel;
+    if (id == sourceSans3.id) return sourceSans3;
+    if (id == serifHeading.id) return serifHeading;
     return system;
   }
 

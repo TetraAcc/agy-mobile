@@ -1,8 +1,8 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "2.9.11"
+  #define MyAppVersion "3.0.8"
 #endif
 #ifndef MyBuildNumber
-  #define MyBuildNumber "5082"
+  #define MyBuildNumber "5096"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\build\windows\x64\runner\Release"
@@ -58,9 +58,15 @@ Filename: "{app}\TetraSync.exe"; Description: "{cm:LaunchProgram,TetraSync}"; Fl
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
+  TaskKillPath: String;
 begin
-  Exec('taskkill.exe', '/F /IM TetraSync.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('taskkill.exe', '/F /IM TetraSyncAgent.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(600);
+  TaskKillPath := ExpandConstant('{sys}\taskkill.exe');
+  // Ask processes to close gracefully first, then force-terminate if still alive.
+  Exec(TaskKillPath, '/IM TetraSync.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(TaskKillPath, '/IM TetraSyncAgent.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(500);
+  Exec(TaskKillPath, '/F /IM TetraSync.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(TaskKillPath, '/F /IM TetraSyncAgent.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(400);
   Result := '';
 end;

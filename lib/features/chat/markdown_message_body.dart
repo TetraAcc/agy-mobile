@@ -4,8 +4,8 @@ import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../../core/l10n/l10n_ext.dart';
-import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
+import '../../core/theme/surface_tokens.dart';
 import '../../core/utils/latex_math_converter.dart';
 import '../../core/utils/search_highlight_utils.dart';
 import 'code_block_builder.dart';
@@ -200,7 +200,7 @@ class _LatexElementBuilder extends MarkdownElementBuilder {
     final isBlock = element.attributes['display'] == 'block';
     final baseStyle = (parentStyle ?? preferredStyle ?? DefaultTextStyle.of(context).style)
         .copyWith(
-      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+      color: context.surfaces.textPrimary,
     );
     final mathWidget = Math.tex(
       tex,
@@ -248,13 +248,26 @@ class MarkdownMessageBody extends StatelessWidget {
     this.isFocusedMatch = false,
   });
 
+  static final md.ExtensionSet _defaultExtensionSet = md.ExtensionSet(
+    [
+      const _LatexBlockSyntax(),
+      ...md.ExtensionSet.gitHubFlavored.blockSyntaxes,
+    ],
+    [
+      _DoubleDollarInlineSyntax(),
+      _ParenBracketInlineMathSyntax(),
+      _DollarInlineSyntax(),
+      ...md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.surfaces;
     final baseSheet = MarkdownStyleSheet.fromTheme(theme);
-    final primary = theme.colorScheme.primary;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textPrimary = tokens.textPrimary;
+    final textSecondary = tokens.textSecondary;
     final bodyFallbacks = baseSheet.p?.fontFamilyFallback ?? const <String>[];
     final inlineCodeFallbacks = <String>[
       ...AppFonts.codeFallbacks,
@@ -264,19 +277,15 @@ class MarkdownMessageBody extends StatelessWidget {
     final trimmedQuery = highlightQuery.trim();
     final hasSearchMatch = trimmedQuery.isNotEmpty &&
         text.toLowerCase().contains(trimmedQuery.toLowerCase());
-    final extensionSet = md.ExtensionSet(
-      [
-        const _LatexBlockSyntax(),
-        ...md.ExtensionSet.gitHubFlavored.blockSyntaxes,
-      ],
-      [
-        _DoubleDollarInlineSyntax(),
-        _ParenBracketInlineMathSyntax(),
-        _DollarInlineSyntax(),
-        ...md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
-        if (hasSearchMatch) _SearchHighlightInlineSyntax(trimmedQuery),
-      ],
-    );
+    final extensionSet = hasSearchMatch
+        ? md.ExtensionSet(
+            _defaultExtensionSet.blockSyntaxes,
+            [
+              ..._defaultExtensionSet.inlineSyntaxes,
+              _SearchHighlightInlineSyntax(trimmedQuery),
+            ],
+          )
+        : _defaultExtensionSet;
 
     return MarkdownBody(
       data: text,
@@ -300,41 +309,57 @@ class MarkdownMessageBody extends StatelessWidget {
       },
       onTapLink: (linkText, href, title) {
         if (href == null || href.isEmpty) return;
-        if (href.startsWith('http://') || href.startsWith('https://')) {
-          onOpenUrl(href);
+        final trimmed = href.trim();
+        final lower = trimmed.toLowerCase();
+        if (lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:')) {
+          return;
+        }
+        if (lower.startsWith('http://') ||
+            lower.startsWith('https://') ||
+            lower.startsWith('mailto:')) {
+          onOpenUrl(trimmed);
         } else {
-          onDownloadPath(href);
+          onDownloadPath(trimmed);
         }
       },
       styleSheet: baseSheet.copyWith(
-        blockSpacing: 8.0,
+        blockSpacing: tokens.isEditorial ? 12.0 : 8.0,
         listIndent: 18.0,
         p: baseSheet.p?.copyWith(
           color: textPrimary,
-          fontSize: 14.0,
-          height: 1.58,
+          fontSize: tokens.bodyFontSize,
+          height: tokens.bodyLineHeight,
           letterSpacing: 0.0,
         ),
-        h1: baseSheet.h1?.copyWith(
-          color: textPrimary,
-          fontSize: 18.0,
-          fontWeight: FontWeight.w700,
-          height: 1.35,
-          letterSpacing: -0.2,
+        h1: tokens.headingStyle(
+          (baseSheet.h1 ?? const TextStyle()).copyWith(
+            color: textPrimary,
+            fontSize: tokens.isEditorial ? 20.0 : 18.0,
+            fontWeight: FontWeight.w700,
+            height: 1.35,
+            letterSpacing: -0.2,
+          ),
+          Theme.of(context),
         ),
-        h2: baseSheet.h2?.copyWith(
-          color: textPrimary,
-          fontSize: 16.0,
-          fontWeight: FontWeight.w600,
-          height: 1.35,
-          letterSpacing: -0.15,
+        h2: tokens.headingStyle(
+          (baseSheet.h2 ?? const TextStyle()).copyWith(
+            color: textPrimary,
+            fontSize: tokens.isEditorial ? 17.5 : 16.0,
+            fontWeight: FontWeight.w600,
+            height: 1.35,
+            letterSpacing: -0.15,
+          ),
+          Theme.of(context),
         ),
-        h3: baseSheet.h3?.copyWith(
-          color: textPrimary,
-          fontSize: 14.5,
-          fontWeight: FontWeight.w600,
-          height: 1.35,
-          letterSpacing: -0.1,
+        h3: tokens.headingStyle(
+          (baseSheet.h3 ?? const TextStyle()).copyWith(
+            color: textPrimary,
+            fontSize: tokens.isEditorial ? 15.5 : 14.5,
+            fontWeight: FontWeight.w600,
+            height: 1.35,
+            letterSpacing: -0.1,
+          ),
+          Theme.of(context),
         ),
         strong: baseSheet.strong?.copyWith(
           color: textPrimary,
@@ -347,35 +372,48 @@ class MarkdownMessageBody extends StatelessWidget {
           letterSpacing: 0.0,
         ),
         a: baseSheet.a?.copyWith(
-          color: primary,
+          color: tokens.linkColor,
           decoration: TextDecoration.underline,
           letterSpacing: 0.0,
         ),
         listBullet: baseSheet.listBullet?.copyWith(
           color: textSecondary,
-          fontSize: 14.0,
-          height: 1.58,
+          fontSize: tokens.bodyFontSize,
+          height: tokens.bodyLineHeight,
           letterSpacing: 0.0,
         ),
         blockquote: baseSheet.blockquote?.copyWith(
           color: textSecondary,
-          fontSize: 13.5,
-          height: 1.54,
+          fontSize: tokens.bodyFontSize - 0.5,
+          height: tokens.bodyLineHeight,
           letterSpacing: 0.0,
         ),
-        blockquotePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        blockquoteDecoration: BoxDecoration(
-          color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-          borderRadius: BorderRadius.circular(8),
-          border: Border(
-            left: BorderSide(
-              color: isDark ? AppColors.darkBorderStrong : AppColors.lightBorderStrong,
-              width: 3,
-            ),
-          ),
-        ),
+        blockquotePadding: tokens.isEditorial
+            ? const EdgeInsets.fromLTRB(14, 6, 8, 6)
+            : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        blockquoteDecoration: tokens.isEditorial
+            ? BoxDecoration(
+                color: tokens.cardBg,
+                borderRadius: BorderRadius.circular(tokens.radiusMd),
+                border: Border(
+                  left: BorderSide(
+                    color: tokens.styleAccent.withValues(alpha: 0.55),
+                    width: 2.5,
+                  ),
+                ),
+              )
+            : BoxDecoration(
+                color: tokens.cardBg,
+                borderRadius: BorderRadius.circular(tokens.radiusMd),
+                border: Border(
+                  left: BorderSide(
+                    color: tokens.structuralBorder,
+                    width: 3,
+                  ),
+                ),
+              ),
         tableBorder: TableBorder.all(
-          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+          color: tokens.hairline,
           width: 0.8,
         ),
         tableColumnWidth: const IntrinsicColumnWidth(),
@@ -397,13 +435,13 @@ class MarkdownMessageBody extends StatelessWidget {
         horizontalRuleDecoration: BoxDecoration(
           border: Border(
             top: BorderSide(
-              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+              color: tokens.hairline,
               width: 0.8,
             ),
           ),
         ),
         code: (baseSheet.code ?? const TextStyle()).copyWith(
-          backgroundColor: AppColors.inlineCodeBg(isDark),
+          backgroundColor: tokens.textPrimary.withValues(alpha: isDark ? 0.11 : 0.075),
           color: textPrimary,
           fontFamily: AppFonts.codeFontFamily,
           fontFamilyFallback: inlineCodeFallbacks,
@@ -451,9 +489,9 @@ class MarkdownMessageBody extends StatelessWidget {
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: isDark ? AppColors.darkCard : AppColors.lightSurface,
+            color: context.surfaces.cardBg,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+            border: Border.all(color: context.surfaces.hairline),
           ),
           child: Row(
             children: [
@@ -501,7 +539,7 @@ class MarkdownMessageBody extends StatelessWidget {
       },
     );
 
-    final heroTag = UniqueKey();
+    final heroTag = 'md_img_${imageUrl}_${alt ?? ''}';
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -523,10 +561,10 @@ class MarkdownMessageBody extends StatelessWidget {
             child: Container(
               constraints: const BoxConstraints(maxHeight: 450),
               decoration: BoxDecoration(
-                color: isDark ? AppColors.darkCodeBg : AppColors.lightSurface,
+                color: context.surfaces.shellBg,
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                  color: context.surfaces.hairline,
                 ),
               ),
               clipBehavior: Clip.antiAlias,

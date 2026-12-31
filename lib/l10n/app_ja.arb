@@ -6,7 +6,7 @@
   "langZh": "简体中文",
   "langJa": "日本語",
   "langEn": "English",
-  "loginSubtitle": "リモートエージェント・ワークスペース",
+  "loginSubtitle": "リモート協働ワークベンチ",
   "loginUsernameLabel": "ユーザー名",
   "loginUsernameHint": "ユーザー名を入力",
   "loginPasswordLabel": "パスワード",
@@ -1257,7 +1257,7 @@
   "settingsSavePermsBtn": "権限を保存",
   "settingsGatewaySection": "ゲートウェイ接続",
   "settingsSaveUrlBtn": "アドレスを保存",
-  "settingsDirectUrlHint": "http://192.168.0.21:8768 または Tailscale 直接アドレス（任意）",
+  "settingsDirectUrlHint": "http://192.168.1.10:8768 または Tailscale 直接アドレス（任意）",
   "settingsNotifySection": "タスク通知",
   "settingsSendingBtn": "送信中...",
   "settingsTestBtn": "テスト",
@@ -1508,5 +1508,14 @@
   "settingsPreviewBtn": "プレビュー",
   "bannerTaskCompleted": "タスク完了",
   "bannerViewBtn": "表示",
-  "bannerPreviewSampleTitle": "サンプル：バックグラウンド解析とテストが完了"
+  "bannerPreviewSampleTitle": "サンプル：バックグラウンド解析とテストが完了",
+  "hubSplitToHorizontalTip": "左右分割に切替",
+  "hubSplitToVerticalTip": "上下分割に切替",
+  "hubSwapVerticalSplitTip": "上下のペインを入れ替え",
+  "chatMsgForkShort": "フォーク",
+  "chatMsgForkedToast": "新しいセッションにフォークしました",
+  "chatMsgForkedSessionTitle": "フォークしたセッション",
+  "chatPlanReviewTitle": "プラン確認",
+  "chatPlanProceed": "続行",
+  "chatPlanProceeded": "続行済み"
 }

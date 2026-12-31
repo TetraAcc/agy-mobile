@@ -124,10 +124,15 @@ class LoginResult {
   });
 
   factory LoginResult.fromJson(Map<String, dynamic> json) {
+    final rawUser = json['user'];
+    final rawTokens = json['tokens'];
+    if (rawUser is! Map || rawTokens is! Map) {
+      throw const FormatException('Invalid login response payload');
+    }
     return LoginResult(
       ok: json['ok'] == true,
-      user: UserProfile.fromJson(Map<String, dynamic>.from(json['user'] as Map)),
-      tokens: TokenPair.fromJson(Map<String, dynamic>.from(json['tokens'] as Map)),
+      user: UserProfile.fromJson(Map<String, dynamic>.from(rawUser)),
+      tokens: TokenPair.fromJson(Map<String, dynamic>.from(rawTokens)),
     );
   }
 }

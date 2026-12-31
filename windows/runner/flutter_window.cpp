@@ -50,6 +50,10 @@ const flutter::EncodableValue* FindMapValue(const flutter::EncodableMap& map,
   return &(it->second);
 }
 
+int ClampSafe(int value, int low, int high) {
+  return low <= high ? std::clamp(value, low, high) : low;
+}
+
 bool TryGetIntArg(const flutter::EncodableMap& map, const char* key, int* out) {
   const flutter::EncodableValue* val = FindMapValue(map, key);
   if (!val) {
@@ -135,10 +139,10 @@ void SnapRectToWorkArea(HWND hwnd, int /*snap_threshold_px*/) {
     y = mi.rcWork.bottom - h;
   }
 
-  x = std::clamp(x, static_cast<int>(mi.rcWork.left),
-                 static_cast<int>(mi.rcWork.right - w));
-  y = std::clamp(y, static_cast<int>(mi.rcWork.top),
-                 static_cast<int>(mi.rcWork.bottom - h));
+  x = ClampSafe(x, static_cast<int>(mi.rcWork.left),
+                static_cast<int>(mi.rcWork.right - w));
+  y = ClampSafe(y, static_cast<int>(mi.rcWork.top),
+                static_cast<int>(mi.rcWork.bottom - h));
   if (x != rect.left || y != rect.top) {
     ::SetWindowPos(hwnd, nullptr, x, y, 0, 0,
                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -147,12 +151,12 @@ void SnapRectToWorkArea(HWND hwnd, int /*snap_threshold_px*/) {
 
 flutter::EncodableValue ReadClipboardAttachmentsNative(HWND hwnd) {
   bool opened = false;
-  for (int i = 0; i < 8; ++i) {
+  for (int i = 0; i < 4; ++i) {
     if (::OpenClipboard(hwnd)) {
       opened = true;
       break;
     }
-    ::Sleep(12);
+    ::Sleep(8);
   }
   if (!opened && ::OpenClipboard(nullptr)) {
     opened = true;
@@ -232,7 +236,7 @@ flutter::EncodableValue ReadClipboardAttachmentsNative(HWND hwnd) {
     if (hbm && ::GetObjectW(hbm, sizeof(bm), &bm) > 0 && bm.bmWidth > 0 &&
         bm.bmHeight > 0 &&
         static_cast<int64_t>(bm.bmWidth) * static_cast<int64_t>(bm.bmHeight) <=
-            64LL * 1024LL * 1024LL) {
+            16LL * 1024LL * 1024LL) {
       HDC screen_dc = ::GetDC(nullptr);
       HDC mem_dc = ::CreateCompatibleDC(screen_dc);
       if (screen_dc && mem_dc) {
@@ -337,7 +341,6 @@ bool FlutterWindow::OnCreate() {
   if (hwnd) {
     ::DragAcceptFiles(hwnd, TRUE);
     ::ChangeWindowMessageFilterEx(hwnd, WM_DROPFILES, MSGFLT_ALLOW, nullptr);
-    ::ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
     ::ChangeWindowMessageFilterEx(hwnd, 0x0049 /* WM_COPYGLOBALDATA */,
                                   MSGFLT_ALLOW, nullptr);
   }
@@ -356,7 +359,7 @@ bool FlutterWindow::OnCreate() {
                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
   }
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
+  flutter_controller_->engine()->SetNextFrameCallback([this]() {
     if (!launched_as_capsule_) {
       this->Show();
     }
@@ -373,7 +376,10 @@ void FlutterWindow::OnDestroy() {
     ::KillTimer(hwnd, kCapsuleAnimTimerId);
   }
   DestroyAuraWindow();
-  desktop_channel_.reset();
+  if (desktop_channel_) {
+    desktop_channel_->SetMethodCallHandler(nullptr);
+    desktop_channel_.reset();
+  }
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -718,10 +724,10 @@ void FlutterWindow::UpdateAuraWindowVisual() {
   } else {
     pos_y = static_cast<int>(mi.rcWork.bottom) - phys_h;
   }
-  pos_x = std::clamp(pos_x, static_cast<int>(mi.rcWork.left),
-                     static_cast<int>(mi.rcWork.right) - phys_w);
-  pos_y = std::clamp(pos_y, static_cast<int>(mi.rcWork.top),
-                     static_cast<int>(mi.rcWork.bottom) - phys_h);
+  pos_x = ClampSafe(pos_x, static_cast<int>(mi.rcWork.left),
+                    static_cast<int>(mi.rcWork.right) - phys_w);
+  pos_y = ClampSafe(pos_y, static_cast<int>(mi.rcWork.top),
+                    static_cast<int>(mi.rcWork.bottom) - phys_h);
 
   constexpr double kPi = 3.14159265358979323846;
   uint64_t now_ms = ::GetTickCount64();
@@ -835,6 +841,8 @@ void FlutterWindow::UpdateAuraWindowVisual() {
     ::SetWindowPos(aura_hwnd_, HWND_TOPMOST, pos_x, pos_y, phys_w, phys_h,
                    SWP_NOACTIVATE | SWP_SHOWWINDOW);
     ::SelectObject(mem_dc, old_bmp);
+  }
+  if (dib) {
     ::DeleteObject(dib);
   }
   ::DeleteDC(mem_dc);
@@ -940,10 +948,10 @@ void FlutterWindow::StepCapsuleTransition() {
     } else {
       ny = static_cast<int>(mi.rcWork.bottom) - cur_h;
     }
-    nx = std::clamp(nx, static_cast<int>(mi.rcWork.left),
-                    static_cast<int>(mi.rcWork.right) - cur_w);
-    ny = std::clamp(ny, static_cast<int>(mi.rcWork.top),
-                    static_cast<int>(mi.rcWork.bottom) - cur_h);
+    nx = ClampSafe(nx, static_cast<int>(mi.rcWork.left),
+                   static_cast<int>(mi.rcWork.right) - cur_w);
+    ny = ClampSafe(ny, static_cast<int>(mi.rcWork.top),
+                   static_cast<int>(mi.rcWork.bottom) - cur_h);
 
     allow_capsule_resize_ = true;
     ::SetWindowPos(hwnd, HWND_TOPMOST, nx, ny, cur_w, cur_h, SWP_NOACTIVATE);
@@ -1151,10 +1159,10 @@ void FlutterWindow::ApplyCapsuleStyle(bool enabled, int logical_w, int logical_h
     if (has_pos) {
       target_x = static_cast<int>(logical_x * scale);
       target_y = static_cast<int>(logical_y * scale);
-      target_x = std::clamp(target_x, static_cast<int>(mi.rcWork.left),
-                            static_cast<int>(mi.rcWork.right - phys_w));
-      target_y = std::clamp(target_y, static_cast<int>(mi.rcWork.top),
-                            static_cast<int>(mi.rcWork.bottom - phys_h));
+      target_x = ClampSafe(target_x, static_cast<int>(mi.rcWork.left),
+                           static_cast<int>(mi.rcWork.right - phys_w));
+      target_y = ClampSafe(target_y, static_cast<int>(mi.rcWork.top),
+                           static_cast<int>(mi.rcWork.bottom - phys_h));
     }
 
     allow_capsule_resize_ = true;
@@ -1277,10 +1285,10 @@ void FlutterWindow::ResizeWindowLogical(int logical_w, int logical_h,
         y = mi.rcWork.bottom - phys_h;
       }
     }
-    x = std::clamp(x, static_cast<int>(mi.rcWork.left),
-                   static_cast<int>(mi.rcWork.right - phys_w));
-    y = std::clamp(y, static_cast<int>(mi.rcWork.top),
-                   static_cast<int>(mi.rcWork.bottom - phys_h));
+    x = ClampSafe(x, static_cast<int>(mi.rcWork.left),
+                  static_cast<int>(mi.rcWork.right - phys_w));
+    y = ClampSafe(y, static_cast<int>(mi.rcWork.top),
+                  static_cast<int>(mi.rcWork.bottom - phys_h));
   }
   allow_capsule_resize_ = true;
   ::SetWindowPos(hwnd, nullptr, x, y, phys_w, phys_h,

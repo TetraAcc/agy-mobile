@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../../models/models.dart';
 import '../config/app_update_service.dart';
 import '../config/server_config.dart';
+import '../platform/platform_bridge.dart';
 import 'http_adapter.dart';
 import 'token_store.dart';
 
@@ -44,12 +45,18 @@ enum RefreshOutcome {
 class ApiClient {
   final Dio _dio;
   final Dio _refreshDio;
+  final bool _ownsDio;
   final TokenStore tokenStore;
   final bool isWebPlatform;
   ServerConfig _serverConfig;
   VoidCallback? onSessionExpired;
   Completer<RefreshOutcome>? _refreshCompleter;
   DateTime? _lastTokenSuccessAt;
+  DateTime? _lastTokenIssuedAt;
+  DateTime? _lastRefreshCompletedAt;
+  int _authEpoch = 0;
+  static const String _webRefreshLockName = 'tetrasync_auth_refresh_v1';
+  static const String _webRefreshDoneKey = 'ts_web_refresh_done_ms';
 
   ApiClient({
     required ServerConfig serverConfig,
@@ -59,6 +66,7 @@ class ApiClient {
     this.onSessionExpired,
   })  : _serverConfig = serverConfig,
         isWebPlatform = isWebOverride ?? kIsWeb,
+        _ownsDio = dio == null,
         _dio = dio ?? Dio(),
         _refreshDio = Dio() {
     _dio.options = _dio.options.copyWith(
@@ -72,6 +80,12 @@ class ApiClient {
     _refreshDio.options = _dio.options;
     _refreshDio.httpClientAdapter = _dio.httpClientAdapter;
     _installInterceptors();
+  }
+
+  void dispose() {
+    if (_ownsDio) {
+      _dio.close(force: false);
+    }
   }
 
   ServerConfig get serverConfig => _serverConfig;
@@ -94,11 +108,24 @@ class ApiClient {
           }
           handler.next(options);
         },
+        onResponse: (response, handler) {
+          final path = response.requestOptions.path;
+          final status = response.statusCode ?? 0;
+          final isPublicAuthProbe = path.contains('/api/v2/auth/bootstrap') ||
+              path.contains('/api/v2/auth/logout') ||
+              path.contains('/health');
+          if (status >= 200 && status < 300 && !isPublicAuthProbe) {
+            _lastTokenSuccessAt = DateTime.now();
+          }
+          handler.next(response);
+        },
         onError: (err, handler) async {
           final status = err.response?.statusCode ?? 0;
           final path = err.requestOptions.path;
           final alreadyRetried = err.requestOptions.extra['_retried'] == true;
-          final isAuthEndpoint = path.contains('/api/v2/auth/login') || path.contains('/api/v2/auth/refresh');
+          final isAuthEndpoint = path.contains('/api/v2/auth/login') ||
+              path.contains('/api/v2/auth/refresh') ||
+              path.contains('/api/v2/auth/logout');
 
           if (status == 401 && !isAuthEndpoint && !alreadyRetried) {
             final outcome = await _tryRefreshDetailedLocked();
@@ -136,10 +163,49 @@ class ApiClient {
     if (_refreshCompleter != null) {
       return _refreshCompleter!.future;
     }
+    final recentRefresh = _lastRefreshCompletedAt;
+    if (recentRefresh != null &&
+        DateTime.now().difference(recentRefresh) < const Duration(seconds: 3)) {
+      return RefreshOutcome.refreshed;
+    }
     final completer = Completer<RefreshOutcome>();
     _refreshCompleter = completer;
     try {
-      final result = await tryRefreshSessionDetailed();
+      Future<RefreshOutcome> runRefresh() async {
+        if (isWebPlatform) {
+          final lastCrossTabMs = PlatformBridge.readWebStorageInt(_webRefreshDoneKey);
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          if (lastCrossTabMs != null &&
+              nowMs >= lastCrossTabMs &&
+              nowMs - lastCrossTabMs < 5000) {
+            final now = DateTime.now();
+            _lastRefreshCompletedAt = now;
+            _lastTokenIssuedAt = now;
+            _lastTokenSuccessAt = now;
+            return RefreshOutcome.refreshed;
+          }
+        }
+        final res = await _performRefreshSessionDetailed();
+        if (res == RefreshOutcome.refreshed) {
+          final now = DateTime.now();
+          _lastRefreshCompletedAt = now;
+          _lastTokenIssuedAt = now;
+          if (isWebPlatform) {
+            PlatformBridge.writeWebStorageInt(
+              _webRefreshDoneKey,
+              now.millisecondsSinceEpoch,
+            );
+          }
+        }
+        return res;
+      }
+
+      final result = isWebPlatform
+          ? await PlatformBridge.runWithCrossTabAuthLock(
+              lockName: _webRefreshLockName,
+              task: runRefresh,
+            )
+          : await runRefresh();
       completer.complete(result);
       return result;
     } catch (_) {
@@ -151,9 +217,9 @@ class ApiClient {
   }
 
   Future<void> ensureFreshSessionIfNeeded({
-    Duration maxAge = const Duration(minutes: 45),
+    Duration maxAge = const Duration(minutes: 20),
   }) async {
-    final last = _lastTokenSuccessAt;
+    final last = _lastTokenIssuedAt ?? _lastTokenSuccessAt;
     if (last != null && DateTime.now().difference(last) < maxAge) {
       return;
     }
@@ -165,9 +231,13 @@ class ApiClient {
   }
 
   Future<bool> tryRefreshSession() async =>
-      (await tryRefreshSessionDetailed()) == RefreshOutcome.refreshed;
+      (await _tryRefreshDetailedLocked()) == RefreshOutcome.refreshed;
 
-  Future<RefreshOutcome> tryRefreshSessionDetailed() async {
+  Future<RefreshOutcome> tryRefreshSessionDetailed() =>
+      _tryRefreshDetailedLocked();
+
+  Future<RefreshOutcome> _performRefreshSessionDetailed() async {
+    final capturedEpoch = _authEpoch;
     final storedRefresh = isWebPlatform ? null : await tokenStore.readRefreshToken();
     if (!isWebPlatform && (storedRefresh == null || storedRefresh.isEmpty)) {
       return RefreshOutcome.authInvalid;
@@ -183,10 +253,17 @@ class ApiClient {
         );
         final data = resp.data;
         if (resp.statusCode == 200 && data != null) {
+          if (_authEpoch != capturedEpoch) {
+            // Logout or re-login occurred while refresh was in flight; discard stale tokens.
+            return RefreshOutcome.transientError;
+          }
           final loginRes = LoginResult.fromJson(data);
+          final nextRefresh = loginRes.tokens.refreshToken.isNotEmpty
+              ? loginRes.tokens.refreshToken
+              : (storedRefresh ?? '');
           await tokenStore.saveTokens(
             accessToken: loginRes.tokens.accessToken,
-            refreshToken: loginRes.tokens.refreshToken,
+            refreshToken: nextRefresh,
           );
           if (!isWebPlatform) {
             await tokenStore.saveCachedUserJson(jsonEncode(loginRes.user.toJson()));
@@ -202,7 +279,6 @@ class ApiClient {
               ? (e.response?.data['detail']?.toString() ?? '')
               : '';
           if (allowRotationRetry &&
-              isWebPlatform &&
               detail.toLowerCase().contains('recently rotated')) {
             await Future<void>.delayed(const Duration(milliseconds: 180));
             return attemptRefresh(allowRotationRetry: false);
@@ -242,7 +318,16 @@ class ApiClient {
   Future<T> _exec<T>(Future<Response<dynamic>> Function() call, T Function(dynamic data) mapper) async {
     try {
       final resp = await call();
-      return mapper(resp.data);
+      try {
+        return mapper(resp.data);
+      } on ApiException {
+        rethrow;
+      } catch (_) {
+        throw ApiException(
+          resp.statusCode ?? 502,
+          '服务端响应格式异常，请确认网关地址与服务状态',
+        );
+      }
     } on DioException catch (e) {
       _throwDioError(e);
     }
@@ -267,6 +352,7 @@ class ApiClient {
       ),
       (data) => LoginResult.fromJson(Map<String, dynamic>.from(data as Map)),
     );
+    _authEpoch += 1;
     await tokenStore.saveTokens(
       accessToken: res.tokens.accessToken,
       refreshToken: res.tokens.refreshToken,
@@ -274,11 +360,17 @@ class ApiClient {
     if (!isWebPlatform) {
       await tokenStore.saveCachedUserJson(jsonEncode(res.user.toJson()));
     }
-    _lastTokenSuccessAt = DateTime.now();
+    final now = DateTime.now();
+    _lastTokenSuccessAt = now;
+    _lastTokenIssuedAt = now;
     return res;
   }
 
   Future<void> logout() async {
+    _authEpoch += 1;
+    _lastTokenSuccessAt = null;
+    _lastTokenIssuedAt = null;
+    _lastRefreshCompletedAt = null;
     final rt = isWebPlatform ? null : await tokenStore.readRefreshToken();
     try {
       await _dio.post<dynamic>(
@@ -516,6 +608,91 @@ class ApiClient {
       (data) {
         final map = Map<String, dynamic>.from(data as Map);
         return (map['ok'] == true, map['message']?.toString() ?? '');
+      },
+    );
+  }
+
+  Future<AssistantOverview> getAssistantOverview({bool refreshQuota = false}) async {
+    return _exec(
+      () => _dio.get<dynamic>(
+        '/api/v2/assistant/overview',
+        queryParameters: refreshQuota ? {'refresh_quota': true} : null,
+      ),
+      (data) => AssistantOverview.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<(bool ok, String message)> runAssistantAction(
+    String action, [
+    Map<String, dynamic>? payload,
+  ]) async {
+    return _exec(
+      () => _dio.post<dynamic>(
+        '/api/v2/assistant/action',
+        data: <String, dynamic>{
+          'action': action,
+          if (payload != null) ...payload,
+        },
+      ),
+      (data) {
+        final map = Map<String, dynamic>.from(data as Map);
+        return (map['ok'] == true, map['message']?.toString() ?? '');
+      },
+    );
+  }
+
+  Future<GatewayExtensionsStatus> getExtensions() async {
+    return _exec(
+      () => _dio.get<dynamic>('/api/v2/extensions'),
+      (data) => GatewayExtensionsStatus.fromJson(Map<String, dynamic>.from(data as Map)),
+    );
+  }
+
+  Future<Map<String, dynamic>> getAdminExtensions() async {
+    return _exec(
+      () => _dio.get<dynamic>('/api/v2/admin/extensions'),
+      (data) => Map<String, dynamic>.from(data as Map),
+    );
+  }
+
+  Future<Map<String, dynamic>> updateAdminExtensions(Map<String, dynamic> extensionsPayload) async {
+    return _exec(
+      () => _dio.put<dynamic>('/api/v2/admin/extensions', data: <String, dynamic>{
+        'extensions': extensionsPayload,
+      }),
+      (data) => Map<String, dynamic>.from(data as Map),
+    );
+  }
+
+  Future<Map<String, dynamic>> getAssistantSettings() async {
+    return _exec(
+      () => _dio.get<dynamic>('/api/v2/assistant/settings'),
+      (data) => Map<String, dynamic>.from(data as Map),
+    );
+  }
+
+  Future<({bool ok, String message, Map<String, dynamic>? settings})> updateAssistantSettings({
+    required String plugin,
+    required Map<String, dynamic> data,
+  }) async {
+    return _exec(
+      () => _dio.put<dynamic>(
+        '/api/v2/assistant/settings',
+        data: <String, dynamic>{
+          'plugin': plugin,
+          'data': data,
+        },
+      ),
+      (raw) {
+        final map = Map<String, dynamic>.from(raw as Map);
+        final next = map['settings'] is Map
+            ? Map<String, dynamic>.from(map['settings'] as Map)
+            : null;
+        return (
+          ok: map['ok'] == true,
+          message: map['message']?.toString() ?? '',
+          settings: next,
+        );
       },
     );
   }

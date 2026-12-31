@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -19,10 +20,20 @@ String encodePowerShellCommand(String script) {
 class WindowsUpdater {
   static bool get isWindowsNative => !kIsWeb && Platform.isWindows;
 
+  static String _randomNonce() {
+    final rng = Random.secure();
+    final bytes = List<int>.generate(12, (_) => rng.nextInt(256));
+    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
   static Future<String?> getUpdateTempDir() async {
     if (!isWindowsNative) return null;
     try {
-      final dir = Directory('${Directory.systemTemp.path}${Platform.pathSeparator}TetraSyncUpdate');
+      final localAppData = (Platform.environment['LOCALAPPDATA'] ?? '').trim();
+      final base = localAppData.isNotEmpty
+          ? '$localAppData${Platform.pathSeparator}TetraSync${Platform.pathSeparator}updates'
+          : '${Directory.systemTemp.path}${Platform.pathSeparator}TetraSyncUpdate';
+      final dir = Directory(base);
       if (!await dir.exists()) {
         await dir.create(recursive: true);
       }
@@ -47,7 +58,11 @@ class WindowsUpdater {
       if (tempDir == null) {
         return (ok: false, error: '无法创建临时更新目录');
       }
-      final scriptPath = '$tempDir${Platform.pathSeparator}apply_update.ps1';
+      final scriptDir = Directory(
+        '$tempDir${Platform.pathSeparator}run_${_randomNonce()}',
+      );
+      await scriptDir.create(recursive: true);
+      final scriptPath = '${scriptDir.path}${Platform.pathSeparator}apply_update.ps1';
       String esc(String s) => s.replaceAll("'", "''");
       final script = '''
 \$ErrorActionPreference = 'Stop'
@@ -55,11 +70,13 @@ class WindowsUpdater {
 \$targetPid = $pid
 \$zipPath = '${esc(zipPath)}'
 \$appDir = '${esc(appDir)}'
+\$scriptDir = '${esc(scriptDir.path)}'
 \$exePath = '${esc(exePath)}'
 \$agentExe = Join-Path \$appDir 'agent\\TetraSyncAgent.exe'
 \$logDir = Join-Path \$env:APPDATA 'TetraSync\\logs'
 \$logFile = Join-Path \$logDir 'updater.log'
 \$hadAgent = [bool](Get-Process -Name 'TetraSyncAgent' -ErrorAction SilentlyContinue)
+\$fullAppDir = [System.IO.Path]::GetFullPath(\$appDir).TrimEnd('\\') + '\\'
 
 for (\$i = 0; \$i -lt 40; \$i++) {
   if (-not (Get-Process -Id \$targetPid -ErrorAction SilentlyContinue)) { break }
@@ -73,13 +90,18 @@ try {
   \$archive = [System.IO.Compression.ZipFile]::OpenRead(\$zipPath)
   try {
     foreach (\$entry in \$archive.Entries) {
-      \$rel = \$entry.FullName -replace '/', '\\'
+      \$rel = (\$entry.FullName -replace '/', '\\').TrimStart('\\')
+      if ([string]::IsNullOrWhiteSpace(\$rel)) { continue }
       \$destPath = Join-Path \$appDir \$rel
+      \$fullDest = [System.IO.Path]::GetFullPath(\$destPath)
+      if (-not \$fullDest.StartsWith(\$fullAppDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Unsafe archive entry blocked (Zip Slip): \$(\$entry.FullName)"
+      }
       if ([string]::IsNullOrEmpty(\$entry.Name)) {
-        New-Item -ItemType Directory -Force -Path \$destPath | Out-Null
+        New-Item -ItemType Directory -Force -Path \$fullDest | Out-Null
         continue
       }
-      \$parent = Split-Path -Parent \$destPath
+      \$parent = Split-Path -Parent \$fullDest
       if (\$parent -and -not (Test-Path -LiteralPath \$parent)) {
         New-Item -ItemType Directory -Force -Path \$parent | Out-Null
       }
@@ -87,7 +109,7 @@ try {
         try {
           \$inStream = \$entry.Open()
           try {
-            \$outStream = [System.IO.File]::Create(\$destPath)
+            \$outStream = [System.IO.File]::Create(\$fullDest)
             try {
               \$inStream.CopyTo(\$outStream)
             } finally {
@@ -129,6 +151,9 @@ try {
   if (Test-Path -LiteralPath \$exePath) {
     Start-Process -FilePath \$exePath -WorkingDirectory \$appDir
   }
+  try {
+    Remove-Item -LiteralPath \$scriptDir -Recurse -Force -ErrorAction SilentlyContinue
+  } catch {}
 }
 ''';
       // Write UTF-8 WITH BOM so PowerShell 5.1 always decodes non-ASCII paths (e.g. C:\Users\用户) cleanly,

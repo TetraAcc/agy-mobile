@@ -117,20 +117,36 @@ class DeckEngineProvider(BaseEngineProvider):
             return None
         if self._noop_shim_dir is not None and self._noop_shim_dir.is_dir():
             return self._noop_shim_dir
-        shim_dir = Path(tempfile.gettempdir()) / "agy_hub_noop_bin"
+        shim_dir = Path.home() / ".cache" / "tetrasync" / "noop_bin"
         try:
             shim_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(shim_dir, 0o700)
+            except OSError:
+                pass
             script = "#!/bin/sh\nexit 0\n"
             for name in ("xdg-open", "gio", "sensible-browser", "x-www-browser"):
                 p = shim_dir / name
-                if not p.exists():
-                    p.write_text(script, encoding="utf-8")
-                os.chmod(p, 0o755)
+                p.write_text(script, encoding="utf-8")
+                os.chmod(p, 0o700)
             self._noop_shim_dir = shim_dir
             return shim_dir
         except Exception as exc:
             logger.debug("Failed to initialize noop browser shim dir: %s", exc)
             return None
+
+    async def aclose(self) -> None:
+        procs = list(self._running_procs.values()) + list(self._anonymous_procs)
+        self._running_procs.clear()
+        self._anonymous_procs.clear()
+        for proc in procs:
+            if proc.returncode is None:
+                try:
+                    self._terminate_process(proc, force=True)
+                    await asyncio.wait_for(proc.wait(), timeout=2.0)
+                except Exception:
+                    pass
+        await super().aclose()
 
     def _build_headless_cli_env(self) -> dict[str, str]:
         """Build CLI subprocess env that keeps OS Keyring (DBUS) while blocking desktop browser popups."""
@@ -526,6 +542,10 @@ class DeckEngineProvider(BaseEngineProvider):
             prev_proc = self._running_procs.get(sid)
             if prev_proc is not None and prev_proc is not proc and prev_proc.returncode is None:
                 self._stopped_procs.add(prev_proc)
+                try:
+                    self._terminate_process(prev_proc, force=False)
+                except Exception:
+                    pass
             self._running_procs[sid] = proc
             asyncio.create_task(self._reap_managed_process([sid], proc))
             return ActionAckResponse(ok=True, session_id=sid, message="Deck CLI task started")
@@ -1265,6 +1285,14 @@ class DeckEngineProvider(BaseEngineProvider):
                 except Exception:
                     pass
             return BtwQuestionResponse(ok=False, model=chosen_model, message="旁路提问超时")
+        except asyncio.CancelledError:
+            if proc is not None and proc.returncode is None:
+                try:
+                    self._terminate_process(proc, force=True)
+                    await asyncio.wait_for(proc.wait(), timeout=1.5)
+                except Exception:
+                    pass
+            raise
         except Exception as exc:
             return BtwQuestionResponse(ok=False, model=chosen_model, message=f"旁路提问失败: {exc}")
         finally:

@@ -180,7 +180,6 @@ Win32Window::MessageHandler(HWND hwnd,
                             LPARAM const lparam) noexcept {
   switch (message) {
     case WM_DESTROY:
-      window_handle_ = nullptr;
       Destroy();
       if (quit_on_close_) {
         PostQuitMessage(0);
@@ -222,11 +221,11 @@ Win32Window::MessageHandler(HWND hwnd,
 }
 
 void Win32Window::Destroy() {
-  OnDestroy();
-
   if (window_handle_) {
-    DestroyWindow(window_handle_);
+    OnDestroy();
+    HWND hwnd = window_handle_;
     window_handle_ = nullptr;
+    DestroyWindow(hwnd);
   }
   if (g_active_window_count == 0) {
     WindowClassRegistrar::GetInstance()->UnregisterWindowClass();

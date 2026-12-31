@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hashlib
 import hmac
 import json
+import mimetypes
 import os
 import re
 import secrets
+import tempfile
+import threading
 import time
 import urllib.parse
 from contextlib import asynccontextmanager
@@ -21,6 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from agy_hub import __version__
+from agy_hub.common.extensions import GatewayExtensionsConfig
 from agy_hub.common.schemas import (
     AdminNodeMutateResponse,
     AdminNodePairRequest,
@@ -63,6 +68,7 @@ from agy_hub.gateway.config import (
     GatewayConfig,
     NodeConfig,
     normalize_discord_webhook_url,
+    persist_gateway_extensions,
     persist_gateway_nodes,
     persist_gateway_notification_settings,
     resolve_web_dir,
@@ -198,6 +204,19 @@ def create_gateway_app(
 
     app = FastAPI(title="AGY Remote Hub Gateway", version=__version__, lifespan=lifespan)
 
+    @app.middleware("http")
+    async def _security_headers_middleware(request: Request, call_next: Any) -> Response:
+        resp = await call_next(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        # Allow same-origin iframe previews for /api/v2/nodes/*/media & files/download while blocking clickjacking elsewhere.
+        req_path = request.url.path
+        if "/media" in req_path or "/files/download" in req_path:
+            resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        else:
+            resp.headers.setdefault("X-Frame-Options", "DENY")
+        return resp
+
     if config.allowed_origins:
         app.add_middleware(
             CORSMiddleware,
@@ -229,12 +248,20 @@ def create_gateway_app(
     }
     _release_cache_ttl = 600.0
     _apk_sig_ttl_seconds = 43200
+    _max_release_asset_bytes = 512 * 1024 * 1024
+    _safe_host_re = re.compile(r"^[A-Za-z0-9.\-:\[\]]+$")
     _cache_base = (
-        Path(config.db_path).resolve().parent
+        Path(tempfile.gettempdir()) / f"tetrasync_gw_cache_{secrets.token_hex(6)}"
         if hub_db.db_path == ":memory:"
         else Path(hub_db.db_path).resolve().parent
     )
     release_cache_dir = _cache_base / "release_cache"
+    if release_cache_dir.is_dir():
+        for _orphan_tmp in release_cache_dir.glob(".*.tmp"):
+            try:
+                _orphan_tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
     _asset_download_locks: dict[tuple[str, int], asyncio.Lock] = {}
 
     def _sign_asset_download(kind: str, asset_id: int, exp: int) -> str:
@@ -248,7 +275,7 @@ def create_gateway_app(
     def _resolve_external_base_url(request: Request) -> str:
         fwd_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
         fwd_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
-        if fwd_host:
+        if fwd_host and _safe_host_re.match(fwd_host):
             scheme = fwd_proto if fwd_proto in ("http", "https") else (request.url.scheme or "https")
             return f"{scheme}://{fwd_host}".rstrip("/")
         pub = (config.public_base_url or "").strip().rstrip("/")
@@ -261,9 +288,7 @@ def create_gateway_app(
         info: AppReleaseResponse,
         apk_asset_id: int,
         windows_asset_id: int,
-        gh_token: str,
     ) -> AppReleaseResponse:
-        del gh_token
         updates: dict[str, Any] = {}
         base = _resolve_external_base_url(request)
         if apk_asset_id > 0:
@@ -288,9 +313,9 @@ def create_gateway_app(
         cached_apk_id = int(_release_cache.get("apk_asset_id") or 0)
         cached_win_id = int(_release_cache.get("windows_asset_id") or 0)
         if not force and isinstance(cached_data, AppReleaseResponse) and (now - float(_release_cache.get("ts", 0.0))) < _release_cache_ttl:
-            return _decorate_release_for_request(request, cached_data, cached_apk_id, cached_win_id, gh_token)
+            return _decorate_release_for_request(request, cached_data, cached_apk_id, cached_win_id)
 
-        repo = (config.github_repo or "TetraAcc/TetraSync").strip().strip("/")
+        repo = (config.github_repo or "TetraAcc/agy-mobile").strip().strip("/")
         api_url = f"https://api.github.com/repos/{repo}/releases/latest"
         headers = {
             "Accept": "application/vnd.github+json",
@@ -424,17 +449,17 @@ def create_gateway_app(
             _release_cache["windows_asset_id"] = windows_asset_id
             _release_cache["apk_direct_url"] = apk_url
             _release_cache["windows_direct_url"] = windows_url
-            return _decorate_release_for_request(request, release_info, apk_asset_id, windows_asset_id, gh_token)
-        except Exception as exc:
+            return _decorate_release_for_request(request, release_info, apk_asset_id, windows_asset_id)
+        except Exception:
             if isinstance(cached_data, AppReleaseResponse):
-                return _decorate_release_for_request(request, cached_data, cached_apk_id, cached_win_id, gh_token)
+                return _decorate_release_for_request(request, cached_data, cached_apk_id, cached_win_id)
             return AppReleaseResponse(
                 latest_version=__version__,
                 tag_name=f"v{__version__}",
                 release_name=f"v{__version__}",
                 html_url=f"https://github.com/{repo}/releases",
                 source="gateway_fallback",
-                error=str(exc),
+                error="Failed to query latest release metadata",
             )
 
     def _resolve_cached_asset_meta(kind: str, asset_id: int) -> tuple[str, str]:
@@ -477,15 +502,36 @@ def create_gateway_app(
                 )
 
             gh_token = (os.environ.get("AGY_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
-            repo = (config.github_repo or "TetraAcc/TetraSync").strip().strip("/")
+            repo = (config.github_repo or "TetraAcc/agy-mobile").strip().strip("/")
             asset_api_url = f"https://api.github.com/repos/{repo}/releases/assets/{asset_id}"
             ua = f"agy-remote-gateway/{__version__}"
             stream_timeout = httpx.Timeout(connect=15.0, read=120.0, write=60.0, pool=10.0)
 
             release_cache_dir.mkdir(parents=True, exist_ok=True)
             tmp_path = release_cache_dir / f".{kind}_{asset_id}.{secrets.token_hex(6)}.tmp"
+            hasher = hashlib.sha256()
+            written_bytes = 0
             try:
+                async def _write_stream_to_tmp(s_resp: httpx.Response) -> None:
+                    nonlocal written_bytes
+                    handle = await asyncio.to_thread(open, tmp_path, "wb")
+                    try:
+                        async for chunk in s_resp.aiter_bytes(chunk_size=131072):
+                            if not chunk:
+                                continue
+                            written_bytes += len(chunk)
+                            if written_bytes > _max_release_asset_bytes:
+                                raise HTTPException(
+                                    status_code=status.HTTP_502_BAD_GATEWAY,
+                                    detail="Release asset exceeds maximum cache size",
+                                )
+                            hasher.update(chunk)
+                            await asyncio.to_thread(handle.write, chunk)
+                    finally:
+                        await asyncio.to_thread(handle.close)
+
                 async def _fetch_with(dl_client: httpx.AsyncClient) -> None:
+                    nonlocal written_bytes
                     stream_url = ""
                     stream_headers: dict[str, str] = {"User-Agent": ua}
                     if gh_token:
@@ -504,8 +550,15 @@ def create_gateway_app(
                             # Never forward Authorization header to presigned CDN URLs
                             stream_url = location
                         elif init_resp.status_code == 200:
-                            with open(tmp_path, "wb") as f:
-                                f.write(init_resp.content)
+                            content = init_resp.content
+                            if len(content) > _max_release_asset_bytes:
+                                raise HTTPException(
+                                    status_code=status.HTTP_502_BAD_GATEWAY,
+                                    detail="Release asset exceeds maximum cache size",
+                                )
+                            written_bytes = len(content)
+                            hasher.update(content)
+                            await asyncio.to_thread(tmp_path.write_bytes, content)
                             return
                         else:
                             raise HTTPException(
@@ -530,10 +583,7 @@ def create_gateway_app(
                         timeout=stream_timeout,
                     ) as s_resp:
                         s_resp.raise_for_status()
-                        with open(tmp_path, "wb") as f:
-                            async for chunk in s_resp.aiter_bytes(chunk_size=131072):
-                                if chunk:
-                                    f.write(chunk)
+                        await _write_stream_to_tmp(s_resp)
 
                 if release_http_client is not None:
                     await _fetch_with(release_http_client)
@@ -541,23 +591,47 @@ def create_gateway_app(
                     async with httpx.AsyncClient(timeout=stream_timeout, follow_redirects=True) as dl_client:
                         await _fetch_with(dl_client)
 
-                if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
+                if written_bytes <= 0 or not tmp_path.is_file():
                     raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Empty release asset downloaded")
 
-                os.replace(tmp_path, cache_file)
-                resolved_keep = cache_file.resolve()
-                for stale in release_cache_dir.glob(f"{kind}_*.bin"):
-                    try:
-                        if stale.resolve() != resolved_keep:
-                            stale.unlink(missing_ok=True)
-                    except OSError:
-                        pass
+                # Verify SHA256 against cached release metadata when available for this asset_id.
+                cached_data = _release_cache.get("data")
+                expected_sha = ""
+                latest_id = int(_release_cache.get("apk_asset_id" if kind == "apk" else "windows_asset_id") or 0)
+                if isinstance(cached_data, AppReleaseResponse) and latest_id == asset_id:
+                    expected_sha = (cached_data.apk_sha256 if kind == "apk" else cached_data.windows_sha256).strip().lower()
+                if len(expected_sha) == 64:
+                    actual_sha = hasher.hexdigest().lower()
+                    if not hmac.compare_digest(actual_sha, expected_sha):
+                        raise HTTPException(
+                            status_code=status.HTTP_502_BAD_GATEWAY,
+                            detail="Downloaded release asset failed SHA256 verification",
+                        )
+
+                await asyncio.to_thread(os.replace, tmp_path, cache_file)
+                # Only prune older cached binaries when caching the latest known asset_id to avoid thrashing.
+                if latest_id == 0 or latest_id == asset_id:
+                    def _prune_old_bins() -> None:
+                        resolved_keep = cache_file.resolve()
+                        for stale in release_cache_dir.glob(f"{kind}_*.bin"):
+                            try:
+                                if stale.resolve() != resolved_keep:
+                                    stale.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+
+                    await asyncio.to_thread(_prune_old_bins)
             except HTTPException:
                 tmp_path.unlink(missing_ok=True)
                 raise
-            except Exception as exc:
+            except Exception:
                 tmp_path.unlink(missing_ok=True)
-                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"GitHub asset request failed: {exc}")
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Failed to download release asset")
+            finally:
+                if len(_asset_download_locks) > 32:
+                    for k_lk in list(_asset_download_locks.keys()):
+                        if k_lk != lock_key and not _asset_download_locks[k_lk].locked():
+                            _asset_download_locks.pop(k_lk, None)
 
         return FileResponse(
             cache_file,
@@ -611,7 +685,7 @@ def create_gateway_app(
             )
         device_info = payload.device_info or request.headers.get("user-agent", "")
         tokens = await asyncio.to_thread(auth_service.issue_tokens_for_profile, profile, device_info)
-        auth_service.set_auth_cookies(response, tokens)
+        auth_service.set_auth_cookies(response, tokens, request=request)
         return LoginResponse(ok=True, user=profile, tokens=tokens)
 
     @app.post("/api/v2/auth/login", response_model=LoginResponse)
@@ -624,7 +698,7 @@ def create_gateway_app(
             client_ip=client_ip,
             device_info=payload.device_info or request.headers.get("user-agent", ""),
         )
-        auth_service.set_auth_cookies(response, tokens)
+        auth_service.set_auth_cookies(response, tokens, request=request)
         return LoginResponse(ok=True, user=profile, tokens=tokens)
 
     @app.post("/api/v2/auth/refresh", response_model=LoginResponse)
@@ -635,7 +709,7 @@ def create_gateway_app(
             raw_refresh_token=raw_refresh,
             device_info="",
         )
-        auth_service.set_auth_cookies(response, tokens)
+        auth_service.set_auth_cookies(response, tokens, request=request)
         return LoginResponse(ok=True, user=profile, tokens=tokens)
 
     @app.post("/api/v2/auth/logout")
@@ -694,7 +768,7 @@ def create_gateway_app(
             await asyncio.to_thread(hub_db.revoke_all_user_sessions, profile.username)
         device_info = payload.device_info or request.headers.get("user-agent", "")
         tokens = await asyncio.to_thread(auth_service.issue_tokens_for_profile, profile, device_info)
-        auth_service.set_auth_cookies(response, tokens)
+        auth_service.set_auth_cookies(response, tokens, request=request)
         return LoginResponse(ok=True, user=profile, tokens=tokens)
 
     @app.patch("/api/v2/nodes/{node_id}/name", response_model=AdminNodeMutateResponse)
@@ -891,9 +965,12 @@ def create_gateway_app(
         persisted = False
         if updates:
             try:
-                persisted = persist_gateway_notification_settings(config, updates)
+                persisted = await asyncio.to_thread(persist_gateway_notification_settings, config, updates)
             except OSError as exc:
                 raise HTTPException(status_code=500, detail=f"Failed to persist gateway config: {exc}") from exc
+
+        if enable_monitor and notifier.is_enabled:
+            notifier.start()
 
         res = _build_notification_status_payload()
         res["ok"] = True
@@ -914,6 +991,7 @@ def create_gateway_app(
     _NODE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$")
     _pair_codes: dict[str, dict[str, Any]] = {}
     _pair_redeem_failures: dict[str, list[float]] = {}
+    _pair_global_failures: list[float] = []
 
     def _register_paired_node(
         *,
@@ -1002,6 +1080,11 @@ def create_gateway_app(
             _pair_codes.pop(clean_code, None)
             recent.append(now)
             _pair_redeem_failures[client_ip] = recent
+            # Global brute-force circuit breaker: invalidate all active 6-digit codes after 5 global failures in 60s.
+            _pair_global_failures[:] = [t for t in _pair_global_failures if now - t < 60.0]
+            _pair_global_failures.append(now)
+            if len(_pair_global_failures) >= 5 and _pair_codes:
+                _pair_codes.clear()
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="配对码无效或已过期")
 
         _pair_codes.pop(clean_code, None)
@@ -1071,6 +1154,7 @@ def create_gateway_app(
             user=admin,
             perms=grant,
             upstream_path="/agent/update/status",
+            use_v2_signature=registry.supports_v2_signature(node_id),
         )
 
     @app.post("/api/v2/admin/nodes/{node_id}/update/apply")
@@ -1090,6 +1174,7 @@ def create_gateway_app(
             user=admin,
             perms=grant,
             upstream_path="/agent/update/apply",
+            use_v2_signature=registry.supports_v2_signature(node_id),
         )
 
     @app.put("/api/v2/admin/nodes/{node_id}", response_model=AdminNodeMutateResponse)
@@ -1228,6 +1313,187 @@ def create_gateway_app(
             count = await asyncio.to_thread(hub_db.revoke_all_user_sessions, username)
         return {"ok": True, "revoked_count": count}
 
+    def _merge_assistant_plugins_query(request: Request) -> str:
+        params = urllib.parse.parse_qsl(request.url.query, keep_blank_values=True)
+        filtered = [(k, v) for k, v in params if k != "plugins"]
+        filtered.append(("plugins", ",".join(config.extensions.assistant.enabled_plugins)))
+        return urllib.parse.urlencode(filtered)
+
+    def _ensure_assistant_access(user: UserProfile) -> None:
+        asst = config.extensions.assistant
+        if not asst.is_enabled:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Personal assistant extension is disabled",
+            )
+        if not asst.allows_user(username=user.username, role=user.role):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied for personal assistant extension",
+            )
+
+    def _resolve_assistant_node_id(user: UserProfile) -> str:
+        preferred = (config.extensions.assistant.node_id or config.assistant_node).strip()
+        if preferred and preferred in config.nodes:
+            return preferred
+        for nid, ncfg in config.nodes.items():
+            if ncfg.is_local:
+                return nid
+        visible = registry.get_visible_nodes(user)
+        for node in visible:
+            if node.online:
+                return node.id
+        if config.nodes:
+            return next(iter(config.nodes.keys()))
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No nodes configured")
+
+    def _serialize_admin_extensions() -> dict[str, Any]:
+        ext = config.extensions
+        asst = ext.assistant
+        cal = ext.widget_calendar
+        return {
+            "assistant": {
+                "enabled": asst.enabled,
+                "effective_enabled": asst.is_enabled,
+                "node_id": asst.node_id,
+                "allowed_roles": list(asst.allowed_roles),
+                "allowed_users": list(asst.allowed_users),
+                "enabled_plugins": list(asst.enabled_plugins),
+            },
+            "widget_calendar": cal.model_dump(mode="json"),
+        }
+
+    @app.get("/api/v2/extensions")
+    async def get_user_extensions(user: UserProfile = Depends(get_current_user)) -> dict[str, Any]:
+        """Return user-scoped pluggable extension capabilities (never exposes secrets or paths)."""
+        asst = config.extensions.assistant
+        cal = config.extensions.widget_calendar
+        asst_allowed = asst.allows_user(username=user.username, role=user.role)
+        cal_profile = cal.resolve_profile(username=user.username, role=user.role)
+        return {
+            "extensions": {
+                "assistant": {
+                    "enabled": asst_allowed,
+                    "plugins": list(asst.enabled_plugins) if asst_allowed else [],
+                    "can_manage_settings": bool(asst_allowed and user.role == "admin"),
+                },
+                "widget_calendar": {
+                    "enabled": cal_profile is not None,
+                },
+            }
+        }
+
+    @app.get("/api/v2/admin/extensions")
+    async def admin_get_extensions(_user: UserProfile = Depends(require_admin)) -> dict[str, Any]:
+        return {"ok": True, "extensions": _serialize_admin_extensions()}
+
+    @app.put("/api/v2/admin/extensions")
+    async def admin_update_extensions(
+        payload: dict[str, Any] = Body(...),
+        _user: UserProfile = Depends(require_admin),
+    ) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid extensions payload")
+        raw_ext = payload.get("extensions") if isinstance(payload.get("extensions"), dict) else payload
+        current = config.extensions.model_dump(mode="json")
+
+        for section in ("assistant", "widget_calendar"):
+            if section in raw_ext and isinstance(raw_ext[section], dict):
+                merged_section = dict(current.get(section) or {})
+                for k, v in raw_ext[section].items():
+                    merged_section[k] = v
+                current[section] = merged_section
+
+        try:
+            updated = GatewayExtensionsConfig.model_validate(current)
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+        config.extensions = updated
+        config.assistant_node = updated.assistant.node_id
+        persisted = await asyncio.to_thread(persist_gateway_extensions, config)
+        return {
+            "ok": True,
+            "persisted": persisted,
+            "extensions": _serialize_admin_extensions(),
+        }
+
+    @app.get("/api/v2/assistant/overview")
+    async def assistant_overview(request: Request) -> Any:
+        user = auth_service.authenticate_http(request)
+        _ensure_assistant_access(user)
+        node_id = _resolve_assistant_node_id(user)
+        perms = auth_service.check_node_access(user, node_id, require_write=False, require_delete=False)
+        return await proxy_http_to_node(
+            request=request,
+            node_cfg=config.nodes[node_id],
+            upstream_path="/agent/assistant/overview",
+            user=user,
+            perms=perms,
+            internal_secret=config.internal_secret,
+            http_client=client,
+            override_query=_merge_assistant_plugins_query(request),
+            use_v2_signature=registry.supports_v2_signature(node_id),
+        )
+
+    @app.post("/api/v2/assistant/action")
+    async def assistant_action(request: Request) -> Any:
+        user = auth_service.authenticate_http(request)
+        _ensure_assistant_access(user)
+        node_id = _resolve_assistant_node_id(user)
+        perms = auth_service.check_node_access(user, node_id, require_write=True, require_delete=False)
+        return await proxy_http_to_node(
+            request=request,
+            node_cfg=config.nodes[node_id],
+            upstream_path="/agent/assistant/action",
+            user=user,
+            perms=perms,
+            internal_secret=config.internal_secret,
+            http_client=client,
+            override_query=_merge_assistant_plugins_query(request),
+            use_v2_signature=registry.supports_v2_signature(node_id),
+        )
+
+    @app.get("/api/v2/assistant/settings")
+    async def assistant_settings_get(request: Request) -> Any:
+        user = auth_service.authenticate_http(request)
+        _ensure_assistant_access(user)
+        if user.role != "admin":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="仅管理员可访问个人助理插件设置")
+        node_id = _resolve_assistant_node_id(user)
+        perms = auth_service.check_node_access(user, node_id, require_write=False, require_delete=False)
+        return await proxy_http_to_node(
+            request=request,
+            node_cfg=config.nodes[node_id],
+            upstream_path="/agent/assistant/settings",
+            user=user,
+            perms=perms,
+            internal_secret=config.internal_secret,
+            http_client=client,
+            override_query=_merge_assistant_plugins_query(request),
+            use_v2_signature=registry.supports_v2_signature(node_id),
+        )
+
+    @app.put("/api/v2/assistant/settings")
+    async def assistant_settings_update(request: Request) -> Any:
+        user = auth_service.authenticate_http(request)
+        _ensure_assistant_access(user)
+        if user.role != "admin":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="仅管理员可修改个人助理插件设置")
+        node_id = _resolve_assistant_node_id(user)
+        perms = auth_service.check_node_access(user, node_id, require_write=True, require_delete=False)
+        return await proxy_http_to_node(
+            request=request,
+            node_cfg=config.nodes[node_id],
+            upstream_path="/agent/assistant/settings",
+            user=user,
+            perms=perms,
+            internal_secret=config.internal_secret,
+            http_client=client,
+            override_query=_merge_assistant_plugins_query(request),
+            use_v2_signature=registry.supports_v2_signature(node_id),
+        )
+
     @app.post("/api/v2/nodes/{node_id}/files/ticket", response_model=DownloadTicketResponse)
     async def issue_node_file_ticket(
         node_id: str,
@@ -1336,9 +1602,17 @@ def create_gateway_app(
         if dst_resp.status_code != 200:
             raise HTTPException(
                 status_code=dst_resp.status_code,
-                detail=dst_resp.text or f"Target node error ({dst_resp.status_code})",
+                detail=(dst_resp.text or f"Target node error ({dst_resp.status_code})")[:512],
             )
-        dst_data = dst_resp.json()
+        try:
+            dst_data = dst_resp.json()
+            if not isinstance(dst_data, dict):
+                dst_data = {}
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Target node returned invalid JSON response",
+            ) from exc
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         return NodeFileTransferResponse(
             ok=True,
@@ -1351,12 +1625,24 @@ def create_gateway_app(
             elapsed_ms=elapsed_ms,
         )
 
+    def _normalize_proxy_subpath(raw_subpath: str) -> str:
+        if "\\" in raw_subpath or "\x00" in raw_subpath or any(ord(c) < 32 for c in raw_subpath):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid proxy subpath")
+        stripped = raw_subpath.strip("/")
+        if not stripped:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty proxy subpath")
+        parts = stripped.split("/")
+        for seg in parts:
+            if not seg or seg in (".", ".."):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid path segment in subpath")
+        return "/".join(parts)
+
     @app.api_route(
         "/api/v2/nodes/{node_id}/{subpath:path}",
         methods=["GET", "POST", "PUT", "DELETE"],
     )
     async def proxy_node_http(node_id: str, subpath: str, request: Request) -> Any:
-        clean_subpath = subpath.lstrip("/")
+        clean_subpath = _normalize_proxy_subpath(subpath)
         override_query: str | None = None
 
         ticket_param = request.query_params.get("ticket")
@@ -1364,7 +1650,10 @@ def create_gateway_app(
             ticket_data = verify_file_ticket(config.signing_secret, ticket_param)
             if not ticket_data or ticket_data.get("node_id") != node_id:
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired file ticket")
-            user = hub_db.get_user_profile_by_username(str(ticket_data.get("username", "")))
+            user = await asyncio.to_thread(
+                hub_db.get_user_profile_by_username,
+                str(ticket_data.get("username", "")),
+            )
             if not user or not user.is_active:
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User inactive or missing")
             perms = auth_service.check_node_access(user, node_id)
@@ -1375,8 +1664,22 @@ def create_gateway_app(
                 }
             )
         else:
-            user = auth_service.authenticate_http(request)
-            if clean_subpath in ("update/status", "update/apply"):
+            user = await asyncio.to_thread(auth_service.authenticate_http, request)
+            if clean_subpath == "assistant" or clean_subpath.startswith("assistant/"):
+                if clean_subpath == "assistant/settings" or clean_subpath.startswith("assistant/settings/"):
+                    if user.role != "admin":
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Admin privilege required for assistant settings",
+                        )
+                _ensure_assistant_access(user)
+                perms = auth_service.check_node_access(
+                    user,
+                    node_id,
+                    require_write=(request.method != "GET"),
+                )
+                override_query = _merge_assistant_plugins_query(request)
+            elif clean_subpath in ("update/status", "update/apply"):
                 perms = auth_service.check_node_access(
                     user,
                     node_id,
@@ -1438,6 +1741,7 @@ def create_gateway_app(
             internal_secret=config.internal_secret,
             http_client=client,
             override_query=override_query,
+            use_v2_signature=registry.supports_v2_signature(node_id),
         )
 
     @app.websocket("/ws/v2/nodes/{node_id}/events")
@@ -1465,6 +1769,7 @@ def create_gateway_app(
             node_id=node_id,
             on_session_subscription_change=notifier.on_ws_subscription_change,
             upstream_query=websocket.url.query,
+            use_v2_signature=registry.supports_v2_signature(node_id),
         )
 
     @app.websocket("/ws/v2/nodes/{node_id}/terminal")
@@ -1495,23 +1800,71 @@ def create_gateway_app(
             ws_connector=ws_connector,
             node_id=node_id,
             upstream_query=websocket.url.query,
+            use_v2_signature=registry.supports_v2_signature(node_id),
         )
 
     # Self-hosted optional UI fonts (persisted outside build/web so web deploys keep them)
-    font_search_dirs: list[Path] = [(server_dir.parent / "fonts").resolve()]
+    font_search_dirs: list[Path] = [
+        (server_dir.parent / "fonts").resolve(),
+        (server_dir / "fonts").resolve(),
+    ]
     if web_dir:
         font_search_dirs.append((web_dir / "fonts").resolve())
 
+    @app.get("/static-fonts/manifest.json")
+    async def serve_static_font_manifest() -> Response:
+        available: set[str] = set()
+        for root in font_search_dirs:
+            if not root.is_dir():
+                continue
+            try:
+                for entry in root.iterdir():
+                    if entry.is_file() and _SAFE_FONT_NAME_RE.fullmatch(entry.name):
+                        available.add(entry.name)
+            except OSError:
+                continue
+        return JSONResponse(
+            content={"files": sorted(available)},
+            headers={"Cache-Control": "public, max-age=300"},
+        )
+
+    _font_gzip_cache: dict[Path, tuple[int, int, bytes]] = {}
+
     @app.get("/static-fonts/{filename}")
-    async def serve_static_font(filename: str) -> Response:
+    async def serve_static_font(filename: str, request: Request) -> Response:
         if not _SAFE_FONT_NAME_RE.fullmatch(filename):
             return JSONResponse(status_code=404, content={"detail": "Font not found"})
         for root in font_search_dirs:
             candidate = (root / filename).resolve()
             if candidate.is_relative_to(root) and candidate.is_file():
                 media_type = "font/otf" if filename.lower().endswith(".otf") else "font/ttf"
+                headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+                accept_enc = request.headers.get("accept-encoding", "").lower()
+                if "br" in accept_enc:
+                    br_sidecar = Path(f"{candidate}.br")
+                    if br_sidecar.is_file():
+                        try:
+                            if br_sidecar.stat().st_mtime_ns >= candidate.stat().st_mtime_ns:
+                                headers["Content-Encoding"] = "br"
+                                headers["Vary"] = "Accept-Encoding"
+                                return FileResponse(br_sidecar, media_type=media_type, headers=headers)
+                        except OSError:
+                            pass
+                if "gzip" in accept_enc and candidate.stat().st_size <= 8 * 1024 * 1024:
+                    st = candidate.stat()
+                    cached = _font_gzip_cache.get(candidate)
+                    if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+                        gz = cached[2]
+                    else:
+                        gz = gzip.compress(candidate.read_bytes(), compresslevel=6)
+                        if len(_font_gzip_cache) >= 16:
+                            _font_gzip_cache.clear()
+                        _font_gzip_cache[candidate] = (st.st_mtime_ns, st.st_size, gz)
+                    headers["Content-Encoding"] = "gzip"
+                    headers["Vary"] = "Accept-Encoding"
+                    return Response(content=gz, media_type=media_type, headers=headers)
                 resp = FileResponse(candidate, media_type=media_type)
-                resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                resp.headers.update(headers)
                 return resp
         return JSONResponse(status_code=404, content={"detail": "Font not found"})
 
@@ -1519,6 +1872,65 @@ def create_gateway_app(
     if web_dir:
         main_js_versioner = _StaticFileVersioner(web_dir, "main.dart.js")
         material_font_versioner = _StaticFileVersioner(web_dir, _MATERIAL_FONT_REL)
+        _compressible_exts = {".js", ".mjs", ".css", ".html", ".json", ".svg", ".wasm"}
+        _gzip_cache: dict[Path, tuple[int, int, bytes]] = {}
+
+        def _get_gzipped_static(path: Path) -> bytes | None:
+            try:
+                st = path.stat()
+            except OSError:
+                return None
+            if st.st_size < 1024 or st.st_size > 25 * 1024 * 1024:
+                return None
+            cached = _gzip_cache.get(path)
+            if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+                return cached[2]
+            raw = path.read_bytes()
+            gz = gzip.compress(raw, compresslevel=6)
+            if len(_gzip_cache) >= 32:
+                _gzip_cache.clear()
+            _gzip_cache[path] = (st.st_mtime_ns, st.st_size, gz)
+            return gz
+
+        def _prewarm_static_gzip() -> None:
+            for rel_name in (
+                "main.dart.js",
+                "canvaskit/chromium/canvaskit.wasm",
+                "canvaskit/chromium/canvaskit.js",
+                "canvaskit/canvaskit.wasm",
+                "canvaskit/canvaskit.js",
+            ):
+                p = web_dir / rel_name
+                if p.is_file():
+                    try:
+                        _get_gzipped_static(p)
+                    except OSError:
+                        pass
+
+        threading.Thread(target=_prewarm_static_gzip, daemon=True, name="agy-gzip-prewarm").start()
+
+        _bootstrap_ck_cache: dict[str, tuple[int, int, str | None, bool]] = {}
+
+        def _read_canvaskit_preload_info() -> tuple[str | None, bool]:
+            boot_path = web_dir / "flutter_bootstrap.js"
+            if not boot_path.is_file():
+                return None, True
+            try:
+                st = boot_path.stat()
+            except OSError:
+                return None, True
+            cached = _bootstrap_ck_cache.get("boot")
+            if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+                return cached[2], cached[3]
+            try:
+                boot_text = boot_path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                return None, True
+            rev_match = re.search(r'"engineRevision"\s*:\s*"([0-9a-f]{16,64})"', boot_text)
+            engine_rev = rev_match.group(1) if rev_match else None
+            use_local = bool(re.search(r'"useLocalCanvasKit"\s*:\s*true', boot_text))
+            _bootstrap_ck_cache["boot"] = (st.st_mtime_ns, st.st_size, engine_rev, use_local)
+            return engine_rev, use_local
 
         @app.get("/{full_path:path}")
         async def serve_spa(full_path: str, request: Request) -> Response:
@@ -1553,13 +1965,91 @@ def create_gateway_app(
                         return JSONResponse(status_code=404, content={"detail": "Static asset not found"})
                     target = web_dir / "index.html"
 
+            accept_enc = request.headers.get("accept-encoding", "").lower()
+
+            if target.name == "index.html":
+                text = target.read_text(encoding="utf-8", errors="replace")
+                ver = main_js_versioner.get_version()
+                main_href = f"main.dart.js?v={ver}" if ver else "main.dart.js"
+                preload_lines = [
+                    '  <link rel="preload" href="flutter_bootstrap.js" as="script">',
+                    f'  <link rel="preload" href="{main_href}" as="script">',
+                ]
+                engine_rev, use_local_ck = _read_canvaskit_preload_info()
+                has_local_ck = (web_dir / "canvaskit/chromium/canvaskit.wasm").is_file() or (
+                    web_dir / "canvaskit/canvaskit.wasm"
+                ).is_file()
+                if not use_local_ck and engine_rev and has_local_ck:
+                    gstatic_base = f"https://www.gstatic.com/flutter-canvaskit/{engine_rev}"
+                    local_ver = engine_rev[:12]
+                    ck_cfg = (
+                        f'  <script>window.__tsCanvasKitConfig='
+                        f'{{"gstaticBase":"{gstatic_base}","localBase":"canvaskit",'
+                        f'"localVersion":"{local_ver}","mainJsPath":"{main_href}",'
+                        f'"headerTimeoutMs":2500,"timeoutMs":6000}};</script>'
+                    )
+                    preload_lines.append(ck_cfg)
+                elif not use_local_ck and engine_rev:
+                    ck_base = f"https://www.gstatic.com/flutter-canvaskit/{engine_rev}/chromium"
+                    preload_lines.append(
+                        f'  <link rel="preload" href="{ck_base}/canvaskit.wasm" as="fetch" crossorigin>'
+                    )
+                    preload_lines.append(
+                        f'  <link rel="modulepreload" href="{ck_base}/canvaskit.js" crossorigin>'
+                    )
+                else:
+                    if (web_dir / "canvaskit/chromium/canvaskit.wasm").is_file():
+                        preload_lines.append(
+                            '  <link rel="preload" href="canvaskit/chromium/canvaskit.wasm" as="fetch" crossorigin>'
+                        )
+                    if (web_dir / "canvaskit/chromium/canvaskit.js").is_file():
+                        # Dynamic ES import() uses CORS mode; modulepreload matches credentials mode.
+                        preload_lines.append(
+                            '  <link rel="modulepreload" href="canvaskit/chromium/canvaskit.js">'
+                        )
+                preload_tags = "\n".join(preload_lines) + "\n"
+                if "</head>" in text and main_href not in text:
+                    text = text.replace("</head>", f"{preload_tags}</head>", 1)
+                raw_bytes = text.encode("utf-8")
+                if "gzip" in accept_enc:
+                    return Response(
+                        content=gzip.compress(raw_bytes, compresslevel=6),
+                        media_type="text/html; charset=utf-8",
+                        headers={
+                            "Content-Encoding": "gzip",
+                            "Vary": "Accept-Encoding",
+                            "Cache-Control": _NO_CACHE_CONTROL,
+                        },
+                    )
+                return Response(
+                    content=raw_bytes,
+                    media_type="text/html; charset=utf-8",
+                    headers={"Cache-Control": _NO_CACHE_CONTROL},
+                )
+
             if target.name == "flutter_bootstrap.js":
                 text = target.read_text(encoding="utf-8", errors="replace")
                 ver = main_js_versioner.get_version()
                 if ver and '"mainJsPath":"main.dart.js"' in text:
                     text = text.replace('"mainJsPath":"main.dart.js"', f'"mainJsPath":"main.dart.js?v={ver}"')
+                if "_flutter.loader.load();" in text:
+                    text = text.replace(
+                        "_flutter.loader.load();",
+                        "(window.__tsBootFlutter?window.__tsBootFlutter():_flutter.loader.load());",
+                    )
+                raw_bytes = text.encode("utf-8")
+                if "gzip" in accept_enc:
+                    return Response(
+                        content=gzip.compress(raw_bytes, compresslevel=6),
+                        media_type="application/javascript",
+                        headers={
+                            "Content-Encoding": "gzip",
+                            "Vary": "Accept-Encoding",
+                            "Cache-Control": _NO_CACHE_CONTROL,
+                        },
+                    )
                 return Response(
-                    content=text,
+                    content=raw_bytes,
                     media_type="application/javascript",
                     headers={"Cache-Control": _NO_CACHE_CONTROL},
                 )
@@ -1578,16 +2068,58 @@ def create_gateway_app(
                     headers={"Cache-Control": _NO_CACHE_CONTROL},
                 )
 
-            resp = FileResponse(target)
             if is_versioned_font:
-                resp.headers["Cache-Control"] = "public, max-age=86400"
+                cache_ctrl = "public, max-age=31536000, immutable"
             elif target.name in _NO_CACHE_FILES or rel == _MATERIAL_FONT_REL:
-                resp.headers["Cache-Control"] = _NO_CACHE_CONTROL
+                cache_ctrl = _NO_CACHE_CONTROL
             elif target.name == "main.dart.js":
                 has_version = bool(request.query_params.get("v", "").strip())
-                resp.headers["Cache-Control"] = "public, max-age=86400" if has_version else _NO_CACHE_CONTROL
+                cache_ctrl = "public, max-age=31536000, immutable" if has_version else _NO_CACHE_CONTROL
+            elif rel.startswith("canvaskit/"):
+                has_version = bool(request.query_params.get("v", "").strip())
+                cache_ctrl = "public, max-age=31536000, immutable" if has_version else "public, max-age=604800"
             else:
-                resp.headers["Cache-Control"] = "public, max-age=86400"
+                cache_ctrl = "public, max-age=86400"
+
+            accept_enc = request.headers.get("accept-encoding", "").lower()
+            if target.suffix.lower() in _compressible_exts:
+                guessed_type, _ = mimetypes.guess_type(target.name)
+                if target.suffix.lower() == ".wasm":
+                    guessed_type = "application/wasm"
+                elif target.suffix.lower() == ".js":
+                    guessed_type = "application/javascript"
+                media_type = guessed_type or "application/octet-stream"
+                if "br" in accept_enc:
+                    br_sidecar = Path(f"{target}.br")
+                    if br_sidecar.is_file():
+                        try:
+                            if br_sidecar.stat().st_mtime_ns >= target.stat().st_mtime_ns:
+                                return FileResponse(
+                                    br_sidecar,
+                                    media_type=media_type,
+                                    headers={
+                                        "Content-Encoding": "br",
+                                        "Vary": "Accept-Encoding",
+                                        "Cache-Control": cache_ctrl,
+                                    },
+                                )
+                        except OSError:
+                            pass
+                if "gzip" in accept_enc:
+                    gz_bytes = _get_gzipped_static(target)
+                    if gz_bytes is not None:
+                        return Response(
+                            content=gz_bytes,
+                            media_type=media_type,
+                            headers={
+                                "Content-Encoding": "gzip",
+                                "Vary": "Accept-Encoding",
+                                "Cache-Control": cache_ctrl,
+                            },
+                        )
+
+            resp = FileResponse(target)
+            resp.headers["Cache-Control"] = cache_ctrl
             return resp
 
     return app

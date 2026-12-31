@@ -9,27 +9,27 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 object TetraWidgetSyncClient {
     private val executor = Executors.newSingleThreadExecutor()
+    private val refreshingFlag = AtomicBoolean(false)
 
-    @Volatile
-    var isRefreshing: Boolean = false
-        private set
+    val isRefreshing: Boolean
+        get() = refreshingFlag.get()
 
     fun refreshAsync(context: Context, onComplete: (() -> Unit)? = null) {
         val appCtx = context.applicationContext
-        if (isRefreshing) {
+        if (!refreshingFlag.compareAndSet(false, true)) {
             onComplete?.invoke()
             return
         }
-        isRefreshing = true
-        TetraWidgetStore.notifyAllWidgets(appCtx)
         val startedAt = System.currentTimeMillis()
         executor.execute {
             try {
+                TetraWidgetStore.notifyAllWidgetsBlocking(appCtx)
                 refreshBlocking(appCtx)
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 TetraWidgetStore.saveSyncError(appCtx, "同步异常")
             } finally {
                 val elapsed = System.currentTimeMillis() - startedAt
@@ -39,8 +39,8 @@ object TetraWidgetSyncClient {
                     } catch (_: InterruptedException) {
                     }
                 }
-                isRefreshing = false
-                TetraWidgetStore.notifyAllWidgets(appCtx)
+                refreshingFlag.set(false)
+                TetraWidgetStore.notifyAllWidgetsBlocking(appCtx)
                 onComplete?.invoke()
             }
         }

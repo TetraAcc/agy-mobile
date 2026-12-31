@@ -8,6 +8,34 @@
 
 ---
 
+## [3.1.0] - 2026-12-31
+
+### Added
+- **Slate / Warm 双视觉风格重构**：新增完整 `ThemeExtension` 表面/字体/圆角/语法高亮 token 体系。**石板（Slate）**强调工具感（冷蓝灰底、锐利小圆角、1px 细线边框、紧凑行距、等宽元信息）；**暖炭（Warm）**强调阅读感（暖纸/棕炭底、大圆角、衬线标题、宽松行距、陶土橙右对齐用户气泡）。强调色默认跟随风格，并完整保留用户手动覆盖。
+- **Android 桌面小组件 Slate / Warm 改版**：新增 `TetraWidgetTheme` 与亮暗双色外壳资源，支持跟随主题配色并保持对比度达标。
+- **首屏 CJK 子集与双源 CanvasKit 回退**：新增自托管 `NotoSansSC-UiSubset.ttf` 预加载消除首屏中文方框；Web 启动器支持 `gstatic` 主源 + 超时/失败自动切换自托管 CanvasKit（2.5s 响应头超时 / 6s 总超时 / 24h 本地偏好记忆）。
+- **网关 Brotli 静态资源预压缩与缓存优化**：无外部依赖支持 `.br` sidecar 静态回源；带版本/哈希静态资源与自托管 CanvasKit 下发 `Cache-Control: public, max-age=31536000, immutable`，`index.html` / `version.json` 保持 `no-cache`。
+- **可插拔扩展配置**：网关与节点代理支持 `extensions` 显式开关配置（默认 fail-closed 关闭）。
+
+### Fixed
+- **鉴权刷新跨标签单飞与防误踢**：引入 Refresh Token `family_id` 隔离、Web Locks 跨标签单飞与 20 分钟保活机制，解决连续强刷或多标签并发刷新触发 `Refresh token reuse detected` 误登出问题。
+- **Web 工作台 22 项体验与可访问性修复**：
+  - 全面修复 Slate/Warm × 亮/暗 × 强调色组合对比度至 WCAG AA（>= 4.5:1），补齐三语（中/英/日）硬编码文案与登录过期提示。
+  - 修复回底胶囊遮挡宽表格/正文/Workspace 边缘、Workspace 标签轻微截断、窄屏抽屉搜索 tooltip 遮挡节点选择器、吸顶任务进度压住标题等问题。
+  - 明确远程终端入口与标签节点标识，Workspace 默认打开 `Review` 且不再自动重连终端。
+  - 修正自动化会话短标题生成、未登录启动重复 refresh 与加载态空记忆闪烁等问题。
+  - 脱敏 `settingsDirectUrlHint` 示例局域网地址为占位符 `http://192.168.1.10:8768`，并将测试夹具中的个人 IP/域名/用户名/邮箱/路径统一替换为中性占位符；移除 `agent/updater.py` 对私有仓库的回退请求，所有默认更新仓库统一指向公开的 `TetraAcc/agy-mobile`。
+
+### Compatibility Notes
+- **对外品牌**：应用界面、网页标题、小组件文案与安装提示统一使用 **AGY Remote**。
+- **保留的兼容标识（避免破坏升级、数据迁移与原生通道）**：
+  - Android 包名 `com.tetra.agyremote.agy_remote` 与 MethodChannel `com.tetra.tetrasync/android_native`：保证现有 APK 原地覆盖安装与 Flutter/Kotlin 通道一致。
+  - 本地存储与安全键名（`tetrasync_widget_prefs`、`tetrasync_widget_token_aes_key`、`tetrasync_widget_clock_font`、`tetrasync_widget_pinned_sessions`、`tetrasync_portal_auto_copy_text`、`tetrasync_auth_refresh_v1`、`tetrasync_widget_*` Intent extra）：保证老版本用户偏好、小组件凭据与锁名平滑升级不丢失。
+  - Windows 桌面端与安装器标识（`tetrasync/desktop_window` 通道、`TETRASYNC_PORTAL_AURA` 窗口类、`Local\TetraSyncDesktopFrontendMutex` / `Local\TetraSyncAgentTrayMutex`、`TetraSync.exe` / `TetraSyncAgent.exe`、`TetraSync_TrayAgent` / `TetraSync_SelfUpdater` 计划任务、`%APPDATA%\TetraSync\`、`%LOCALAPPDATA%\TetraSync\updates`、`Downloads\TetraSync`、`windows/installer/tetrasync.iss` 及发布包命名 `tetrasync-*`）：保证现有 Windows 安装包覆盖升级、托盘自启、配置读取与原地热更新脚本兼容。
+  - Linux/macOS 默认路径（`~/.config/tetrasync/agent_config.json`、`~/.cache/tetrasync/noop_bin`、`.tetrasync_portal_history.json`）及内置图标资源文件名（`assets/branding/tetrasync_icon_{dark,light}.png`）：保证既有部署配置与资源引用无断链。
+
+---
+
 ## [3.0.1] - 2026-12-26
 
 ### Added

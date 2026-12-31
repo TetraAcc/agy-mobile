@@ -115,9 +115,21 @@ class NodeEventSocket implements EventSocketClient {
   bool _manualClose = false;
   bool _isConnectingNow = false;
   bool _needsTokenRefreshOnNextConnect = false;
+  int _connectGen = 0;
+  DateTime _lastInboundAt = DateTime.now();
 
   String? _subscribedSessionId;
   final Map<String, int> _lastStepBySession = {};
+  static const int _maxTrackedSessions = 64;
+
+  void _recordLastStep(String sid, int step) {
+    if (sid.isEmpty) return;
+    _lastStepBySession.remove(sid);
+    _lastStepBySession[sid] = step;
+    while (_lastStepBySession.length > _maxTrackedSessions) {
+      _lastStepBySession.remove(_lastStepBySession.keys.first);
+    }
+  }
 
   NodeEventSocket({
     required this.serverConfig,
@@ -148,6 +160,7 @@ class NodeEventSocket implements EventSocketClient {
   @override
   Future<void> connect() async {
     if (_disposed || _isConnectingNow) return;
+    final gen = ++_connectGen;
     _isConnectingNow = true;
     _manualClose = false;
     _reconnectTimer?.cancel();
@@ -158,11 +171,18 @@ class NodeEventSocket implements EventSocketClient {
           onRefreshAuth != null &&
           (_needsTokenRefreshOnNextConnect || (tokenStore.accessToken?.isEmpty ?? true))) {
         _needsTokenRefreshOnNextConnect = false;
+        var refreshed = false;
         try {
-          await onRefreshAuth!();
-        } catch (_) {}
+          refreshed = await onRefreshAuth!();
+        } catch (_) {
+          refreshed = false;
+        }
+        if (!refreshed && (tokenStore.accessToken?.isEmpty ?? true)) {
+          _handleDisconnect();
+          return;
+        }
       }
-      if (_disposed || _manualClose) return;
+      if (_disposed || _manualClose || gen != _connectGen) return;
 
       final initialSid = _subscribedSessionId;
       final initialSince = (initialSid != null && initialSid.isNotEmpty)
@@ -189,13 +209,14 @@ class NodeEventSocket implements EventSocketClient {
       final ch = _connector(uri, headers: headers);
       _channel = ch;
       await ch.ready;
-      if (_disposed || _manualClose || _channel != ch) {
+      if (_disposed || _manualClose || _channel != ch || gen != _connectGen) {
         await ch.sink.close();
         return;
       }
 
       _reconnectAttempts = 0;
       _needsTokenRefreshOnNextConnect = false;
+      _lastInboundAt = DateTime.now();
       _setState(WsConnState.connected);
       _startHeartbeat();
 
@@ -218,15 +239,20 @@ class NodeEventSocket implements EventSocketClient {
       if (!isWebPlatform) {
         _needsTokenRefreshOnNextConnect = true;
       }
-      _handleDisconnect();
+      if (gen == _connectGen) {
+        _handleDisconnect();
+      }
     } finally {
-      _isConnectingNow = false;
+      if (gen == _connectGen) {
+        _isConnectingNow = false;
+      }
     }
   }
 
   @override
   Future<void> reconnectNow({bool refreshToken = false}) async {
     if (_disposed) return;
+    final gen = ++_connectGen;
     _manualClose = true;
     _reconnectTimer?.cancel();
     _heartbeatTimer?.cancel();
@@ -243,11 +269,12 @@ class NodeEventSocket implements EventSocketClient {
     try {
       await oldCh?.sink.close();
     } catch (_) {}
-    if (_disposed) return;
+    if (_disposed || gen != _connectGen) return;
     await connect();
   }
 
   void _onRawMessage(dynamic raw) {
+    _lastInboundAt = DateTime.now();
     try {
       final decoded = jsonDecode(raw.toString());
       if (decoded is! Map) return;
@@ -262,7 +289,7 @@ class NodeEventSocket implements EventSocketClient {
           final step = AgentMessage.fromJson(stepMap);
           final prev = _lastStepBySession[sid];
           if (prev == null || step.stepIndex > prev) {
-            _lastStepBySession[sid] = step.stepIndex;
+            _recordLastStep(sid, step.stepIndex);
           }
           _eventController.add(
             WsStepUpsertEvent(
@@ -335,7 +362,8 @@ class NodeEventSocket implements EventSocketClient {
           );
           if (errCode == 'unauthorized' || errCode == 'token_expired' || errCode == '401') {
             _needsTokenRefreshOnNextConnect = true;
-            unawaited(reconnectNow(refreshToken: true));
+            // Use disconnect + backoff to prevent tight 0-delay 401 reconnect storms when refresh fails.
+            _handleDisconnect();
           }
           break;
       }
@@ -355,7 +383,7 @@ class NodeEventSocket implements EventSocketClient {
     if (sessionId.isEmpty) return;
     _subscribedSessionId = sessionId;
     if (sinceStep != null) {
-      _lastStepBySession[sessionId] = sinceStep;
+      _recordLastStep(sessionId, sinceStep);
     }
     _sendJson({
       'type': 'subscribe',
@@ -379,6 +407,12 @@ class NodeEventSocket implements EventSocketClient {
   void _startHeartbeat() {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (_disposed || _state != WsConnState.connected) return;
+      if (DateTime.now().difference(_lastInboundAt) > const Duration(seconds: 48)) {
+        // Half-open TCP socket detected (missed two consecutive ping/pong intervals).
+        _handleDisconnect();
+        return;
+      }
       _sendJson({'type': 'ping'});
     });
   }

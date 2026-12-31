@@ -290,8 +290,15 @@ def test_http_and_ws_surface_conversation_db_quota_error_without_duplication(tmp
             assert "RESOURCE_EXHAUSTED (code 429)" in evt["step"]["content"]
             assert "claude-sonnet-5-5-medium" in evt["step"]["content"]
 
-        # 3. Subsequent HTTP GET includes step 3
-        resp2 = client.get(f"/agent/sessions/{sid}/messages", headers=msg_headers)
+        # 3. Subsequent HTTP GET includes step 3 (fresh nonce per request)
+        msg_headers_2 = sign_internal_request(
+            TEST_INTERNAL_SECRET,
+            "GET",
+            f"/agent/sessions/{sid}/messages",
+            "ws_tester",
+            '{"can_write":true,"can_delete":false}',
+        )
+        resp2 = client.get(f"/agent/sessions/{sid}/messages", headers=msg_headers_2)
         assert resp2.status_code == 200
         msgs2 = resp2.json()["messages"]
         assert [m["step_index"] for m in msgs2] == [1, 2, 3]

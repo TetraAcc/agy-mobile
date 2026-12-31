@@ -1,6 +1,8 @@
 export 'agent_message.dart';
+export 'assistant_models.dart';
 export 'automation_models.dart';
 export 'desktop_parity.dart';
+export 'extension_models.dart';
 export 'file_item.dart';
 export 'host_node.dart';
 export 'node_extensions.dart';

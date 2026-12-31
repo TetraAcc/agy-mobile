@@ -418,6 +418,8 @@ class HubController extends Notifier<HubState> {
   int _lastAskQuestionStep = -1;
   Future<List<HostNode>>? _inFlightRefreshNodes;
   bool _isFlushingOutbox = false;
+  bool _bgPollInFlight = false;
+  int _nodeOpEpoch = 0;
   int _clientMsgSeq = 0;
 
   String _nextClientMsgId() => 'msg_${DateTime.now().microsecondsSinceEpoch}_${++_clientMsgSeq}';
@@ -505,15 +507,19 @@ class HubController extends Notifier<HubState> {
       if (connState == WsConnState.connected) {
         final isReconnect = hadConnectedOnce && prevState != WsConnState.connected;
         hadConnectedOnce = true;
-        if (state.offlineOutbox.isNotEmpty) {
-          unawaited(flushOfflineOutbox());
-        }
         if (isReconnect) {
           unawaited(refreshNodes());
           unawaited(refreshSessionTree());
-          if (state.activeSessionId.isNotEmpty) {
-            unawaited(_syncActiveSessionSilent());
-          }
+          unawaited(() async {
+            if (state.activeSessionId.isNotEmpty) {
+              await _syncActiveSessionSilent();
+            }
+            if (!_disposed && !isSecondaryPane && state.offlineOutbox.isNotEmpty) {
+              await flushOfflineOutbox();
+            }
+          }());
+        } else if (!isSecondaryPane && state.offlineOutbox.isNotEmpty) {
+          unawaited(flushOfflineOutbox());
         }
       } else if (connState == WsConnState.disconnected &&
           prevState == WsConnState.connected) {
@@ -903,12 +909,21 @@ class HubController extends Notifier<HubState> {
             userId: '${user.id}',
           )
         : null;
+    _nodeOpEpoch += 1;
     _quotaTimer?.cancel();
     _quotaTimer = null;
+    _powerPollTimer?.cancel();
+    _powerPollTimer = null;
+    _bgTaskPollTimer?.cancel();
+    _bgTaskPollTimer = null;
     _cachePersistTimer?.cancel();
     _cachePersistTimer = null;
     _cacheSnapshot = const CachedHubSnapshot();
     _modelsByNode.clear();
+    _sessionMetaByKey.clear();
+    _knownRunningByNode.clear();
+    _primedRunningNodes.clear();
+    _suppressedCompletionUntil.clear();
     _disposeSocketSync();
     _lastNotifiedRunningTitle = '';
     _lastNotifiedRunningBody = '';
@@ -949,10 +964,12 @@ class HubController extends Notifier<HubState> {
       return null;
     }
 
+    final switchEpoch = ++_nodeOpEpoch;
     var target = findTarget(state.nodes);
     if (target == null || (!target.isOnline && !target.isLocal)) {
       // 缓存显示离线或缺失时向网关实时重探，防止远端重启后前端长期被旧状态锁定
       final latestNodes = await refreshNodes(force: true);
+      if (_disposed || switchEpoch != _nodeOpEpoch) return null;
       target = findTarget(latestNodes);
     }
     if (target == null) return '未找到目标节点';
@@ -1002,6 +1019,7 @@ class HubController extends Notifier<HubState> {
         clearSessionChanges: true,
         clearSessionQueue: true,
         clearPendingApprovals: true,
+        clearContextWindow: true,
         supportsToolApproval: true,
         cachedRoots: const [],
         pendingAttachments: const [],
@@ -1223,12 +1241,23 @@ class HubController extends Notifier<HubState> {
       );
     }
 
+    // Evict stale session metadata for this node that no longer exists in the latest tree.
+    final nodePrefix = '$nodeId::';
+    _sessionMetaByKey.removeWhere(
+      (k, _) => k.startsWith(nodePrefix) && !currentSessionsById.containsKey(k.substring(nodePrefix.length)),
+    );
+
     if (newEvents.isNotEmpty) {
+      final combined = [
+        ...state.pendingBackgroundCompletions,
+        ...newEvents,
+      ];
+      const maxPendingCompletions = 20;
+      final trimmed = combined.length > maxPendingCompletions
+          ? combined.sublist(combined.length - maxPendingCompletions)
+          : combined;
       state = state.copyWith(
-        pendingBackgroundCompletions: [
-          ...state.pendingBackgroundCompletions,
-          ...newEvents,
-        ],
+        pendingBackgroundCompletions: trimmed,
       );
     }
   }
@@ -1244,23 +1273,30 @@ class HubController extends Notifier<HubState> {
       if (!ref.read(notificationPrefsProvider).inAppTaskDoneBannerEnabled) {
         return;
       }
-      unawaited(refreshSessionTree(autoSelectFirst: false));
-      if (++_bgTaskPollTick % 2 == 0) {
-        final activeNodeId = state.selectedNodeId;
-        for (final node in state.nodes) {
-          if (node.id == activeNodeId || !node.isOnline || !node.engineAlive) {
-            continue;
+      if (_bgPollInFlight) return;
+      _bgPollInFlight = true;
+      unawaited(() async {
+        try {
+          await refreshSessionTree(autoSelectFirst: false);
+          if (_disposed) return;
+          if (++_bgTaskPollTick % 2 == 0) {
+            final activeNodeId = state.selectedNodeId;
+            final otherNodes = state.nodes
+                .where((node) => node.id != activeNodeId && node.isOnline && node.engineAlive)
+                .toList();
+            for (final node in otherNodes) {
+              if (_disposed) break;
+              try {
+                final otherTree = await _api.getSessionTree(node.id);
+                if (_disposed) return;
+                _processSessionTreeForCompletions(node.id, otherTree);
+              } catch (_) {}
+            }
           }
-          final targetId = node.id;
-          unawaited(() async {
-            try {
-              final otherTree = await _api.getSessionTree(targetId);
-              if (_disposed) return;
-              _processSessionTreeForCompletions(targetId, otherTree);
-            } catch (_) {}
-          }());
+        } finally {
+          _bgPollInFlight = false;
         }
-      }
+      }());
     });
   }
 
@@ -1649,7 +1685,7 @@ class HubController extends Notifier<HubState> {
       unawaited(refreshSessionChanges());
       unawaited(refreshSessionQueue());
     } catch (_) {
-      if (_disposed) return;
+      if (_disposed || state.selectedNodeId != nodeId || state.activeSessionId != session.id) return;
       state = state.copyWith(isLoadingMessages: false);
     }
   }
@@ -1664,7 +1700,7 @@ class HubController extends Notifier<HubState> {
     state = state.copyWith(isLoadingMore: true);
     try {
       final page = await _api.getSessionMessages(nodeId, sid, beforeStep: before);
-      if (_disposed || state.activeSessionId != sid) return;
+      if (_disposed || state.selectedNodeId != nodeId || state.activeSessionId != sid) return;
 
       final existingKeys = state.messages.map((m) => '${m.stepIndex}_${m.msgType}').toSet();
       final older = page.messages
@@ -1681,7 +1717,7 @@ class HubController extends Notifier<HubState> {
         isLoadingMore: false,
       );
     } catch (_) {
-      if (_disposed) return;
+      if (_disposed || state.selectedNodeId != nodeId || state.activeSessionId != sid) return;
       state = state.copyWith(isLoadingMore: false);
     }
   }
@@ -2140,6 +2176,9 @@ class HubController extends Notifier<HubState> {
     _syncRunningNotification();
 
     void rollbackOptimistic() {
+      if (_disposed || state.selectedNodeId != nodeId || state.activeSessionId != sid) {
+        return;
+      }
       final rolledRunning = Set<String>.from(state.runningSessionIds);
       if (!hadRunning) {
         rolledRunning.remove(sid);
@@ -2167,11 +2206,12 @@ class HubController extends Notifier<HubState> {
         interrupt: interrupt,
         clientMsgId: clientMsgId,
       );
+      if (_disposed) return null;
       if (!res.ok) {
         rollbackOptimistic();
         return res.message.isNotEmpty ? res.message : '发送失败';
       }
-      if (res.queued) {
+      if (res.queued && state.selectedNodeId == nodeId && state.activeSessionId == sid) {
         final cleanedMessages =
             state.messages.where((m) => !identical(m, optimisticMsg)).toList();
         state = state.copyWith(messages: cleanedMessages);
@@ -2179,6 +2219,7 @@ class HubController extends Notifier<HubState> {
       }
       return null;
     } catch (e) {
+      if (_disposed) return null;
       rollbackOptimistic();
       if (canStageOffline && _isTransientNetworkError(e)) {
         final staged = await _enqueueOfflineOutbox(
@@ -2941,6 +2982,7 @@ class HubController extends Notifier<HubState> {
           clearNextBeforeStep: true,
           activeSessionModel: '',
           clearPendingSwitchModel: true,
+          clearContextWindow: true,
           isShowingCachedData: false,
           clearActiveCacheUpdatedAt: true,
         );
@@ -3036,6 +3078,7 @@ class HubController extends Notifier<HubState> {
           clearNextBeforeStep: true,
           activeSessionModel: '',
           clearPendingSwitchModel: true,
+          clearContextWindow: true,
           isShowingCachedData: false,
           clearActiveCacheUpdatedAt: true,
         );
@@ -3305,7 +3348,7 @@ class HubController extends Notifier<HubState> {
       att.rootId = res.rootId;
       att.size = res.size;
       att.isUploading = false;
-      if (att.isCancelled) {
+      if (att.isCancelled || _disposed || state.selectedNodeId != nodeId) {
         unawaited(_cleanupUploadedAttachment(att));
         return null;
       }
@@ -3314,7 +3357,7 @@ class HubController extends Notifier<HubState> {
     } catch (e) {
       att.isUploading = false;
       att.hasError = true;
-      if (!att.isCancelled) {
+      if (!att.isCancelled && !_disposed && state.selectedNodeId == nodeId) {
         state = state.copyWith(pendingAttachments: [...state.pendingAttachments]);
       }
       return '上传失败: $e';
@@ -3425,7 +3468,7 @@ class HubController extends Notifier<HubState> {
       );
       return null;
     } catch (e) {
-      if (_disposed) return null;
+      if (_disposed || state.selectedNodeId != nodeId) return null;
       state = state.copyWith(isLoadingQuota: false);
       return e.toString().replaceFirst('Exception: ', '');
     }
@@ -3481,6 +3524,7 @@ class HubController extends Notifier<HubState> {
       clearSessionChanges: true,
       clearSessionQueue: true,
       clearPendingApprovals: true,
+      clearContextWindow: true,
       draftProjectName: cleanProject,
       draftWorkspacePath: cleanWs,
       draftRootId: cleanRoot,
@@ -3581,7 +3625,7 @@ class HubController extends Notifier<HubState> {
     }
   }
 
-  Future<String?> forkActiveSession() async {
+  Future<String?> forkActiveSession({String fallbackTitle = 'Forked Session'}) async {
     final nodeId = state.selectedNodeId;
     final sid = state.activeSessionId;
     if (nodeId.isEmpty || sid.isEmpty) return '未选择有效会话';
@@ -3609,7 +3653,7 @@ class HubController extends Notifier<HubState> {
           if (forkedItem != null) break;
         }
       }
-      await selectSession(forkedItem ?? SessionItem(id: newSid, title: 'Forked Session'));
+      await selectSession(forkedItem ?? SessionItem(id: newSid, title: fallbackTitle));
       return null;
     } catch (e) {
       return '分叉失败: $e';

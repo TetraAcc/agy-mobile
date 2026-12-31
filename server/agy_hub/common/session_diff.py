@@ -206,6 +206,23 @@ def _extract_tool_args(tc: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return name, args
 
 
+_SAFE_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+
+def _resolve_session_dir(brain_dir: Path, session_id: str) -> Path | None:
+    clean = (session_id or "").strip()
+    if not clean or clean in (".", "..") or not _SAFE_SESSION_ID_RE.match(clean):
+        return None
+    try:
+        base = brain_dir.resolve()
+        candidate = (base / clean).resolve()
+        if not candidate.is_relative_to(base) or candidate == base:
+            return None
+        return candidate
+    except OSError:
+        return None
+
+
 def extract_session_changes(
     brain_dir: Path,
     session_id: str,
@@ -217,7 +234,10 @@ def extract_session_changes(
     max_step_index: int | None = None,
 ) -> SessionChangesResponse:
     """Parse transcript_full.jsonl (fallback transcript.jsonl) into per-file diff summaries."""
-    logs_dir = brain_dir / session_id / ".system_generated" / "logs"
+    session_dir = _resolve_session_dir(brain_dir, session_id)
+    if session_dir is None:
+        return SessionChangesResponse(session_id=session_id)
+    logs_dir = session_dir / ".system_generated" / "logs"
     full_path = logs_dir / "transcript_full.jsonl"
     compact_path = logs_dir / "transcript.jsonl"
     log_path = full_path if full_path.exists() else compact_path
@@ -245,8 +265,16 @@ def extract_session_changes(
         explicit_end: int | None = None,
     ) -> None:
         display_path = _normalize_display_path(raw_file_path)
-        if not display_path or is_sensitive_path(Path(display_path)):
+        if not display_path:
             return
+        candidate_path = Path(display_path)
+        if is_sensitive_path(candidate_path):
+            return
+        try:
+            if is_sensitive_path(candidate_path.resolve()):
+                return
+        except OSError:
+            pass
         raw_edits.append(
             {
                 "turn_id": turn_id,
@@ -275,8 +303,16 @@ def extract_session_changes(
         explicit_end: int | None = None,
     ) -> None:
         display_path = _normalize_display_path(raw_file_path)
-        if not display_path or is_sensitive_path(Path(display_path)):
+        if not display_path:
             return
+        candidate_path = Path(display_path)
+        if is_sensitive_path(candidate_path):
+            return
+        try:
+            if is_sensitive_path(candidate_path.resolve()):
+                return
+        except OSError:
+            pass
         norm_key = os.path.normcase(display_path)
         if norm_filter and norm_key != norm_filter:
             return
@@ -327,6 +363,7 @@ def extract_session_changes(
 
     current_turn_id = 0
     latest_steps_by_index: dict[int, dict[str, Any]] = {}
+    prev_raw_step = -1
     try:
         with open(log_path, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -339,11 +376,22 @@ def extract_session_changes(
                 if not isinstance(step_obj, dict):
                     continue
                 step_index = int(step_obj.get("step_index", 0) or 0)
-                if max_step_index is not None and step_index > max_step_index:
-                    continue
+                is_generic_only = (
+                    step_obj.get("type") == "GENERIC"
+                    and step_obj.get("source") != "USER_EXPLICIT"
+                )
+                if step_index <= prev_raw_step:
+                    if not is_generic_only:
+                        for stale in [k for k in latest_steps_by_index if k >= step_index]:
+                            del latest_steps_by_index[stale]
+                        prev_raw_step = step_index
+                else:
+                    prev_raw_step = step_index
                 latest_steps_by_index[step_index] = step_obj
 
         for step_index in sorted(latest_steps_by_index):
+            if max_step_index is not None and step_index > max_step_index:
+                continue
             step_obj = latest_steps_by_index[step_index]
             if step_obj.get("source") == "USER_EXPLICIT" or step_obj.get("type") in ("USER_INPUT", "USER_EXPLICIT"):
                 current_turn_id = step_index if step_index > 0 else (current_turn_id + 1)

@@ -4072,7 +4072,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsDirectUrlHint =>
-      'http://192.168.0.21:8768 或 Tailscale 直连地址（可选）';
+      'http://192.168.1.10:8768 或 Tailscale 直连地址（可选）';
 
   @override
   String get settingsNotifySection => '任务通知';
@@ -4837,4 +4837,31 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get bannerPreviewSampleTitle => '示例：后台代码分析与测试验证已完成';
+
+  @override
+  String get hubSplitToHorizontalTip => '切换为左右分屏';
+
+  @override
+  String get hubSplitToVerticalTip => '切换为上下分屏';
+
+  @override
+  String get hubSwapVerticalSplitTip => '互换上下窗格位置';
+
+  @override
+  String get chatMsgForkShort => '分叉';
+
+  @override
+  String get chatMsgForkedToast => '已分叉到新会话';
+
+  @override
+  String get chatMsgForkedSessionTitle => '分叉会话';
+
+  @override
+  String get chatPlanReviewTitle => '计划审阅';
+
+  @override
+  String get chatPlanProceed => '继续';
+
+  @override
+  String get chatPlanProceeded => '已继续';
 }

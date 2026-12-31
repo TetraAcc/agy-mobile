@@ -94,7 +94,14 @@ html, body {
       iframe.setAttribute('sandbox', '');
       iframe.setAttribute('srcdoc', _injectThemeVariables(html));
     } else if (srcUrl != null && srcUrl.isNotEmpty) {
-      iframe.src = srcUrl;
+      final trimmed = srcUrl.trim();
+      final uri = Uri.tryParse(trimmed);
+      final scheme = uri?.scheme.toLowerCase() ?? '';
+      final allowed = (scheme == 'http' || scheme == 'https') ||
+          (scheme.isEmpty && trimmed.startsWith('/'));
+      if (allowed) {
+        iframe.src = trimmed;
+      }
     }
   }
 

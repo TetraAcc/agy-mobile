@@ -6,6 +6,7 @@ import '../../core/l10n/l10n_ext.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/theme/app_colors.dart';
 import '../../models/models.dart';
+import '../../core/theme/surface_tokens.dart';
 
 /// Opens a unified remote OAuth flow dialog/sheet for both MCP servers
 /// (paste code/callback URL) and local plugins like Gmail (localhost callback relay).
@@ -198,13 +199,13 @@ class _RemoteOAuthBodyState extends State<_RemoteOAuthBody> {
   Widget build(BuildContext context) {
     final isDark = widget.isDark;
     final primary = Theme.of(context).colorScheme.primary;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final bg = isDark ? AppColors.darkBg : AppColors.lightBg;
-    final border = isDark ? AppColors.darkBorderStrong : AppColors.lightBorderStrong;
-    final hairline = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final surface = context.surfaces.cardBg;
+    final bg = context.surfaces.canvasBg;
+    final border = context.surfaces.hairlineStrong;
+    final hairline = context.surfaces.hairline;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
+    final textTertiary = context.surfaces.textTertiary;
     final errColor = isDark ? const Color(0xFFEF4444) : const Color(0xFFDC2626);
 
     final data = _startData;

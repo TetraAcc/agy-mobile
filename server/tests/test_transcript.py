@@ -99,9 +99,9 @@ def test_parse_project_name_and_path_handles_drive_roots_and_posix() -> None:
     assert name_win == "my_app"
     assert path_win == r"C:\Users\dev\my_app"
 
-    name_posix, path_posix = parse_project_name_and_path(json.dumps(["file:///home/deck/scripts"]))
+    name_posix, path_posix = parse_project_name_and_path(json.dumps(["file:///home/user/scripts"]))
     assert name_posix == "scripts"
-    assert path_posix == "/home/deck/scripts"
+    assert path_posix == "/home/user/scripts"
 
 
 def _encode_varint(val: int) -> bytes:

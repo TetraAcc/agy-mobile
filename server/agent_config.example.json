@@ -8,5 +8,28 @@
     "scratch": "~/.gemini/antigravity/scratch"
   },
   "deck_permission_mode": "auto",
-  "max_upload_bytes": 52428800
+  "max_upload_bytes": 52428800,
+  "extensions": {
+    "assistant": {
+      "enabled": false,
+      "webclass": {
+        "enabled": false,
+        "bin_path": "",
+        "config_path": ""
+      },
+      "mail": {
+        "enabled": false,
+        "db_path": "",
+        "runner_path": "",
+        "runtime_dir": "",
+        "config_path": ""
+      },
+      "quota": {
+        "enabled": false,
+        "bin_path": "",
+        "local_config_path": "",
+        "extra_config_path": ""
+      }
+    }
+  }
 }

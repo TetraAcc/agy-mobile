@@ -62,4 +62,19 @@ class PlatformBridge {
         onProgress: onProgress,
         cancelToken: cancelToken,
       );
+
+  /// Runs [task] inside a cross-tab exclusive lock on Web (Navigator Web Locks API)
+  /// so multiple browser tabs sharing cookies never fire concurrent `/auth/refresh` calls.
+  static Future<T> runWithCrossTabAuthLock<T>({
+    required String lockName,
+    required Future<T> Function() task,
+  }) =>
+      impl.implRunWithCrossTabAuthLock<T>(lockName: lockName, task: task);
+
+  /// Reads an integer timestamp stored in Web `localStorage` (returns null on non-Web).
+  static int? readWebStorageInt(String key) => impl.implReadWebStorageInt(key);
+
+  /// Writes an integer timestamp to Web `localStorage` (no-op on non-Web).
+  static void writeWebStorageInt(String key, int value) =>
+      impl.implWriteWebStorageInt(key, value);
 }

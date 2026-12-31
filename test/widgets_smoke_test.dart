@@ -52,6 +52,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:xterm/xterm.dart';
+import 'package:agy_remote/core/config/app_runtime_config.dart';
 
 class _TestAuthController extends AuthController {
   @override
@@ -73,12 +74,12 @@ void main() {
 
   testWidgets('LoginScreen 空输入校验展示错误提示', (tester) async {
     await tester.pumpWidget(
-      ProviderScope(
+      AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
         overrides: [
           authControllerProvider.overrideWith(_TestAuthController.new),
         ],
         child: const MaterialApp(home: LoginScreen()),
-      ),
+      )),
     );
     await tester.pump();
     final btn = find.text('立即登录');
@@ -93,12 +94,12 @@ void main() {
     await ServerConfig.recordGateway(rawUrl: 'http://10.0.0.2:8768', username: 'bob');
 
     await tester.pumpWidget(
-      ProviderScope(
+      AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
         overrides: [
           authControllerProvider.overrideWith(_TestAuthController.new),
         ],
         child: const MaterialApp(home: LoginScreen()),
-      ),
+      )),
     );
     await tester.pumpAndSettle();
 
@@ -121,14 +122,14 @@ void main() {
 
   testWidgets('LoginScreen 在 Windows 桌面端展示自定义窗口控制按钮', (tester) async {
     await tester.pumpWidget(
-      ProviderScope(
+      AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
         overrides: [
           authControllerProvider.overrideWith(_TestAuthController.new),
         ],
         child: const MaterialApp(
           home: LoginScreen(forceDesktopTitleBar: true),
         ),
-      ),
+      )),
     );
     await tester.pumpAndSettle();
 
@@ -169,7 +170,7 @@ void main() {
     expect(sheet.p?.fontFamily, 'AgyInter');
     expect(sheet.p?.fontFamilyFallback, contains('AgyWenkai'));
     expect(sheet.p?.fontSize, 14.0);
-    expect(sheet.p?.height, 1.58);
+    expect(sheet.p?.height, 1.65);
     expect(sheet.p?.letterSpacing, 0.0);
     expect(sheet.code?.fontFamilyFallback, contains('AgyWenkai'));
     // 行内代码底色必须半透明，避免覆盖 Flutter 底层绘制的蓝色选区高亮框
@@ -1126,7 +1127,7 @@ void main() {
       expect(ResponsiveLayout.isTabletOrLarger(ctx), true);
       expect(ResponsiveLayout.usePermanentSidebar(ctx), true);
       expect(ResponsiveLayout.useDesktopWorkbench(ctx), true);
-      expect(ResponsiveLayout.contentMaxWidth(ctx), 780.0);
+      expect(ResponsiveLayout.contentMaxWidth(ctx), 840.0);
       expect(ResponsiveLayout.workspaceSheetConstraints(ctx).maxWidth, 1080.0);
       expect(ResponsiveLayout.nodeBadgeMaxWidth(ctx), 180.0);
     });
@@ -1465,7 +1466,7 @@ void main() {
     String? filledPrompt;
 
     await tester.pumpWidget(
-      ProviderScope(
+      AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
         child: MaterialApp(
           home: Scaffold(
             body: Builder(
@@ -1481,7 +1482,7 @@ void main() {
             ),
           ),
         ),
-      ),
+      )),
     );
 
     await tester.tap(find.text('弹出快捷指令'));
@@ -2190,7 +2191,7 @@ void main() {
               tokenStore: MemoryTokenStore(initialAccess: 'tok-test'),
               nodeId: 'deck-node',
               nodeName: 'Steam Deck',
-              initialCwd: '/home/deck/work',
+              initialCwd: '/home/user/work',
               activeSessionId: 'sid-deck-42',
               isEmbedded: true,
               wsConnectOverride: (uri, {headers}) {
@@ -2205,14 +2206,14 @@ void main() {
     await tester.pump();
 
     expect(connectedUri?.path, '/ws/v2/nodes/deck-node/terminal');
-    expect(connectedUri?.queryParameters['cwd'], '/home/deck/work');
+    expect(connectedUri?.queryParameters['cwd'], '/home/user/work');
 
     // 服务端返回 ready + output 帧
     incoming.add(jsonEncode({
       'type': 'ready',
       'shell': 'bash',
       'platform': 'deck',
-      'cwd': '/home/deck/work',
+      'cwd': '/home/user/work',
     }));
     incoming.add(jsonEncode({
       'type': 'output',
@@ -2653,7 +2654,7 @@ void main() {
       'type': 'ready',
       'shell': 'bash',
       'platform': 'deck',
-      'cwd': '/home/deck',
+      'cwd': '/home/user',
     }));
     await tester.pumpAndSettle();
 
@@ -2682,7 +2683,7 @@ void main() {
       'queued_messages': 0,
       'pending_approvals': 0,
       'remaining_seconds': 42,
-      'armed_by': 'member_b',
+      'armed_by': 'alice',
     });
     expect(parsed.actionLabel, '睡眠');
     expect(parsed.isCountdown, isTrue);
@@ -2749,7 +2750,7 @@ void main() {
             height: 800,
             child: QuotaDrawer(
               nodes: const [
-                HostNode(id: 'win', name: 'node_b PC', isOnline: true, engineAlive: true, canWrite: true, canDelete: true),
+                HostNode(id: 'win', name: 'Alice PC', isOnline: true, engineAlive: true, canWrite: true, canDelete: true),
               ],
               selectedNode: 'win',
               onSwitchNode: (_) {},
@@ -3478,7 +3479,7 @@ void main() {
     });
 
     Widget buildHarness() {
-      return ProviderScope(
+      return AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
         child: MaterialApp(
           home: Scaffold(
             body: Builder(
@@ -3486,7 +3487,7 @@ void main() {
                 onPressed: () => SettingsView.open(
                   ctx,
                   user: testUser,
-                  currentUrl: 'https://agy.tetraacc.me',
+                  currentUrl: 'https://gateway.example.com',
                   onSaveUrl: (_) async {},
                   onLogout: () {},
                 ),
@@ -3495,7 +3496,7 @@ void main() {
             ),
           ),
         ),
-      );
+      ));
     }
 
     await tester.pumpWidget(buildHarness());
@@ -3560,7 +3561,7 @@ void main() {
     });
 
     await tester.pumpWidget(
-      ProviderScope(
+      AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
         child: MaterialApp(
           home: Scaffold(
             body: Builder(
@@ -3568,7 +3569,7 @@ void main() {
                 onPressed: () => SettingsView.open(
                   ctx,
                   user: adminUser,
-                  currentUrl: 'https://agy.tetraacc.me',
+                  currentUrl: 'https://gateway.example.com',
                   onSaveUrl: (_) async {},
                   onLogout: () {},
                 ),
@@ -3577,7 +3578,7 @@ void main() {
             ),
           ),
         ),
-      ),
+      )),
     );
 
     await tester.tap(find.text('OpenAdminSettings'));
@@ -3721,7 +3722,7 @@ void main() {
         ),
       ],
       description: '',
-      accountEmail: 'ch***@example.com',
+      accountEmail: 'user@example.com',
       accountTier: 'Pro',
     );
 
@@ -3774,7 +3775,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('sidebar_node_menu_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('sidebar_node_account_email')), findsOneWidget);
-    expect(find.text('ch***@example.com'), findsOneWidget);
+    expect(find.text('user@example.com'), findsOneWidget);
     expect(find.text('Pro'), findsOneWidget);
     // 关闭 MenuAnchor 浮层后再测试配额详情展开
     await tester.tapAt(const Offset(10, 10));
@@ -4182,7 +4183,7 @@ diff --git a/lib/b.dart b/lib/b.dart
       status: 'DONE',
       content: '帮我重构一下 UI',
       thinking: '',
-      toolCalls: const [],
+      toolCalls: [],
       timestamp: '2026-12-12T23:00:00Z',
     );
     const aiMsg = AgentMessage(
@@ -4192,7 +4193,7 @@ diff --git a/lib/b.dart b/lib/b.dart
       status: 'DONE',
       content: '已完成重构。',
       thinking: '',
-      toolCalls: const [],
+      toolCalls: [],
       timestamp: '2026-12-12T23:00:10Z',
     );
 
@@ -4512,20 +4513,20 @@ diff --git a/lib/b.dart b/lib/b.dart
     });
 
     await tester.pumpWidget(
-      ProviderScope(
+      AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
         overrides: [hubControllerProvider.overrideWith(() => fakeHub)],
         child: MaterialApp(
           home: Scaffold(
             body: SettingsView(
               user: testUser,
-              currentUrl: 'https://agy.tetraacc.me',
+              currentUrl: 'https://gateway.example.com',
               isSplitPane: true,
               onSaveUrl: (_) async {},
               onLogout: () {},
             ),
           ),
         ),
-      ),
+      )),
     );
     await tester.pumpAndSettle();
 
@@ -4761,7 +4762,7 @@ $a + b = c$
     addTearDown(container.dispose);
 
     await tester.pumpWidget(
-      UncontrolledProviderScope(
+      AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
           theme: ThemeData.dark(useMaterial3: true),
@@ -4776,7 +4777,7 @@ $a + b = c$
             ),
           ),
         ),
-      ),
+      )),
     );
     await tester.pumpAndSettle();
 

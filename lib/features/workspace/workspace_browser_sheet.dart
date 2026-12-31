@@ -4,10 +4,10 @@ import 'package:flutter/material.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/network/api_client.dart';
 import '../../core/platform/platform_bridge.dart';
-import '../../core/theme/app_colors.dart';
 import '../../core/utils/file_utils.dart';
 import '../../models/models.dart';
 import 'workspace_file_picker_dialog.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class WorkspaceBrowserSheet extends StatefulWidget {
   final List<FileRootItem> roots;
@@ -108,7 +108,7 @@ class _WorkspaceBrowserSheetState extends State<WorkspaceBrowserSheet> {
     setState(() {
       _statusIsBusy = false;
       if (err != null) {
-        _statusMessage = context.l10n.wsBrowserDlFailed('$err');
+        _statusMessage = context.l10n.wsBrowserDlFailed(err);
         _statusIsError = true;
       } else {
         _statusMessage = context.l10n.wsBrowserDlStarted(name);
@@ -197,10 +197,10 @@ class _WorkspaceBrowserSheetState extends State<WorkspaceBrowserSheet> {
             maxHeight: MediaQuery.of(ctx).size.height * 0.85,
           ),
           decoration: BoxDecoration(
-            color: widget.isDark ? AppColors.darkBg : AppColors.lightBg,
+            color: context.surfaces.canvasBg,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: widget.isDark ? AppColors.darkBorder : AppColors.lightBorder,
+              color: context.surfaces.hairline,
             ),
             boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 24, spreadRadius: 4)],
           ),
@@ -210,7 +210,7 @@ class _WorkspaceBrowserSheetState extends State<WorkspaceBrowserSheet> {
             children: [
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                color: widget.isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                color: context.surfaces.cardBg,
                 child: Row(
                   children: [
                     Icon(

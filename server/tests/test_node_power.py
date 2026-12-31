@@ -112,7 +112,7 @@ async def test_power_manager_waits_for_all_tasks_approvals_queues_and_settle(tmp
     mgr = NodePowerManager(provider, queue, enabled=True, poll_interval=0.02, executor=fake_exec)
     try:
         # 1. Arm while idle -> waiting_for_activity, never shuts down before a task starts
-        st = await mgr.schedule(action="sleep", armed_by="simeng", settle_seconds=0.08, countdown_seconds=0.1)
+        st = await mgr.schedule(action="sleep", armed_by="alice", settle_seconds=0.08, countdown_seconds=0.1)
         assert st.state == "waiting_for_activity"
         await asyncio.sleep(0.15)
         assert executed == []

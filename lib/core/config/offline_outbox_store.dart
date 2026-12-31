@@ -137,32 +137,45 @@ class OfflineOutboxStore {
     }
   }
 
-  static Future<bool> save(List<OfflineOutboxItem> items, {String? scopeKey}) async {
-    final capturedScope = (scopeKey ?? _activeScopeKey).trim();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final key = _keyFor(capturedScope);
-      if (items.isEmpty) {
-        return await prefs.remove(key);
-      } else {
-        return await prefs.setString(
-          key,
-          jsonEncode(items.map((e) => e.toJson()).toList()),
-        );
-      }
-    } catch (_) {
-      return false;
-    }
+  static Future<void> _writeChain = Future<void>.value();
+
+  static Future<T> _serializeWrite<T>(Future<T> Function() op) {
+    final next = _writeChain.then((_) => op());
+    _writeChain = next.then((_) {}, onError: (_) {});
+    return next;
   }
 
-  static Future<void> clear({String? scopeKey, bool includeLegacy = true}) async {
+  static Future<bool> save(List<OfflineOutboxItem> items, {String? scopeKey}) {
     final capturedScope = (scopeKey ?? _activeScopeKey).trim();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_keyFor(capturedScope));
-      if (includeLegacy) {
-        await prefs.remove(_prefKey);
+    final snapshot = List<OfflineOutboxItem>.from(items);
+    return _serializeWrite(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final key = _keyFor(capturedScope);
+        if (snapshot.isEmpty) {
+          return await prefs.remove(key);
+        } else {
+          return await prefs.setString(
+            key,
+            jsonEncode(snapshot.map((e) => e.toJson()).toList()),
+          );
+        }
+      } catch (_) {
+        return false;
       }
-    } catch (_) {}
+    });
+  }
+
+  static Future<void> clear({String? scopeKey, bool includeLegacy = true}) {
+    final capturedScope = (scopeKey ?? _activeScopeKey).trim();
+    return _serializeWrite(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_keyFor(capturedScope));
+        if (includeLegacy) {
+          await prefs.remove(_prefKey);
+        }
+      } catch (_) {}
+    });
   }
 }

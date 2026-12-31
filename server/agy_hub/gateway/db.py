@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -18,22 +19,23 @@ class HubDatabase:
         self.db_path = str(db_path)
         self._is_memory = self.db_path == ":memory:"
         self._mem_conn: sqlite3.Connection | None = None
+        self._mem_lock = threading.RLock()
         if not self._is_memory:
             Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self.init_schema()
 
     def _open(self) -> sqlite3.Connection:
         if self._is_memory:
-            if self._mem_conn is None:
-                self._mem_conn = sqlite3.connect(":memory:", check_same_thread=False)
-                self._mem_conn.row_factory = sqlite3.Row
-                self._mem_conn.execute("PRAGMA foreign_keys=ON;")
-            return self._mem_conn
+            with self._mem_lock:
+                if self._mem_conn is None:
+                    self._mem_conn = sqlite3.connect(":memory:", check_same_thread=False)
+                    self._mem_conn.row_factory = sqlite3.Row
+                    self._mem_conn.execute("PRAGMA foreign_keys=ON;")
+                return self._mem_conn
         conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA foreign_keys=ON;")
         conn.execute("PRAGMA busy_timeout=5000;")
+        conn.execute("PRAGMA foreign_keys=ON;")
         return conn
 
     def _close(self, conn: sqlite3.Connection) -> None:
@@ -41,13 +43,16 @@ class HubDatabase:
             conn.close()
 
     def close(self) -> None:
-        if self._mem_conn is not None:
-            self._mem_conn.close()
-            self._mem_conn = None
+        with self._mem_lock:
+            if self._mem_conn is not None:
+                self._mem_conn.close()
+                self._mem_conn = None
 
     def init_schema(self) -> None:
         conn = self._open()
         try:
+            if not self._is_memory:
+                conn.execute("PRAGMA journal_mode=WAL;")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS users (
@@ -81,6 +86,7 @@ class HubDatabase:
                     expires_at REAL NOT NULL,
                     revoked_at REAL,
                     replaced_by_token_hash TEXT NOT NULL DEFAULT '',
+                    family_id TEXT NOT NULL DEFAULT '',
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 );
 
@@ -97,6 +103,18 @@ class HubDatabase:
             try:
                 conn.execute(
                     "ALTER TABLE refresh_sessions ADD COLUMN replaced_by_token_hash TEXT NOT NULL DEFAULT ''"
+                )
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute(
+                    "ALTER TABLE refresh_sessions ADD COLUMN family_id TEXT NOT NULL DEFAULT ''"
+                )
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_refresh_sessions_family ON refresh_sessions(family_id)"
                 )
             except sqlite3.OperationalError:
                 pass
@@ -477,16 +495,18 @@ class HubDatabase:
         token_hash: str,
         device_info: str,
         expires_at: float,
+        family_id: str = "",
     ) -> None:
         now = time.time()
+        effective_family = (family_id or session_id).strip()
         conn = self._open()
         try:
             conn.execute(
                 """
-                INSERT INTO refresh_sessions (id, user_id, token_hash, device_info, created_at, last_used_at, expires_at, revoked_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+                INSERT INTO refresh_sessions (id, user_id, token_hash, device_info, created_at, last_used_at, expires_at, revoked_at, family_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
                 """,
-                (session_id, user_id, token_hash, device_info[:256], now, now, expires_at),
+                (session_id, user_id, token_hash, device_info[:256], now, now, expires_at, effective_family),
             )
             conn.commit()
         finally:
@@ -522,10 +542,11 @@ class HubDatabase:
             if cur.rowcount == 0:
                 conn.rollback()
                 return False
+            inherited_family = str(old_row["family_id"] or "").strip() or str(old_row["id"])
             conn.execute(
                 """
-                INSERT INTO refresh_sessions (id, user_id, token_hash, device_info, created_at, last_used_at, expires_at, revoked_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+                INSERT INTO refresh_sessions (id, user_id, token_hash, device_info, created_at, last_used_at, expires_at, revoked_at, family_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
                 """,
                 (
                     new_session_id,
@@ -535,6 +556,7 @@ class HubDatabase:
                     now,
                     now,
                     new_expires_at,
+                    inherited_family,
                 ),
             )
             conn.commit()
@@ -569,6 +591,27 @@ class HubDatabase:
             )
             conn.commit()
             return cur.rowcount > 0
+        finally:
+            self._close(conn)
+
+    def revoke_refresh_family(self, family_id: str) -> int:
+        """Revoke only refresh sessions belonging to the given token family."""
+        clean_family = (family_id or "").strip()
+        if not clean_family:
+            return 0
+        now = time.time()
+        conn = self._open()
+        try:
+            cur = conn.execute(
+                """
+                UPDATE refresh_sessions
+                SET revoked_at = ?
+                WHERE revoked_at IS NULL AND (family_id = ? OR id = ?)
+                """,
+                (now, clean_family, clean_family),
+            )
+            conn.commit()
+            return int(cur.rowcount or 0)
         finally:
             self._close(conn)
 
@@ -648,35 +691,46 @@ class HubDatabase:
         now: float | None = None,
     ) -> tuple[int, float]:
         ts = time.time() if now is None else now
-        conn = self._open()
-        try:
-            row = conn.execute("SELECT fail_count, locked_until, updated_at FROM login_attempts WHERE key = ?", (key,)).fetchone()
-            if row and row["locked_until"] > ts:
-                return row["fail_count"], row["locked_until"]
-            prev_count = 0
-            if row and (row["locked_until"] == 0 or row["locked_until"] <= ts):
-                # Reset counter if previous lockout expired
-                if row["locked_until"] > 0 and row["locked_until"] <= ts:
-                    prev_count = 0
-                else:
-                    prev_count = row["fail_count"]
-            new_count = prev_count + 1
-            locked_until = ts + lockout_seconds if new_count >= max_failures else 0.0
-            conn.execute(
-                """
-                INSERT INTO login_attempts (key, fail_count, locked_until, updated_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET
-                    fail_count = excluded.fail_count,
-                    locked_until = excluded.locked_until,
-                    updated_at = excluded.updated_at
-                """,
-                (key, new_count, locked_until, ts),
-            )
-            conn.commit()
-            return new_count, locked_until
-        finally:
-            self._close(conn)
+        with self._mem_lock:
+            conn = self._open()
+            try:
+                if not self._is_memory:
+                    conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT fail_count, locked_until, updated_at FROM login_attempts WHERE key = ?",
+                    (key,),
+                ).fetchone()
+                if row and row["locked_until"] > ts:
+                    conn.rollback()
+                    return row["fail_count"], row["locked_until"]
+                prev_count = 0
+                if row and (row["locked_until"] == 0 or row["locked_until"] <= ts):
+                    if row["locked_until"] > 0 and row["locked_until"] <= ts:
+                        prev_count = 0
+                    else:
+                        prev_count = row["fail_count"]
+                new_count = prev_count + 1
+                locked_until = ts + lockout_seconds if new_count >= max_failures else 0.0
+                conn.execute(
+                    """
+                    INSERT INTO login_attempts (key, fail_count, locked_until, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                        fail_count = excluded.fail_count,
+                        locked_until = excluded.locked_until,
+                        updated_at = excluded.updated_at
+                    """,
+                    (key, new_count, locked_until, ts),
+                )
+                # Opportunistically prune stale expired lockout rows older than 7 days
+                conn.execute(
+                    "DELETE FROM login_attempts WHERE locked_until <= ? AND updated_at < ?",
+                    (ts, ts - 86400 * 7),
+                )
+                conn.commit()
+                return new_count, locked_until
+            finally:
+                self._close(conn)
 
     def reset_login_failures(self, key: str) -> None:
         conn = self._open()

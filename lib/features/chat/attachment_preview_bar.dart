@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../core/l10n/l10n_ext.dart';
-import '../../core/theme/app_colors.dart';
 import '../../models/models.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class AttachmentPreviewBar extends StatelessWidget {
   final List<UploadedAttachment> attachments;
@@ -32,7 +32,7 @@ class AttachmentPreviewBar extends StatelessWidget {
           return Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(
-              color: isDark ? AppColors.darkCard : AppColors.lightBg,
+              color: context.surfaces.elevatedBg,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
                 color: att.hasError

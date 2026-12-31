@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.RemoteViews
+import java.util.concurrent.Executors
 
 abstract class BaseTetraWidgetProvider : AppWidgetProvider() {
     abstract fun buildViews(context: Context, options: Bundle?): RemoteViews
@@ -36,7 +37,17 @@ abstract class BaseTetraWidgetProvider : AppWidgetProvider() {
         // Trigger background sync when cache is stale (> 5 min)
         val ageMs = System.currentTimeMillis() - TetraWidgetStore.getUpdatedAtMs(context)
         if (!TetraWidgetSyncClient.isRefreshing && ageMs > 5 * 60 * 1000L && TetraWidgetStore.getAuth(context).isValid) {
-            TetraWidgetSyncClient.refreshAsync(context)
+            val pending = try {
+                goAsync()
+            } catch (_: Throwable) {
+                null
+            }
+            TetraWidgetSyncClient.refreshAsync(context) {
+                try {
+                    pending?.finish()
+                } catch (_: Throwable) {
+                }
+            }
         }
     }
 
@@ -62,31 +73,50 @@ abstract class BaseTetraWidgetProvider : AppWidgetProvider() {
                 }
             }
             TetraWidgetStore.ACTION_CLOCK_TICK -> {
-                val mgr = AppWidgetManager.getInstance(context)
-                val providers = arrayOf(
-                    TetraDashboardWidgetProvider::class.java to { ctx: Context, opt: Bundle? ->
-                        TetraWidgetRenderer.buildDashboardViews(ctx, opt)
-                    },
-                    TetraClockWidgetProvider::class.java to { ctx: Context, _: Bundle? ->
-                        TetraWidgetRenderer.buildClockViews(ctx)
-                    },
-                    TetraCompactClockWidgetProvider::class.java to { ctx: Context, _: Bundle? ->
-                        TetraWidgetRenderer.buildCompactClockViews(ctx)
-                    },
-                )
-                for ((cls, builder) in providers) {
-                    val ids = mgr.getAppWidgetIds(ComponentName(context, cls))
-                    for (id in ids) {
-                        val opt = mgr.getAppWidgetOptions(id)
-                        mgr.updateAppWidget(id, builder(context, opt))
+                val appCtx = context.applicationContext
+                val pending = try {
+                    goAsync()
+                } catch (_: Throwable) {
+                    null
+                }
+                clockTickExecutor.execute {
+                    try {
+                        val mgr = AppWidgetManager.getInstance(appCtx)
+                        val providers = arrayOf(
+                            TetraDashboardWidgetProvider::class.java to { ctx: Context, opt: Bundle? ->
+                                TetraWidgetRenderer.buildDashboardViews(ctx, opt)
+                            },
+                            TetraClockWidgetProvider::class.java to { ctx: Context, _: Bundle? ->
+                                TetraWidgetRenderer.buildClockViews(ctx)
+                            },
+                            TetraCompactClockWidgetProvider::class.java to { ctx: Context, _: Bundle? ->
+                                TetraWidgetRenderer.buildCompactClockViews(ctx)
+                            },
+                        )
+                        for ((cls, builder) in providers) {
+                            val ids = mgr.getAppWidgetIds(ComponentName(appCtx, cls))
+                            for (id in ids) {
+                                try {
+                                    val opt = mgr.getAppWidgetOptions(id)
+                                    mgr.updateAppWidget(id, builder(appCtx, opt))
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        }
+                        scheduleNextMinuteTickIfNeeded(appCtx)
+                    } finally {
+                        try {
+                            pending?.finish()
+                        } catch (_: Throwable) {
+                        }
                     }
                 }
-                scheduleNextMinuteTickIfNeeded(context)
             }
         }
     }
 
     companion object {
+        private val clockTickExecutor = Executors.newSingleThreadExecutor()
         private fun tickPendingIntent(context: Context): PendingIntent {
             val intent = Intent(context, TetraDashboardWidgetProvider::class.java).apply {
                 action = TetraWidgetStore.ACTION_CLOCK_TICK

@@ -5,6 +5,7 @@ import '../../core/network/api_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../models/models.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class OpenWorkspaceDialog extends StatefulWidget {
   final bool isDark;
@@ -123,12 +124,12 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
   Widget build(BuildContext context) {
     final isDark = widget.isDark;
     final primary = Theme.of(context).colorScheme.primary;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final cardBg = isDark ? AppColors.darkCard : AppColors.lightCard;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final surface = context.surfaces.cardBg;
+    final cardBg = context.surfaces.elevatedBg;
+    final border = context.surfaces.hairline;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
+    final textTertiary = context.surfaces.textTertiary;
 
     final data = _data;
     final q = _filterController.text.trim().toLowerCase();
@@ -301,7 +302,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
                   hintText: context.l10n.wsOpenFilterHint,
                   hintStyle: TextStyle(fontSize: 12, color: textTertiary),
                   filled: true,
-                  fillColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+                  fillColor: context.surfaces.canvasBg,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(8),
@@ -330,7 +331,7 @@ class _OpenWorkspaceDialogState extends State<OpenWorkspaceDialog> {
               const SizedBox(height: 8),
               Expanded(
                 child: Material(
-                  color: isDark ? AppColors.darkBg : AppColors.lightBg,
+                  color: context.surfaces.canvasBg,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
                     side: BorderSide(color: border),

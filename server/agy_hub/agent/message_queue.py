@@ -236,33 +236,57 @@ class SessionMessageQueueManager:
             entry = self._queues.get(sid)
             if not entry:
                 return None
-            before = len(entry.items)
+            prev_items = list(entry.items)
+            prev_paused = entry.paused
+            prev_err = entry.last_error
             entry.items = [item for item in entry.items if item.id != item_id]
-            if len(entry.items) == before:
+            if len(entry.items) == len(prev_items):
                 return None
             if not entry.items:
                 entry.paused = False
                 entry.last_error = ""
-            await self._persist()
+            try:
+                await self._persist()
+            except Exception:
+                entry.items = prev_items
+                entry.paused = prev_paused
+                entry.last_error = prev_err
+                raise
             return self._to_response(sid, entry)
 
     async def clear_queue(self, sid: str) -> SessionQueueResponse:
         async with self._lock_for(sid):
             entry = self._queues.get(sid)
             if entry:
+                prev_items = list(entry.items)
+                prev_paused = entry.paused
+                prev_err = entry.last_error
                 entry.items.clear()
                 entry.paused = False
                 entry.last_error = ""
-                await self._persist()
+                try:
+                    await self._persist()
+                except Exception:
+                    entry.items = prev_items
+                    entry.paused = prev_paused
+                    entry.last_error = prev_err
+                    raise
             return SessionQueueResponse(session_id=sid)
 
     async def set_paused(self, sid: str, paused: bool) -> SessionQueueResponse:
         async with self._lock_for(sid):
             entry = self._queues.setdefault(sid, _SessionQueueEntry())
+            prev_paused = entry.paused
+            prev_err = entry.last_error
             entry.paused = paused
             if not paused:
                 entry.last_error = ""
-            await self._persist()
+            try:
+                await self._persist()
+            except Exception:
+                entry.paused = prev_paused
+                entry.last_error = prev_err
+                raise
             resp = self._to_response(sid, entry)
         if not paused:
             self._wakeup.set()

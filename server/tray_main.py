@@ -58,9 +58,18 @@ def _run_self_test() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == "--restricted-shell":
+        from agy_hub.agent.win_restricted_shell import main as restricted_shell_main
+
+        shell_args = raw_argv[1:]
+        if shell_args and shell_args[0] == "--":
+            shell_args = shell_args[1:]
+        return restricted_shell_main(shell_args)
+
     parser = argparse.ArgumentParser(description="TetraSync lightweight tray & Node Agent host")
     parser.add_argument("--self-test", action="store_true", help="Run packaging self-test and exit")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_argv)
 
     if args.self_test:
         return _run_self_test()

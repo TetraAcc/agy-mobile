@@ -53,6 +53,7 @@ from agy_hub.common.transcript import (
     parse_all_workspace_paths,
     parse_project_name_and_path,
     parse_transcript_line,
+    read_active_transcript_steps,
     read_conversation_db_error_steps,
     read_conversation_db_latest_user_models,
     read_conversation_db_max_step_index,
@@ -345,9 +346,23 @@ class BaseEngineProvider(ABC):
         return set()
 
     def _save_archived_ids(self, archived: set[str]) -> None:
+        import tempfile
+
         path = self.archive_file_path
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(sorted(archived), ensure_ascii=False, indent=2), encoding="utf-8")
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(sorted(archived), ensure_ascii=False, indent=2))
+                handle.flush()
+            os.replace(tmp_name, path)
+            tmp_name = ""
+        finally:
+            if tmp_name and os.path.exists(tmp_name):
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
 
     @property
     def annotations_dir(self) -> Path:
@@ -556,6 +571,63 @@ class BaseEngineProvider(ABC):
         """Override when provider tracks local child processes."""
         return False
 
+    @staticmethod
+    def _needs_title_sanitization(title: str) -> bool:
+        t = (title or "").strip()
+        if not t:
+            return False
+        if "http://" in t or "https://" in t or "\n" in t or "\r" in t:
+            return True
+        # Raw automation / CLI prompts often contain numbered steps, filesystem paths,
+        # or long multi-clause instructions after a colon.
+        if re.search(r"(?:^|\s|[：:])1[)）.\s、]", t):
+            return True
+        if re.search(r"(?:/home/|/Users/|/var/|/etc/|[A-Za-z]:\\)", t):
+            return True
+        if re.search(r"[：:]", t) and len(t) > 22:
+            return True
+        if len(t) > 34 and re.match(r"^(?:请帮我|麻烦帮我|帮我|请在这台|请在|请|执行)", t):
+            return True
+        return False
+
+    @staticmethod
+    def _sanitize_fallback_title(raw: str, max_len: int = 26) -> str:
+        """Derive a clean concise session title from a raw user or automation prompt."""
+        text = clean_display_content(raw or "")
+        if not text:
+            return ""
+        # Strip parenthesized or bare URLs before taking the leading clause
+        text = re.sub(r"[（(]\s*https?://[^）)\s]*[）)]?", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"https?://\S+", "", text, flags=re.IGNORECASE)
+        # Prefer first non-empty line, then collapse whitespace
+        first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+        text = re.sub(r"\s+", " ", first_line).strip()
+        # Strip common leading filler politeness/command boilerplate for cleaner titles
+        text = re.sub(r"^(?:请帮我|麻烦帮我|帮我|请在这台\s*|请在|请)", "", text).strip()
+        if not text:
+            text = re.sub(r"\s+", " ", first_line).strip()
+        # When an instruction prompt uses "任务概述：1) 步骤..." or "标题: /path/...",
+        # keep the concise summary prefix before the colon.
+        colon_match = re.search(r"[：:]", text)
+        if colon_match:
+            prefix = text[: colon_match.start()].strip()
+            suffix = text[colon_match.end() :].strip()
+            if len(prefix) >= 5 and (
+                not suffix
+                or re.match(r"^(?:1[)）.\s、]|（1）|\(1\)|/|~|[A-Za-z]:\\)", suffix)
+                or len(suffix) >= 10
+            ):
+                text = prefix
+        # Stop at sentence break if already descriptive enough (>= 8 chars)
+        clause = re.split(r"[。！？!?；;]", text, maxsplit=1)[0].strip()
+        if len(clause) >= 8:
+            text = clause
+        # Trim dangling open brackets or trailing punctuation
+        text = text.rstrip("（(【[「『《<：:,，、- ")
+        if len(text) > max_len:
+            text = text[:max_len].rstrip("（(【[「『《<：:,，、- ") + "…"
+        return text
+
     def _extract_fallback_title_sync(self, cid: str) -> str | None:
         tpath = self.get_compact_transcript_path(cid)
         if not tpath.exists():
@@ -573,16 +645,16 @@ class BaseEngineProvider(ABC):
                     except Exception:
                         continue
                     if obj.get("source") == "USER_EXPLICIT" or obj.get("type") == "USER_INPUT":
-                        clean = clean_display_content(str(obj.get("content", "")))
+                        clean = self._sanitize_fallback_title(str(obj.get("content", "")))
                         if clean:
-                            return clean[:32] + ("..." if len(clean) > 32 else "")
+                            return clean
                     if not thinking_question and obj.get("type") == "PLANNER_RESPONSE":
                         thinking = str(obj.get("thinking", ""))
                         m = re.search(r'The user\'s question,\s*["“]([^"”]+)["”]', thinking)
                         if m:
                             thinking_question = m.group(1).strip()
             if thinking_question:
-                return thinking_question[:32] + ("..." if len(thinking_question) > 32 else "")
+                return self._sanitize_fallback_title(thinking_question)
         except OSError:
             pass
         return None
@@ -750,13 +822,16 @@ class BaseEngineProvider(ABC):
             return None
 
         display_title = str(title).strip() if title else ""
+        if display_title and self._needs_title_sanitization(display_title):
+            cleaned_title = self._sanitize_fallback_title(display_title)
+            if cleaned_title:
+                display_title = cleaned_title
         if not display_title:
             fallback = self._extract_fallback_title_sync(cid_str)
             if fallback:
                 display_title = fallback
             elif preview and str(preview).strip():
-                clean_prev = clean_display_content(str(preview).strip())
-                display_title = clean_prev[:32] + ("..." if len(clean_prev) > 32 else "")
+                display_title = self._sanitize_fallback_title(str(preview).strip()) or "新任务"
             else:
                 display_title = "新任务"
 
@@ -917,18 +992,7 @@ class BaseEngineProvider(ABC):
         is_running = self._is_session_running_sync(sid)
 
         auth_max_step = self.read_authoritative_max_step_index_sync(sid)
-        step_map: dict[int, TranscriptStep] = {}
-        if tpath.exists():
-            with open(tpath, "r", encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    evt = parse_transcript_line(line)
-                    if evt is None:
-                        continue
-                    if auth_max_step is not None and evt.step_index > auth_max_step:
-                        continue
-                    # Overwrite earlier entry for the same step_index (e.g. post-rewind continuation)
-                    step_map[evt.step_index] = evt
-        all_steps: list[TranscriptStep] = list(step_map.values())
+        _, all_steps = read_active_transcript_steps(tpath, max_step_index=auth_max_step)
 
         existing_error_steps = {
             s.step_index
@@ -1008,34 +1072,45 @@ class BaseEngineProvider(ABC):
         q_lower: str,
         *,
         max_hits: int,
+        max_step_index: int | None = None,
     ) -> list[tuple[TranscriptStep, str, str]]:
-        """Scan a transcript.jsonl file for query matches, returning newest hits first."""
-        if not tpath.exists():
+        """Scan active-branch transcript steps for query matches, returning newest hits first."""
+        if not tpath.exists() or not tpath.is_file():
             return []
-        matches: list[tuple[TranscriptStep, str, str]] = []
         try:
-            with open(tpath, "r", encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    if q_lower not in line.lower():
-                        continue
-                    step = parse_transcript_line(line)
-                    if step is None:
-                        continue
-                    cleaned_content = clean_display_content(step.content)
-                    if cleaned_content and q_lower in cleaned_content.lower():
-                        matches.append((step, "content", self._extract_search_snippet(cleaned_content, q_lower)))
-                        continue
-                    if step.thinking and q_lower in step.thinking.lower():
-                        matches.append((step, "thinking", self._extract_search_snippet(step.thinking, q_lower)))
-                        continue
-                    tool_blob = " ".join(
-                        f"{tc.name} {json.dumps(tc.args, ensure_ascii=False)}"
-                        for tc in step.tool_calls
-                    )
-                    if tool_blob and q_lower in tool_blob.lower():
-                        matches.append((step, "tool", self._extract_search_snippet(tool_blob, q_lower)))
+            raw_bytes = tpath.read_bytes()
         except OSError:
             return []
+
+        if q_lower.isascii():
+            if q_lower.encode("ascii") not in raw_bytes.lower():
+                return []
+        else:
+            raw_lower = raw_bytes.decode("utf-8", errors="replace").lower()
+            escaped_q = json.dumps(q_lower, ensure_ascii=True)[1:-1].lower()
+            if q_lower not in raw_lower and escaped_q not in raw_lower:
+                return []
+
+        _, active_steps = read_active_transcript_steps(
+            tpath,
+            max_step_index=max_step_index,
+            raw_bytes=raw_bytes,
+        )
+        matches: list[tuple[TranscriptStep, str, str]] = []
+        for step in active_steps:
+            cleaned_content = clean_display_content(step.content)
+            if cleaned_content and q_lower in cleaned_content.lower():
+                matches.append((step, "content", self._extract_search_snippet(cleaned_content, q_lower)))
+                continue
+            if step.thinking and q_lower in step.thinking.lower():
+                matches.append((step, "thinking", self._extract_search_snippet(step.thinking, q_lower)))
+                continue
+            tool_blob = " ".join(
+                f"{tc.name} {json.dumps(tc.args, ensure_ascii=False)}"
+                for tc in step.tool_calls
+            )
+            if tool_blob and q_lower in tool_blob.lower():
+                matches.append((step, "tool", self._extract_search_snippet(tool_blob, q_lower)))
         matches.reverse()
         return matches[:max_hits]
 
@@ -1079,6 +1154,7 @@ class BaseEngineProvider(ABC):
             ws_path = str(meta["proj_path"] or self.default_workspace) if meta else str(self.default_workspace)
             ws_root = str(meta["ws_root_id"] or "scratch") if meta else "scratch"
             tpath = self.get_transcript_path(sid)
+            auth_max = self.read_authoritative_max_step_index_sync(sid)
             hits = [
                 SessionSearchHit(
                     session_id=sid,
@@ -1094,7 +1170,12 @@ class BaseEngineProvider(ABC):
                     workspace_path=ws_path,
                     root_id=ws_root,
                 )
-                for step, field, snippet in self._scan_transcript_for_query(tpath, q_lower, max_hits=limit)
+                for step, field, snippet in self._scan_transcript_for_query(
+                    tpath,
+                    q_lower,
+                    max_hits=limit,
+                    max_step_index=auth_max,
+                )
             ]
             return SessionSearchResponse(
                 query=q_clean,
@@ -1493,6 +1574,12 @@ class BaseEngineProvider(ABC):
 
     async def aclose(self) -> None:
         """Optional async cleanup hook for subclasses."""
+        mgr = getattr(self, "_account_oauth_mgr", None)
+        if mgr is not None and hasattr(mgr, "aclose"):
+            try:
+                await mgr.aclose()
+            except Exception:
+                pass
         return None
 
     @abstractmethod

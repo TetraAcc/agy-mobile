@@ -2,21 +2,28 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/config/app_runtime_config.dart';
 import '../../core/config/responsive_layout.dart';
 import '../../core/config/server_config.dart';
 import '../../core/l10n/error_l10n.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/l10n/locale_provider.dart';
 import '../../core/platform/desktop_window_service.dart';
-import '../../core/theme/app_colors.dart';
+import '../../core/theme/surface_tokens.dart';
+import '../../core/widgets/tactile_scale.dart';
 import '../onboarding/onboarding_wizard_dialog.dart';
 import 'auth_controller.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   @visibleForTesting
   final bool? forceDesktopTitleBar;
+  final bool? autoCheckBootstrap;
 
-  const LoginScreen({super.key, this.forceDesktopTitleBar});
+  const LoginScreen({
+    super.key,
+    this.forceDesktopTitleBar,
+    this.autoCheckBootstrap,
+  });
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
@@ -30,20 +37,28 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _showServerField = !kIsWeb;
   bool _needsBootstrap = false;
   List<SavedGatewayEntry> _savedGateways = const [];
+  bool _didCheckBootstrap = false;
+
+  bool get _allowBootstrapProbe =>
+      widget.autoCheckBootstrap ?? AppRuntimeConfig.of(context).enableBackgroundProbes;
 
   @override
   void initState() {
     super.initState();
-    _serverUrlController.text = ref.read(authControllerProvider).serverConfig.baseUrl;
-    _serverUrlController.addListener(_onServerUrlEdited);
+    _serverUrlController.text =
+        ref.read(authControllerProvider).serverConfig.effectivePrimaryUrl;
     Future.microtask(_loadSavedGateways);
-    if (!WidgetsBinding.instance.runtimeType.toString().contains('TestWidgetsFlutterBinding')) {
-      Future.microtask(_checkBootstrapStatus);
-    }
   }
 
-  void _onServerUrlEdited() {
-    if (mounted) setState(() {});
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_didCheckBootstrap) {
+      _didCheckBootstrap = true;
+      if (_allowBootstrapProbe) {
+        Future.microtask(_checkBootstrapStatus);
+      }
+    }
   }
 
   Future<void> _loadSavedGateways() async {
@@ -53,12 +68,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
-  void _selectSavedGateway(SavedGatewayEntry entry) {
+  Future<void> _selectSavedGateway(SavedGatewayEntry entry) async {
     _serverUrlController.text = entry.url;
     if (entry.lastUsername.isNotEmpty) {
       _usernameController.text = entry.lastUsername;
     }
-    setState(() {});
+    await ref.read(authControllerProvider.notifier).updateServerUrl(entry.url);
+    if (!mounted) return;
+    if (_allowBootstrapProbe) {
+      await _checkBootstrapStatus();
+    }
   }
 
   Future<void> _removeSavedGateway(SavedGatewayEntry entry) async {
@@ -83,7 +102,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   @override
   void dispose() {
-    _serverUrlController.removeListener(_onServerUrlEdited);
     _usernameController.dispose();
     _passwordController.dispose();
     _serverUrlController.dispose();
@@ -94,10 +112,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final notifier = ref.read(authControllerProvider.notifier);
     final username = _usernameController.text;
     final password = _passwordController.text;
-    if (username.trim().isNotEmpty && password.trim().isNotEmpty && (_showServerField || !kIsWeb)) {
+    final currentCfg = ref.read(authControllerProvider).serverConfig;
+    final rawInput = _serverUrlController.text.trim();
+    final urlChanged = rawInput.isNotEmpty &&
+        ServerConfig.normalizeBaseUrl(rawInput) != currentCfg.effectivePrimaryUrl;
+    if (username.trim().isNotEmpty &&
+        password.trim().isNotEmpty &&
+        (_showServerField || !kIsWeb || urlChanged)) {
       await notifier.updateServerUrl(_serverUrlController.text);
-      await _checkBootstrapStatus();
+      if (!mounted) return;
+      if (_allowBootstrapProbe) {
+        await _checkBootstrapStatus();
+      }
     }
+    if (!mounted) return;
     await notifier.login(
       username: username,
       password: password,
@@ -110,20 +138,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final appLang = ref.watch(localeProvider);
     final l10n = context.l10n;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? AppColors.darkBg : AppColors.lightBg;
+    final tokens = context.surfaces;
+    final bgColor = tokens.shellBg;
     final useDesktopCard = ResponsiveLayout.isTabletOrLarger(context);
-    final cardFill = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final fieldFill = useDesktopCard
-        ? bgColor
-        : (isDark ? AppColors.darkSurface : AppColors.lightSurface);
-    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textColor = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final mutedColor = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final cardFill = tokens.canvasBg;
+    final fieldFill = tokens.elevatedBg;
+    final borderColor = tokens.hairline;
+    final textColor = tokens.textPrimary;
+    final mutedColor = tokens.textSecondary;
     final accentPrimary = Theme.of(context).colorScheme.primary;
-    final loginBtnBg = isDark
-        ? Color.alphaBlend(accentPrimary.withValues(alpha: 0.14), const Color(0xFF0E1418))
-        : Color.alphaBlend(accentPrimary.withValues(alpha: 0.10), Colors.white);
-    final loginBtnBorder = accentPrimary.withValues(alpha: isDark ? 0.55 : 0.42);
 
     InputDecoration inputDec({
       required String label,
@@ -142,15 +165,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         fillColor: fieldFill,
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(tokens.radiusMd),
           borderSide: BorderSide(color: borderColor),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(tokens.radiusMd),
           borderSide: BorderSide(color: borderColor),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(tokens.radiusMd),
           borderSide: BorderSide(color: accentPrimary.withValues(alpha: 0.85), width: 1.3),
         ),
       );
@@ -182,11 +205,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   Text(
                     l10n.appTitle,
                     textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.3,
-                      color: textColor,
+                    style: tokens.headingStyle(
+                      TextStyle(
+                        fontSize: tokens.isEditorial ? 24 : 22,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.3,
+                        color: textColor,
+                      ),
+                      Theme.of(context),
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -285,8 +311,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                   const SizedBox(height: 10),
 
-                  Align(
-                    alignment: Alignment.centerRight,
+                  Center(
                     child: TextButton.icon(
                       onPressed: () => setState(() => _showServerField = !_showServerField),
                       icon: Icon(
@@ -317,110 +342,121 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ),
                     if (_savedGateways.isNotEmpty) ...[
                       const SizedBox(height: 8),
-                      Wrap(
-                        key: const ValueKey('login_saved_gateways_wrap'),
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: _savedGateways.map((entry) {
-                          final currentTrim = _serverUrlController.text
-                              .trim()
-                              .replaceFirst(RegExp(r'/+$'), '');
-                          final selected = currentTrim == entry.url;
-                          final label = entry.lastUsername.isNotEmpty
-                              ? '${entry.displayLabel} · ${entry.lastUsername}'
-                              : entry.displayLabel;
-                          return Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              key: ValueKey('login_gateway_chip_${entry.url}'),
-                              borderRadius: BorderRadius.circular(999),
-                              onTap: () => _selectSavedGateway(entry),
-                              child: Container(
-                                padding: const EdgeInsets.fromLTRB(9, 4, 4, 4),
-                                decoration: BoxDecoration(
-                                  color: selected
-                                      ? accentPrimary.withValues(alpha: isDark ? 0.16 : 0.11)
-                                      : bgColor.withValues(alpha: isDark ? 0.6 : 0.8),
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _serverUrlController,
+                        builder: (context, urlValue, _) {
+                          final rawTrim = urlValue.text.trim();
+                          final currentNorm = rawTrim.isEmpty
+                              ? ''
+                              : ServerConfig.normalizeBaseUrl(rawTrim);
+                          return Wrap(
+                            key: const ValueKey('login_saved_gateways_wrap'),
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: _savedGateways.map((entry) {
+                              final selected = currentNorm == entry.url;
+                              final label = entry.lastUsername.isNotEmpty
+                                  ? '${entry.displayLabel} · ${entry.lastUsername}'
+                                  : entry.displayLabel;
+                              return Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  key: ValueKey('login_gateway_chip_${entry.url}'),
                                   borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(
-                                    color: selected
-                                        ? accentPrimary.withValues(alpha: isDark ? 0.62 : 0.48)
-                                        : borderColor,
-                                    width: 0.9,
+                                  onTap: () => _selectSavedGateway(entry),
+                                  child: Container(
+                                    padding: const EdgeInsets.fromLTRB(9, 4, 4, 4),
+                                    decoration: BoxDecoration(
+                                      color: selected
+                                          ? accentPrimary.withValues(alpha: isDark ? 0.16 : 0.11)
+                                          : bgColor.withValues(alpha: isDark ? 0.6 : 0.8),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: selected
+                                            ? accentPrimary.withValues(alpha: isDark ? 0.62 : 0.48)
+                                            : borderColor,
+                                        width: 0.9,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          selected ? Icons.check_circle_rounded : Icons.dns_outlined,
+                                          size: 12.5,
+                                          color: selected ? accentPrimary : mutedColor,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        ConstrainedBox(
+                                          constraints: const BoxConstraints(maxWidth: 240),
+                                          child: Text(
+                                            label,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                                              color: selected ? accentPrimary : textColor,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 2),
+                                        InkWell(
+                                          key: ValueKey('login_gateway_remove_${entry.url}'),
+                                          borderRadius: BorderRadius.circular(999),
+                                          onTap: () => _removeSavedGateway(entry),
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(2),
+                                            child: Icon(
+                                              Icons.close_rounded,
+                                              size: 12.5,
+                                              color: mutedColor,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      selected ? Icons.check_circle_rounded : Icons.dns_outlined,
-                                      size: 12.5,
-                                      color: selected ? accentPrimary : mutedColor,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    ConstrainedBox(
-                                      constraints: const BoxConstraints(maxWidth: 240),
-                                      child: Text(
-                                        label,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                                          color: selected ? accentPrimary : textColor,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 2),
-                                    InkWell(
-                                      key: ValueKey('login_gateway_remove_${entry.url}'),
-                                      borderRadius: BorderRadius.circular(999),
-                                      onTap: () => _removeSavedGateway(entry),
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(2),
-                                        child: Icon(
-                                          Icons.close_rounded,
-                                          size: 12.5,
-                                          color: mutedColor,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                              );
+                            }).toList(growable: false),
                           );
-                        }).toList(growable: false),
+                        },
                       ),
                     ],
                     const SizedBox(height: 14),
                   ],
 
                   const SizedBox(height: 10),
-                  FilledButton(
-                    onPressed: auth.isLoading ? null : _submit,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: loginBtnBg,
-                      foregroundColor: accentPrimary,
-                      disabledBackgroundColor: loginBtnBg.withValues(alpha: 0.6),
-                      disabledForegroundColor: accentPrimary.withValues(alpha: 0.6),
-                      padding: const EdgeInsets.symmetric(vertical: 15),
-                      side: BorderSide(color: loginBtnBorder, width: 1.1),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    child: auth.isLoading
-                        ? SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: accentPrimary,
+                  TactileScale(
+                    enabled: !auth.isLoading,
+                    pressedScale: 0.97,
+                    child: FilledButton(
+                      onPressed: auth.isLoading ? null : _submit,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: accentPrimary,
+                        foregroundColor: tokens.onAccent,
+                        disabledBackgroundColor: accentPrimary.withValues(alpha: 0.45),
+                        disabledForegroundColor: tokens.onAccent.withValues(alpha: 0.65),
+                        padding: const EdgeInsets.symmetric(vertical: 15),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(tokens.radiusMd),
+                        ),
+                      ),
+                      child: auth.isLoading
+                          ? SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: tokens.onAccent,
+                              ),
+                            )
+                          : Text(
+                              l10n.loginButton,
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                             ),
-                          )
-                        : Text(
-                            l10n.loginButton,
-                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                          ),
+                    ),
                   ),
       ],
     );
@@ -433,7 +469,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       children: [
         InkWell(
           key: const ValueKey('login_onboarding_btn'),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(tokens.radiusMd),
           onTap: () => showOnboardingWizardDialog(
             context,
             allowAdminBootstrap: _needsBootstrap,
@@ -454,7 +490,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
               color: cardFill,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(tokens.radiusMd),
               border: Border.all(color: borderColor),
             ),
             child: Row(
@@ -563,16 +599,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 color: cardFill,
                                 borderRadius: BorderRadius.circular(20),
                                 border: Border.all(
-                                  color: isDark
-                                      ? AppColors.darkBorderStrong
-                                      : AppColors.lightBorderStrong,
-                                  width: 0.9,
+                                  color: borderColor,
+                                  width: 1.0,
                                 ),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.07),
-                                    blurRadius: 32,
-                                    offset: const Offset(0, 14),
+                                    color: tokens.shadowColor,
+                                    blurRadius: 36,
+                                    spreadRadius: -8,
+                                    offset: const Offset(0, 16),
                                   ),
                                 ],
                               ),

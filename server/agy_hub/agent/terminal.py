@@ -183,8 +183,6 @@ class PtySession:
             shell_name = Path(argv[0]).name
         else:
             argv, shell_name = _resolve_shell(self.platform_name)
-            if is_windows_process_elevated() and not self._elevated:
-                argv = [sys.executable, "-m", "agy_hub.agent.win_restricted_shell", *argv]
         self.shell_name = shell_name
         env = _build_pty_env()
         for key in self._unset_env:
@@ -192,6 +190,7 @@ class PtySession:
         if self._extra_env:
             env.update(self._extra_env)
         master_fd, slave_fd = pty.openpty()
+        slave_closed = False
         try:
             winsize = struct.pack("HHHH", self.rows, self.cols, 0, 0)
             fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, winsize)
@@ -207,14 +206,18 @@ class PtySession:
                 close_fds=True,
             )
         except Exception:
-            os.close(master_fd)
-            os.close(slave_fd)
-            raise
-        finally:
             try:
-                os.close(slave_fd)
+                os.close(master_fd)
             except OSError:
                 pass
+            raise
+        finally:
+            if not slave_closed:
+                slave_closed = True
+                try:
+                    os.close(slave_fd)
+                except OSError:
+                    pass
 
         os.set_blocking(master_fd, False)
         self._master_fd = master_fd
@@ -259,7 +262,10 @@ class PtySession:
         else:
             argv, shell_name = _resolve_shell(self.platform_name)
             if is_windows_process_elevated() and not self._elevated:
-                argv = [sys.executable, "-m", "agy_hub.agent.win_restricted_shell", *argv]
+                if getattr(sys, "frozen", False):
+                    argv = [sys.executable, "--restricted-shell", "--", *argv]
+                else:
+                    argv = [sys.executable, "-m", "agy_hub.agent.win_restricted_shell", *argv]
         self.shell_name = shell_name
         env = _build_pty_env()
         if self._unset_env:
@@ -341,10 +347,26 @@ class PtySession:
                     logger.debug("winpty write failed: %s", exc)
             return
         if self._master_fd is not None:
-            try:
-                os.write(self._master_fd, data.encode("utf-8", errors="replace"))
-            except OSError as exc:
-                logger.debug("posix pty write failed: %s", exc)
+            raw = data.encode("utf-8", errors="replace")
+            view = memoryview(raw)
+            written = 0
+            retries = 0
+            while written < len(raw):
+                try:
+                    n = os.write(self._master_fd, view[written:])
+                    if n <= 0:
+                        break
+                    written += n
+                    retries = 0
+                except BlockingIOError:
+                    retries += 1
+                    if retries > 40:
+                        logger.debug("posix pty write timed out after partial write (%d/%d)", written, len(raw))
+                        break
+                    time.sleep(0.005)
+                except OSError as exc:
+                    logger.debug("posix pty write failed: %s", exc)
+                    break
 
     def resize(self, cols: int, rows: int) -> None:
         if self._closed:
@@ -404,23 +426,32 @@ class PtySession:
         proc = self._posix_proc
         self._posix_proc = None
         if proc is not None and proc.poll() is None:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except Exception:
+            def _reap_posix(target_proc: subprocess.Popen[Any]) -> None:
                 try:
-                    proc.terminate()
-                except Exception:
-                    pass
-            try:
-                proc.wait(timeout=1.5)
-            except Exception:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    os.killpg(target_proc.pid, signal.SIGTERM)
                 except Exception:
                     try:
-                        proc.kill()
+                        target_proc.terminate()
                     except Exception:
                         pass
+                try:
+                    target_proc.wait(timeout=1.5)
+                    return
+                except Exception:
+                    pass
+                try:
+                    os.killpg(target_proc.pid, signal.SIGKILL)
+                except Exception:
+                    try:
+                        target_proc.kill()
+                    except Exception:
+                        pass
+                try:
+                    target_proc.wait(timeout=2.0)
+                except Exception:
+                    pass
+
+            threading.Thread(target=_reap_posix, args=(proc,), name="agy-pty-reaper", daemon=True).start()
 
 
 class TerminalManager:

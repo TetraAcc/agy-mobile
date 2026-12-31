@@ -122,6 +122,12 @@ def _extract_prompt_from_args(args: list[Any]) -> tuple[str, str]:
     return schedule_raw, ""
 
 
+import tempfile
+import threading
+
+_AUTOMATION_IO_LOCK = threading.RLock()
+
+
 class AutomationStore:
     """Thread-safe / atomic reader and editor for native Antigravity scheduled sidecars."""
 
@@ -156,10 +162,21 @@ class AutomationStore:
             raise AutomationError(500, f"读取 config.json 失败: {exc}") from exc
 
     def _write_json_atomic(self, path: Path, payload: dict[str, Any]) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = path.with_suffix(path.suffix + ".tmp")
-        tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp_path, path)
+        with _AUTOMATION_IO_LOCK:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+                    handle.flush()
+                os.replace(tmp_name, path)
+                tmp_name = ""
+            finally:
+                if tmp_name and os.path.exists(tmp_name):
+                    try:
+                        os.unlink(tmp_name)
+                    except OSError:
+                        pass
 
     def _read_recent_events(self, aid: str, limit: int = 20) -> tuple[int, list[AutomationRunEvent]]:
         events_dir = self._data_subdir(aid) / "events"

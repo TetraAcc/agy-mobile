@@ -8,6 +8,7 @@ import '../../core/theme/app_fonts.dart';
 import '../../core/utils/file_utils.dart';
 import '../../core/widgets/selection_quote_area.dart';
 import '../../models/models.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class ChangeReviewSheet extends StatefulWidget {
   final SessionChangesData? initialSessionChanges;
@@ -114,12 +115,11 @@ class ChangeReviewSheet extends StatefulWidget {
     required Future<String?> Function(String prompt) onSendPrompt,
     QuoteDraftCallback? onAddQuote,
   }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       constraints: const BoxConstraints(maxWidth: 1080.0),
-      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+      backgroundColor: context.surfaces.canvasBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -249,10 +249,14 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
     return proseExts.any(lower.endsWith) || !lower.split('/').last.contains('.');
   }
 
+  int _sessionLoadSeq = 0;
+  int _gitDiffLoadSeq = 0;
+
   Future<void> _loadSessionChanges() async {
     final scopedLoader = widget.onLoadSessionChangesScoped;
     final legacyLoader = widget.onLoadSessionChanges;
     if (scopedLoader == null && legacyLoader == null) return;
+    final seq = ++_sessionLoadSeq;
     setState(() {
       _loadingSession = true;
       _sessionError = null;
@@ -272,7 +276,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
       } else {
         data = await legacyLoader!();
       }
-      if (!mounted) return;
+      if (!mounted || seq != _sessionLoadSeq) return;
       var matched = _matchFilePath(data.files, _selectedFilePath ?? widget.initialFilePath);
       if (matched == null && widget.isEmbedded && data.files.length == 1) {
         matched = data.files.first.filePath;
@@ -286,7 +290,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
         _loadingSession = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _sessionLoadSeq) return;
       setState(() {
         _loadingSession = false;
         _sessionError = context.l10n.wsReviewLoadSessionFailed('$e');
@@ -345,6 +349,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
   Future<void> _loadGitDiff(GitRepoItem repo, String scope) async {
     final loader = widget.onLoadGitDiff;
     if (loader == null) return;
+    final seq = ++_gitDiffLoadSeq;
     setState(() {
       _selectedRepo = repo;
       _gitScope = scope;
@@ -357,12 +362,13 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
     });
     try {
       final data = await loader(repo.rootId, repo.subPath, scope);
-      if (!mounted) return;
+      if (!mounted || seq != _gitDiffLoadSeq) return;
       setState(() {
         _gitDiff = data;
         _loadingGitDiff = false;
       });
     } catch (e) {
+      if (!mounted || seq != _gitDiffLoadSeq) return;
       if (!mounted) return;
       setState(() {
         _loadingGitDiff = false;
@@ -375,7 +381,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primary = Theme.of(context).colorScheme.primary;
-    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final borderColor = context.surfaces.hairline;
 
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -390,7 +396,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
-                  color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                  color: context.surfaces.textPrimary,
                 ),
               ),
               const Spacer(),
@@ -520,7 +526,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                     context.l10n.wsReviewScopeLabel,
                     style: TextStyle(
                       fontSize: 11.5,
-                      color: isDark ? Colors.white54 : Colors.black54,
+                      color: context.surfaces.textSecondary,
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -622,7 +628,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                   const SizedBox(height: 4),
                   Text(
                     context.l10n.wsReviewEmptyScopeHint,
-                    style: TextStyle(fontSize: 12, color: isDark ? Colors.white38 : Colors.black45),
+                    style: TextStyle(fontSize: 12, color: context.surfaces.textTertiary),
                   ),
                 ],
               ),
@@ -730,7 +736,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                                 const SizedBox(width: 6),
                                 Text(
                                   context.l10n.wsReviewEditCount(f.editCount),
-                                  style: TextStyle(fontSize: 10.5, color: isDark ? Colors.white38 : Colors.black45),
+                                  style: TextStyle(fontSize: 10.5, color: context.surfaces.textTertiary),
                                 ),
                               ],
                             ),
@@ -743,7 +749,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                                     fontSize: 11,
                                     fontFamily: AppFonts.codeFontFamily,
             fontFamilyFallback: AppFonts.codeFallbacks,
-                                    color: isDark ? Colors.white38 : Colors.black45,
+                                    color: context.surfaces.textTertiary,
                                   ),
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -754,15 +760,15 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                       const SizedBox(width: 8),
                       Text(
                         '+${f.addedLines}',
-                        style: const TextStyle(fontSize: 12, fontFamily: 'monospace', fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)),
+                        style: TextStyle(fontSize: 12, fontFamily: 'monospace', fontWeight: FontWeight.bold, color: AppColors.diffAddFg(isDark)),
                       ),
                       const SizedBox(width: 4),
                       Text(
                         '-${f.removedLines}',
-                        style: const TextStyle(fontSize: 12, fontFamily: 'monospace', fontWeight: FontWeight.bold, color: Color(0xFFF87171)),
+                        style: TextStyle(fontSize: 12, fontFamily: 'monospace', fontWeight: FontWeight.bold, color: AppColors.diffDelFg(isDark)),
                       ),
                       const SizedBox(width: 4),
-                      Icon(Icons.chevron_right_rounded, size: 18, color: isDark ? Colors.white30 : Colors.black26),
+                      Icon(Icons.chevron_right_rounded, size: 18, color: context.surfaces.textTertiary),
                     ],
                   ),
                 ),
@@ -847,7 +853,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                   fontSize: 11.5,
                   fontFamily: AppFonts.codeFontFamily,
             fontFamilyFallback: AppFonts.codeFallbacks,
-                  color: isDark ? Colors.white60 : Colors.black54,
+                  color: context.surfaces.textSecondary,
                 ),
                 overflow: TextOverflow.ellipsis,
               ),
@@ -855,12 +861,12 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
             const SizedBox(width: 8),
             Text(
               '+${file.addedLines}',
-              style: const TextStyle(fontSize: 12, fontFamily: 'monospace', fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)),
+              style: TextStyle(fontSize: 12, fontFamily: 'monospace', fontWeight: FontWeight.bold, color: AppColors.diffAddFg(isDark)),
             ),
             const SizedBox(width: 4),
             Text(
               '-${file.removedLines}',
-              style: const TextStyle(fontSize: 12, fontFamily: 'monospace', fontWeight: FontWeight.bold, color: Color(0xFFF87171)),
+              style: TextStyle(fontSize: 12, fontFamily: 'monospace', fontWeight: FontWeight.bold, color: AppColors.diffDelFg(isDark)),
             ),
           ],
         ),
@@ -872,7 +878,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                   ? Center(
                       child: Text(
                         context.l10n.wsReviewNoFileDetail,
-                        style: TextStyle(fontSize: 13, color: isDark ? Colors.white54 : Colors.black45),
+                        style: TextStyle(fontSize: 13, color: context.surfaces.textSecondary),
                       ),
                     )
                   : ListView.separated(
@@ -1161,7 +1167,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
             const SizedBox(height: 4),
             Text(
               context.l10n.wsReviewNoGitRepoHint,
-              style: TextStyle(fontSize: 12, color: isDark ? Colors.white38 : Colors.black45),
+              style: TextStyle(fontSize: 12, color: context.surfaces.textTertiary),
             ),
           ],
         ),
@@ -1297,7 +1303,7 @@ class _ChangeReviewSheetState extends State<ChangeReviewSheet> {
                               const SizedBox(height: 4),
                               Text(
                                 context.l10n.wsReviewGitHint,
-                                style: TextStyle(fontSize: 11.5, color: isDark ? Colors.white38 : Colors.black45),
+                                style: TextStyle(fontSize: 11.5, color: context.surfaces.textTertiary),
                               ),
                             ],
                           ),

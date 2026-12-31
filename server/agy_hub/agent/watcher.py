@@ -23,7 +23,7 @@ from agy_hub.common.schemas import (
     WsEventSessionStatus,
     WsEventStepUpsert,
 )
-from agy_hub.common.transcript import parse_transcript_line
+from agy_hub.common.transcript import parse_transcript_line, read_active_transcript_steps
 
 logger = logging.getLogger(__name__)
 
@@ -136,9 +136,9 @@ def _read_new_complete_steps(path: Path, offset: int) -> tuple[int, list[Transcr
 
 
 def _read_steps_since_with_offset(path: Path, since_step: int) -> tuple[int, list[TranscriptStep]]:
-    """Read complete JSONL lines from start of path and return (tail_offset, steps > since_step)."""
-    new_offset, all_steps = _read_new_complete_steps(path, 0)
-    return new_offset, [s for s in all_steps if s.step_index > since_step]
+    """Read active-branch JSONL steps from start of path and return (tail_offset, steps > since_step)."""
+    new_offset, active_steps = read_active_transcript_steps(path)
+    return new_offset, [s for s in active_steps if s.step_index > since_step]
 
 
 def _read_steps_since(path: Path, since_step: int) -> list[TranscriptStep]:
@@ -153,7 +153,15 @@ class SessionEventHub:
         self.provider = provider
         self.poll_interval = poll_interval
         self._sessions: dict[str, _SessionWatchState] = {}
+        self._session_locks: dict[str, asyncio.Lock] = {}
         self._ws_subscriptions: dict[WebSocket, set[str]] = {}
+
+    def _lock_for_session(self, sid: str) -> asyncio.Lock:
+        lock = self._session_locks.get(sid)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._session_locks[sid] = lock
+        return lock
 
     async def subscribe(self, ws: WebSocket, session_id: str, since_step: int | None = None) -> None:
         try:
@@ -163,60 +171,65 @@ class SessionEventHub:
             return
 
         tpath = self.provider.get_transcript_path(sid)
-        state = self._sessions.get(sid)
-        if state is None:
-            if tpath.exists():
-                initial_offset, initial_step = await asyncio.to_thread(
-                    _compute_complete_tail_offset_and_step, tpath
+        async with self._lock_for_session(sid):
+            state = self._sessions.get(sid)
+            if state is not None and (state.task is None or state.task.done()):
+                # Recover from any dead/zombie watcher task
+                self._sessions.pop(sid, None)
+                state = None
+            if state is None:
+                if tpath.exists():
+                    initial_offset, initial_step = await asyncio.to_thread(
+                        _compute_complete_tail_offset_and_step, tpath
+                    )
+                    watched_path: Path | None = tpath
+                else:
+                    initial_offset, initial_step = 0, -1
+                    watched_path = None
+                conv_path = self.provider.get_conversation_db_path(sid)
+                conv_mtime_ns, conv_size = await asyncio.to_thread(_stat_file_sig, conv_path)
+                auth_max_init = await asyncio.to_thread(self.provider.read_authoritative_max_step_index_sync, sid)
+                if auth_max_init is not None:
+                    initial_step = min(initial_step, auth_max_init)
+                init_errs = await asyncio.to_thread(self.provider.read_supplemental_error_steps_sync, sid)
+                if auth_max_init is not None:
+                    init_errs = [s for s in init_errs if s.step_index <= auth_max_init]
+                emitted_error_steps = {s.step_index for s in init_errs}
+                emitted_error_sigs = {f"{s.timestamp}|{s.content[:256]}" for s in init_errs}
+                if emitted_error_steps:
+                    initial_step = max(initial_step, max(emitted_error_steps))
+                initial_running = await self.provider.is_session_running(sid)
+                initial_approvals: list[ToolApprovalItem] = []
+                initial_approvals_sig = ""
+                initial_approval_check_at = 0.0
+                if self.provider.supports_tool_approval:
+                    try:
+                        initial_approvals = await self.provider.get_pending_approvals(sid)
+                    except Exception as exc:
+                        logger.debug("Initial approval fetch failed for %s: %s", sid, exc)
+                    initial_approvals_sig = _approvals_signature(initial_approvals)
+                    initial_approval_check_at = time.monotonic()
+                state = _SessionWatchState(
+                    session_id=sid,
+                    watched_path=watched_path,
+                    byte_offset=initial_offset,
+                    last_step_index=initial_step,
+                    last_running=initial_running,
+                    last_conv_db_mtime_ns=conv_mtime_ns,
+                    last_conv_db_size=conv_size,
+                    emitted_error_steps=emitted_error_steps,
+                    emitted_error_sigs=emitted_error_sigs,
+                    last_approvals_sig=initial_approvals_sig,
+                    last_approval_check_at=initial_approval_check_at,
                 )
-                watched_path: Path | None = tpath
+                self._sessions[sid] = state
+                state.task = asyncio.create_task(self._watch_session(sid))
+                created_new = True
             else:
-                initial_offset, initial_step = 0, -1
-                watched_path = None
-            conv_path = self.provider.get_conversation_db_path(sid)
-            conv_mtime_ns, conv_size = await asyncio.to_thread(_stat_file_sig, conv_path)
-            auth_max_init = await asyncio.to_thread(self.provider.read_authoritative_max_step_index_sync, sid)
-            if auth_max_init is not None:
-                initial_step = min(initial_step, auth_max_init)
-            init_errs = await asyncio.to_thread(self.provider.read_supplemental_error_steps_sync, sid)
-            if auth_max_init is not None:
-                init_errs = [s for s in init_errs if s.step_index <= auth_max_init]
-            emitted_error_steps = {s.step_index for s in init_errs}
-            emitted_error_sigs = {f"{s.timestamp}|{s.content}" for s in init_errs}
-            if emitted_error_steps:
-                initial_step = max(initial_step, max(emitted_error_steps))
-            initial_running = await self.provider.is_session_running(sid)
-            initial_approvals: list[ToolApprovalItem] = []
-            initial_approvals_sig = ""
-            initial_approval_check_at = 0.0
-            if self.provider.supports_tool_approval:
-                try:
-                    initial_approvals = await self.provider.get_pending_approvals(sid)
-                except Exception as exc:
-                    logger.debug("Initial approval fetch failed for %s: %s", sid, exc)
-                initial_approvals_sig = _approvals_signature(initial_approvals)
-                initial_approval_check_at = time.monotonic()
-            state = _SessionWatchState(
-                session_id=sid,
-                watched_path=watched_path,
-                byte_offset=initial_offset,
-                last_step_index=initial_step,
-                last_running=initial_running,
-                last_conv_db_mtime_ns=conv_mtime_ns,
-                last_conv_db_size=conv_size,
-                emitted_error_steps=emitted_error_steps,
-                emitted_error_sigs=emitted_error_sigs,
-                last_approvals_sig=initial_approvals_sig,
-                last_approval_check_at=initial_approval_check_at,
-            )
-            self._sessions[sid] = state
-            state.task = asyncio.create_task(self._watch_session(sid))
-            created_new = True
-        else:
-            created_new = False
+                created_new = False
 
-        state.subscribers.add(ws)
-        self._ws_subscriptions.setdefault(ws, set()).add(sid)
+            state.subscribers.add(ws)
+            self._ws_subscriptions.setdefault(ws, set()).add(sid)
 
         if since_step is not None:
             auth_max_replay = await asyncio.to_thread(self.provider.read_authoritative_max_step_index_sync, sid)
@@ -521,3 +534,8 @@ class SessionEventHub:
             raise
         except Exception as exc:
             logger.exception("Watcher error for session %s: %s", session_id, exc)
+        finally:
+            cur = self._sessions.get(session_id)
+            if cur is not None and cur.task is asyncio.current_task():
+                self._sessions.pop(session_id, None)
+                self._session_locks.pop(session_id, None)

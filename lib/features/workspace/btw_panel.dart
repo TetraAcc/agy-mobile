@@ -6,6 +6,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../core/widgets/selection_quote_area.dart';
 import '../chat/markdown_message_body.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class BtwMessageItem {
   final String role; // 'user' | 'assistant'
@@ -122,12 +123,12 @@ class _BtwPanelState extends State<BtwPanel> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final isDark = widget.isDark;
-    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final cardBg = isDark ? AppColors.darkCard : AppColors.lightCard;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final borderColor = context.surfaces.hairline;
+    final surface = context.surfaces.cardBg;
+    final cardBg = context.surfaces.elevatedBg;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
+    final textTertiary = context.surfaces.textTertiary;
     final primary = Theme.of(context).colorScheme.primary;
 
     return Column(

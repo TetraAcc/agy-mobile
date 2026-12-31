@@ -12,6 +12,7 @@ import '../../core/widgets/app_top_toast.dart';
 import '../../core/widgets/selection_quote_area.dart';
 import '../../models/models.dart';
 import 'web_embed_frame.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class FileViewerSheet extends StatefulWidget {
   final String? rootId;
@@ -94,7 +95,6 @@ class FileViewerSheet extends StatefulWidget {
     VoidCallback? onOpenExternal,
     required void Function(String path) onDownloadFallback,
   }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final hasPdfEmbed = pdfEmbedUrl != null && pdfEmbedUrl.isNotEmpty;
 
     if (!isOfficePreview && !hasPdfEmbed && (content.contains('\x00') || FileUtils.isBinaryFile(name))) {
@@ -112,7 +112,7 @@ class FileViewerSheet extends StatefulWidget {
       context: context,
       isScrollControlled: true,
       constraints: const BoxConstraints(maxWidth: 1080.0),
-      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+      backgroundColor: context.surfaces.canvasBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -304,12 +304,12 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
       }
     }
 
-    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final borderColor = context.surfaces.hairline;
+    final surfaceBg = context.surfaces.cardBg;
     final codeBg = isDark ? AppColors.darkCodeBg : AppColors.lightCodeBg;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
+    final textTertiary = context.surfaces.textTertiary;
     final pathWithLine = hlStart != null
         ? '${widget.path}  ·  L$hlStart${(hlEnd != null && hlEnd != hlStart) ? "-L$hlEnd" : ""}'
         : widget.path;
@@ -551,7 +551,7 @@ class _FileViewerSheetState extends State<FileViewerSheet> {
                                     fontFamily: AppFonts.codeFontFamily,
                       fontFamilyFallback: AppFonts.codeFallbacks,
                                     fontSize: 12.5,
-                                    backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
+                                    backgroundColor: context.surfaces.elevatedBg,
                                   ),
                                   tableHead: TextStyle(
                                     fontWeight: FontWeight.w700,

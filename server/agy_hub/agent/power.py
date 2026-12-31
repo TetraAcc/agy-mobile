@@ -123,26 +123,30 @@ class NodePowerManager:
             return "重启"
         return "关机"
 
-    async def _sample_busy_state(self) -> tuple[set[str], int, int]:
+    async def _sample_busy_state(self) -> tuple[set[str], int, int, bool]:
         running_ids: set[str] = set()
+        probe_failed = False
         try:
             tree = await self.provider.get_session_tree()
             running_ids = {str(sid) for sid in tree.running_session_ids if sid}
         except Exception as exc:
-            logger.debug("Power watcher failed reading session tree: %s", exc)
+            probe_failed = True
+            logger.warning("Power watcher failed reading session tree (treating as busy): %s", exc)
 
         queued_count = self.queue_manager.total_pending_count()
         approval_count = 0
-        if self.provider.supports_tool_approval:
+        if self.provider.supports_tool_approval and not probe_failed:
             check_ids = running_ids | self._observed_session_ids
             for sid in check_ids:
                 try:
                     items = await self.provider.get_pending_approvals(sid)
                     approval_count += len(items)
-                except Exception:
-                    continue
+                except Exception as exc:
+                    probe_failed = True
+                    logger.warning("Power watcher failed reading approvals for %s (treating as busy): %s", sid, exc)
+                    break
 
-        return running_ids, queued_count, approval_count
+        return running_ids, queued_count, approval_count, probe_failed
 
     def _build_status(self, now: float | None = None) -> NodePowerStatusResponse:
         if not self.enabled:
@@ -187,8 +191,14 @@ class NodePowerManager:
         async with self._lock:
             if self._state in ("off", "executing"):
                 return self._build_status()
-            running_ids, queued_count, approval_count = await self._sample_busy_state()
-            self._apply_observation_locked(running_ids, queued_count, approval_count, time.monotonic())
+            running_ids, queued_count, approval_count, probe_failed = await self._sample_busy_state()
+            self._apply_observation_locked(
+                running_ids,
+                queued_count,
+                approval_count,
+                time.monotonic(),
+                probe_failed=probe_failed,
+            )
             return self._build_status()
 
     def _apply_observation_locked(
@@ -197,8 +207,20 @@ class NodePowerManager:
         queued_count: int,
         approval_count: int,
         now: float,
+        *,
+        probe_failed: bool = False,
     ) -> bool:
         """Advance state machine for an observation; returns True if power action should fire now."""
+        if probe_failed:
+            # Fail-safe: never advance idle/settling/countdown when status probing fails.
+            label = self._action_label(self._action)
+            if self._state in ("settling", "countdown"):
+                self._state = "armed"
+                self._idle_since = 0.0
+                self._trigger_at = 0.0
+            self._message = f"节点状态探测异常，已暂停{label}倒计时等待恢复"
+            return False
+
         self._observed_session_ids.update(running_ids)
         self._running_count = len(running_ids)
         self._queued_count = queued_count
@@ -296,13 +318,13 @@ class NodePowerManager:
             self._trigger_at = 0.0
             self._observed_session_ids.clear()
 
-            running_ids, queued_count, approval_count = await self._sample_busy_state()
+            running_ids, queued_count, approval_count, probe_failed = await self._sample_busy_state()
             self._observed_session_ids.update(running_ids)
             self._running_count = len(running_ids)
             self._queued_count = queued_count
             self._approval_count = approval_count
 
-            is_busy = bool(running_ids) or queued_count > 0 or approval_count > 0
+            is_busy = probe_failed or bool(running_ids) or queued_count > 0 or approval_count > 0
             label = self._action_label(action)
             if is_busy:
                 self._state = "armed"
@@ -398,12 +420,13 @@ class NodePowerManager:
                 async with self._lock:
                     if self._state in ("off", "executing"):
                         return
-                    running_ids, queued_count, approval_count = await self._sample_busy_state()
+                    running_ids, queued_count, approval_count, probe_failed = await self._sample_busy_state()
                     should_execute = self._apply_observation_locked(
                         running_ids,
                         queued_count,
                         approval_count,
                         time.monotonic(),
+                        probe_failed=probe_failed,
                     )
                     action_to_run = self._action
 

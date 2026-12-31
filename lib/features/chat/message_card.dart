@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/config/app_runtime_config.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
+import '../../core/theme/motion_tokens.dart';
+import '../../core/theme/surface_tokens.dart';
 import '../../core/utils/duration_utils.dart';
 import '../../core/utils/file_utils.dart';
 import '../../core/utils/search_highlight_utils.dart';
@@ -51,6 +54,8 @@ class MessageCard extends StatelessWidget {
   final bool canProceedFeedback;
   final Future<bool> Function(PluginCardInfo info)? onRemotePluginSignIn;
   final QuoteDraftCallback? onAddQuote;
+  final bool supportsToolApproval;
+  final VoidCallback? onRetryInTurbo;
 
   const MessageCard({
     super.key,
@@ -84,7 +89,38 @@ class MessageCard extends StatelessWidget {
     this.canProceedFeedback = false,
     this.onRemotePluginSignIn,
     this.onAddQuote,
+    this.supportsToolApproval = true,
+    this.onRetryInTurbo,
   });
+
+  static bool isPermissionDeniedErrorText(String text) {
+    final lower = text.toLowerCase();
+    return lower.contains('permission check failed') ||
+        lower.contains('user denied permission') ||
+        lower.contains('denied permission to run command');
+  }
+
+  static String? extractDeniedCommandFromError(String text) {
+    final runIdx = text.toLowerCase().indexOf('user denied permission to run command:');
+    if (runIdx >= 0) {
+      var tail = text.substring(runIdx + 'user denied permission to run command:'.length).trim();
+      final stopIdx = tail.indexOf('Do not attempt to circumvent');
+      if (stopIdx >= 0) {
+        tail = tail.substring(0, stopIdx).trim();
+      }
+      if (tail.isNotEmpty) return tail;
+    }
+    final match = RegExp(
+      r'permission check failed for (?:unsandboxed )?"(.+?)"\s*:',
+      dotAll: true,
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (match != null) {
+      final raw = (match.group(1) ?? '').replaceAll(r'\"', '"').trim();
+      if (raw.isNotEmpty) return raw;
+    }
+    return null;
+  }
 
   List<AskQuestionItem> get _askQuestions {
     final items = <AskQuestionItem>[];
@@ -222,20 +258,58 @@ class MessageCard extends StatelessWidget {
       var displayContent = msg.content.replaceAll(RegExp(r'\[用户上传图片:\s*.*?\]\n?'), '').trim();
       displayContent = displayContent.replaceAll(RegExp(r'\[用户上传文件:\s*.*?\]\n?'), '').trim();
 
+      final tokens = context.surfaces;
       final userTextStyle = TextStyle(
-        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-        fontSize: 14.5,
-        height: 1.62,
+        color: tokens.userBubbleText,
+        fontSize: tokens.bodyFontSize,
+        fontWeight: FontWeight.w400,
+        height: tokens.bodyLineHeight,
       );
 
       final timeLabel = formatMessageTimestamp(msg.timestamp);
-      final mutedColor =
-          isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+      final mutedColor = tokens.textTertiary;
+
+      final userBodyContent = Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (displayContent.isNotEmpty)
+            searchQuery.trim().isNotEmpty
+                ? Text.rich(
+                    buildHighlightedTextSpan(
+                      text: displayContent,
+                      query: searchQuery,
+                      baseStyle: userTextStyle,
+                      isDark: isDark,
+                      isFocused: isFocusedSearchMatch,
+                    ),
+                  )
+                : Text(
+                    displayContent,
+                    style: userTextStyle,
+                  ),
+          for (final imgPath in imgPaths) _buildUserImagePreview(context, imgPath),
+          if (externalMedia.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(
+                top: (displayContent.isNotEmpty || imgPaths.isNotEmpty) ? 8 : 0,
+              ),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                alignment: WrapAlignment.end,
+                children: [
+                  for (final item in externalMedia) _buildUserMediaChip(context, item),
+                ],
+              ),
+            ),
+        ],
+      );
 
       return Align(
         alignment: Alignment.centerRight,
         child: Padding(
-          padding: const EdgeInsets.only(bottom: 22, left: 64),
+          padding: EdgeInsets.only(bottom: tokens.threadGap + 4, left: 64),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
@@ -252,76 +326,42 @@ class MessageCard extends StatelessWidget {
                     isUserBubble: true,
                   ),
                   child: AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                decoration: BoxDecoration(
-                  color: isDark ? AppColors.darkUserBubble : AppColors.lightUserBubble,
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(16),
-                    topRight: Radius.circular(16),
-                    bottomLeft: Radius.circular(16),
-                    bottomRight: Radius.circular(4),
-                  ),
-                  border: isFocusedSearchMatch
-                      ? Border.all(
-                          color: SearchHighlightColors.cardBorder(isDark: isDark),
-                          width: 1.6,
-                        )
-                      : (isJumpHighlighted
+                    key: const ValueKey('user_message_bubble'),
+                    duration: MotionTokens.medium,
+                    curve: MotionTokens.curveStandard,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: tokens.isEditorial ? 17 : 14,
+                      vertical: tokens.isEditorial ? 12 : 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.userBubble,
+                      borderRadius: tokens.bubbleRadius,
+                      border: isFocusedSearchMatch
                           ? Border.all(
-                              color: Theme.of(context).colorScheme.primary,
+                              color: SearchHighlightColors.cardBorder(isDark: isDark),
                               width: 1.6,
                             )
-                          : null),
-                  boxShadow: isJumpHighlighted
-                      ? [
-                          BoxShadow(
-                            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.28),
-                            blurRadius: 16,
-                            spreadRadius: 1,
-                          ),
-                        ]
-                      : null,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (displayContent.isNotEmpty)
-                      searchQuery.trim().isNotEmpty
-                          ? Text.rich(
-                              buildHighlightedTextSpan(
-                                text: displayContent,
-                                query: searchQuery,
-                                baseStyle: userTextStyle,
-                                isDark: isDark,
-                                isFocused: isFocusedSearchMatch,
+                          : (isJumpHighlighted
+                              ? Border.all(
+                                  color: Theme.of(context).colorScheme.primary,
+                                  width: 1.6,
+                                )
+                              : (tokens.showStructuralBorders
+                                  ? Border.all(color: tokens.structuralBorder, width: 1.0)
+                                  : null)),
+                      boxShadow: isJumpHighlighted
+                          ? [
+                              BoxShadow(
+                                color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.28),
+                                blurRadius: 16,
+                                spreadRadius: 1,
                               ),
-                            )
-                          : Text(
-                              displayContent,
-                              style: userTextStyle,
-                            ),
-                    for (final imgPath in imgPaths) _buildUserImagePreview(context, imgPath),
-                    if (externalMedia.isNotEmpty)
-                      Padding(
-                        padding: EdgeInsets.only(
-                          top: (displayContent.isNotEmpty || imgPaths.isNotEmpty) ? 8 : 0,
-                        ),
-                        child: Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          alignment: WrapAlignment.end,
-                          children: [
-                            for (final item in externalMedia)
-                              _buildUserMediaChip(context, item),
-                          ],
-                        ),
-                      ),
-                  ],
+                            ]
+                          : tokens.cardShadows,
+                    ),
+                    child: userBodyContent,
+                  ),
                 ),
-              ),
-              ),
               ),
               if (timeLabel.isNotEmpty || onRewindHere != null)
                 Padding(
@@ -343,10 +383,9 @@ class MessageCard extends StatelessWidget {
                         Text(
                           timeLabel,
                           key: const ValueKey('user_msg_timestamp'),
-                          style: TextStyle(
-                            fontSize: 11,
+                          style: tokens.metaStyle(
+                            fontSize: tokens.useMonoMeta ? 11.0 : 12.0,
                             color: mutedColor,
-                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
                     ],
@@ -503,11 +542,13 @@ class MessageCard extends StatelessWidget {
                 final timeLabel = formatMessageTimestamp(msg.timestamp);
                 final cleanModel = modelLabel.trim();
                 final mutedColor =
-                    isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+                    context.surfaces.textTertiary;
                 final hasLeftMeta =
                     durationLabel.isNotEmpty || timeLabel.isNotEmpty || cleanModel.isNotEmpty;
 
                 Widget buildMetaContent() {
+                  final tokens = context.surfaces;
+                  final metaTextStyle = tokens.metaStyle(color: mutedColor);
                   final parts = <Widget>[];
                   if (durationLabel.isNotEmpty) {
                     parts.addAll([
@@ -515,11 +556,7 @@ class MessageCard extends StatelessWidget {
                       const SizedBox(width: 4),
                       Text(
                         context.l10n.chatMsgDuration(durationLabel),
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: mutedColor,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
+                        style: metaTextStyle,
                       ),
                     ]);
                   }
@@ -528,7 +565,7 @@ class MessageCard extends StatelessWidget {
                       parts.add(
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 6),
-                          child: Text('·', style: TextStyle(fontSize: 11.5, color: mutedColor)),
+                          child: Text('·', style: metaTextStyle),
                         ),
                       );
                     }
@@ -539,11 +576,7 @@ class MessageCard extends StatelessWidget {
                           key: const ValueKey('assistant_msg_timestamp'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: mutedColor,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
+                          style: metaTextStyle,
                         ),
                       ),
                     );
@@ -598,7 +631,7 @@ class MessageCard extends StatelessWidget {
                             _miniActionButton(
                               key: const ValueKey('assistant_fork_btn'),
                               icon: Icons.call_split_rounded,
-                              label: 'Fork',
+                              label: context.l10n.chatMsgForkShort,
                               color: mutedColor,
                               onTap: onForkHere!,
                             ),
@@ -702,7 +735,7 @@ class MessageCard extends StatelessWidget {
         : (item.isAudio
             ? Icons.audiotrack_outlined
             : (item.isVideo ? Icons.videocam_outlined : Icons.attach_file_rounded));
-    final fg = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final fg = context.surfaces.textSecondary;
     final bg = isDark
         ? Colors.white.withValues(alpha: 0.08)
         : Colors.black.withValues(alpha: 0.06);
@@ -828,12 +861,26 @@ class MessageCard extends StatelessWidget {
     );
   }
 
+  static const Set<String> _passiveInspectionTools = <String>{
+    'read_file',
+    'list_dir',
+    'find_by_name',
+    'grep_search',
+    'view_file',
+    'view_file_outline',
+    'view_code_item',
+    'update_focus',
+    'update_steps',
+    'list_resources',
+    'read_resource',
+  };
+
   Widget _buildCompactToolCallsBar(BuildContext context, int stepIndex, List<ToolCallItem> toolCalls) {
     final primary = Theme.of(context).colorScheme.primary;
-    final lineBorder = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final lineBorder = context.surfaces.hairline;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
+    final textTertiary = context.surfaces.textTertiary;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -853,6 +900,7 @@ class MessageCard extends StatelessWidget {
           final icon = presentation.icon;
           final editTargetPath = presentation.editTargetPath;
           final isPluginOrMcp = presentation.isPluginOrMcp;
+          final isPassive = _passiveInspectionTools.contains(name.toLowerCase()) && !isPluginOrMcp;
 
           final canOpenDiff = editTargetPath != null && onOpenEditDiff != null;
           final canOpenDetail = !canOpenDiff && onOpenToolDetail != null;
@@ -864,87 +912,43 @@ class MessageCard extends StatelessWidget {
                   label.toLowerCase().contains(trimmedQuery) ||
                   args.values.any((v) => v.toString().toLowerCase().contains(trimmedQuery)));
 
+          final tokens = context.surfaces;
           final rowTextStyle = TextStyle(
-            fontSize: 12.5,
-            fontFamily: AppFonts.codeFontFamily,
-            fontFamilyFallback: AppFonts.codeFallbacks,
-            color: isInteractive ? textPrimary : textSecondary,
+            fontSize: isPassive
+                ? (tokens.toolRowUseMono ? 11.5 : 12.5)
+                : (tokens.toolRowUseMono ? 12.0 : 13.0),
+            fontWeight: isPassive ? FontWeight.w400 : FontWeight.w500,
+            fontFamily: tokens.toolRowUseMono ? AppFonts.codeFontFamily : null,
+            fontFamilyFallback: tokens.toolRowUseMono ? AppFonts.codeFallbacks : null,
+            color: (isInteractive && !isPassive) ? textPrimary : textSecondary,
           );
 
-          final rowContent = Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-            decoration: toolMatchesSearch
-                ? BoxDecoration(
-                    color: SearchHighlightColors.cardTint(isDark: isDark),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: SearchHighlightColors.cardBorder(isDark: isDark)),
-                  )
-                : null,
-            child: Row(
-              children: [
-                Icon(
-                  icon,
-                  size: 13,
-                  color: highlightAccent
-                      ? primary
-                      : (canOpenDetail ? textSecondary : textTertiary),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: toolMatchesSearch
-                      ? Text.rich(
-                          buildHighlightedTextSpan(
-                            text: label,
-                            query: searchQuery,
-                            baseStyle: rowTextStyle,
-                            isDark: isDark,
-                            isFocused: isFocusedSearchMatch,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        )
-                      : Text(
-                          label,
-                          style: rowTextStyle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                ),
-                if (canOpenDiff) ...[
-                  const SizedBox(width: 8),
-                  Icon(Icons.difference_outlined, size: 13, color: primary),
-                ] else if (canOpenDetail) ...[
-                  const SizedBox(width: 8),
-                  Icon(Icons.open_in_new_rounded, size: 12, color: textTertiary),
-                ],
-              ],
-            ),
-          );
-
-          if (!isInteractive) {
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 1),
-              child: rowContent,
-            );
-          }
-
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 1),
-            child: Material(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () {
-                  if (canOpenDiff) {
-                    onOpenEditDiff!(editTargetPath, stepIndex);
-                  } else if (canOpenDetail) {
-                    onOpenToolDetail!(stepIndex, tool);
+          return _ToolCallRow(
+            icon: icon,
+            iconColor: highlightAccent
+                ? primary
+                : (isPassive ? textTertiary : textSecondary),
+            label: label,
+            textStyle: rowTextStyle,
+            isPassive: isPassive,
+            isInteractive: isInteractive,
+            canOpenDiff: canOpenDiff,
+            canOpenDetail: canOpenDetail,
+            accentColor: primary,
+            trailingColor: textTertiary,
+            matchesSearch: toolMatchesSearch,
+            searchQuery: searchQuery,
+            isDark: isDark,
+            isFocusedSearchMatch: isFocusedSearchMatch,
+            onTap: isInteractive
+                ? () {
+                    if (canOpenDiff) {
+                      onOpenEditDiff!(editTargetPath, stepIndex);
+                    } else if (canOpenDetail) {
+                      onOpenToolDetail!(stepIndex, tool);
+                    }
                   }
-                },
-                child: rowContent,
-              ),
-            ),
+                : null,
           );
         }).toList(),
       ),
@@ -954,6 +958,21 @@ class MessageCard extends StatelessWidget {
   (String, IconData) _resolveErrorPresentation(BuildContext context, String text) {
     final l10n = context.l10n;
     final lower = text.toLowerCase();
+    if (isPermissionDeniedErrorText(text)) {
+      final lang = Localizations.localeOf(context).languageCode;
+      final title = !supportsToolApproval
+          ? switch (lang) {
+              'zh' => '沙箱外命令已被自动拒绝',
+              'ja' => 'サンドボックス外コマンドが自動拒否されました',
+              _ => 'Unsandboxed command auto-denied',
+            }
+          : switch (lang) {
+              'zh' => '命令执行权限被拒绝',
+              'ja' => 'コマンド実行権限が拒否されました',
+              _ => 'Command permission denied',
+            };
+      return (title, Icons.gpp_maybe_outlined);
+    }
     if (lower.contains('429') ||
         lower.contains('resource_exhausted') ||
         lower.contains('quota') ||
@@ -973,22 +992,36 @@ class MessageCard extends StatelessWidget {
 
   Widget _buildErrorCard(BuildContext context) {
     final errorText = msg.content.trim();
+    final isPermissionDenied = isPermissionDeniedErrorText(errorText);
+    final deniedCommand = isPermissionDenied ? extractDeniedCommandFromError(errorText) : null;
     final (title, icon) = _resolveErrorPresentation(context, errorText);
-    final bgColor = isDark ? const Color(0xFF2B181A) : const Color(0xFFFEF2F2);
-    final borderColor = isDark ? const Color(0xFF6E2930) : const Color(0xFFFECACA);
-    final accentColor = isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C);
-    final bodyColor = isDark ? const Color(0xFFFEE2E2) : const Color(0xFF7F1D1D);
-    final mutedColor = isDark ? const Color(0xFFFCA5A5).withValues(alpha: 0.72) : const Color(0xFF991B1B);
+    final lang = Localizations.localeOf(context).languageCode;
+    final bgColor = isPermissionDenied
+        ? (isDark ? const Color(0xFF2A2215) : const Color(0xFFFFFBEB))
+        : (isDark ? const Color(0xFF2B181A) : const Color(0xFFFEF2F2));
+    final borderColor = isPermissionDenied
+        ? (isDark ? const Color(0xFF6B5322) : const Color(0xFFFDE68A))
+        : (isDark ? const Color(0xFF6E2930) : const Color(0xFFFECACA));
+    final accentColor = isPermissionDenied
+        ? AppColors.statusAmber(isDark)
+        : (isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C));
+    final bodyColor = isPermissionDenied
+        ? (isDark ? const Color(0xFFFEF3C7) : const Color(0xFF78350F))
+        : (isDark ? const Color(0xFFFEE2E2) : const Color(0xFF7F1D1D));
+    final mutedColor = isPermissionDenied
+        ? accentColor.withValues(alpha: isDark ? 0.78 : 0.85)
+        : (isDark ? const Color(0xFFFCA5A5).withValues(alpha: 0.72) : const Color(0xFF991B1B));
     final durationLabel = turnDuration != null ? formatTaskDuration(turnDuration!) : '';
     final timeLabel = formatMessageTimestamp(msg.timestamp);
     final cleanModel = modelLabel.trim();
 
+    final tokens = context.surfaces;
     return Container(
       margin: const EdgeInsets.only(bottom: 18),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(tokens.radiusMd),
         border: Border.all(
           color: isFocusedSearchMatch ? SearchHighlightColors.cardBorder(isDark: isDark) : borderColor,
           width: isFocusedSearchMatch ? 1.6 : 1.0,
@@ -1049,46 +1082,120 @@ class MessageCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          searchQuery.trim().isNotEmpty
-              ? Text.rich(
-                  buildHighlightedTextSpan(
-                    text: errorText,
-                    query: searchQuery,
-                    baseStyle: TextStyle(
+          if (isPermissionDenied && !supportsToolApproval) ...[
+            Text(
+              switch (lang) {
+                'zh' => '当前节点在 Auto 模式下无交互审批，沙箱外命令已被直接拦截。',
+                'ja' => '現在のノードは Auto モードで対話承認に非対応のため、サンドボックス外コマンドが拒否されました。',
+                _ => 'This node has no interactive approval in Auto mode; unsandboxed commands are auto-denied.',
+              },
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.45,
+                color: bodyColor,
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          if (deniedCommand != null && deniedCommand.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: context.surfaces.codeBg.withValues(alpha: isDark ? 0.72 : 0.92),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: borderColor.withValues(alpha: 0.75)),
+              ),
+              child: SelectableText(
+                deniedCommand,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.45,
+                  fontFamily: AppFonts.codeFontFamily,
+                  fontFamilyFallback: AppFonts.codeFallbacks,
+                  color: context.surfaces.textPrimary,
+                ),
+              ),
+            )
+          else
+            searchQuery.trim().isNotEmpty
+                ? Text.rich(
+                    buildHighlightedTextSpan(
+                      text: errorText,
+                      query: searchQuery,
+                      baseStyle: TextStyle(
+                        fontSize: 13,
+                        height: 1.48,
+                        color: bodyColor,
+                      ),
+                      isDark: isDark,
+                      isFocused: isFocusedSearchMatch,
+                    ),
+                  )
+                : Text(
+                    errorText,
+                    style: TextStyle(
                       fontSize: 13,
                       height: 1.48,
                       color: bodyColor,
                     ),
-                    isDark: isDark,
-                    isFocused: isFocusedSearchMatch,
                   ),
-                )
-              : Text(
-                  errorText,
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 1.48,
-                    color: bodyColor,
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 6,
+              children: [
+              if (isPermissionDenied && !supportsToolApproval && onRetryInTurbo != null)
+                Material(
+                  color: accentColor.withValues(alpha: isDark ? 0.18 : 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: onRetryInTurbo,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: accentColor.withValues(alpha: 0.45)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.bolt_rounded, size: 14, color: accentColor),
+                          const SizedBox(width: 4),
+                          Text(
+                            switch (lang) {
+                              'zh' => '切 Turbo 并继续执行',
+                              'ja' => 'Turbo に切り替えて続行',
+                              _ => 'Switch to Turbo & continue',
+                            },
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: accentColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
               if (onSwitchModel != null &&
                   (errorText.toLowerCase().contains('429') ||
                       errorText.toLowerCase().contains('quota') ||
                       errorText.toLowerCase().contains('resource_exhausted') ||
                       errorText.toLowerCase().contains('503') ||
-                      errorText.contains('额度'))) ...[
+                      errorText.contains('额度')))
                 _miniActionButton(
                   icon: Icons.swap_horiz_rounded,
                   label: context.l10n.chatModelSwitchLabel,
                   color: accentColor,
                   onTap: onSwitchModel!,
                 ),
-                const SizedBox(width: 10),
-              ],
               _miniActionButton(
                 icon: Icons.copy_rounded,
                 label: context.l10n.chatMsgCopyError,
@@ -1096,6 +1203,7 @@ class MessageCard extends StatelessWidget {
                 onTap: () => _copyMessage(context, errorText),
               ),
             ],
+            ),
           ),
         ],
       ),
@@ -1105,66 +1213,19 @@ class MessageCard extends StatelessWidget {
   Widget _buildThinkingFold(BuildContext context, String thinkingText) {
     final preview = thinkingText.trim().split('\n').first;
     final cleanPreview = TextUtils.truncateSafe(preview, 36, ellipsis: '...');
-    final muted = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final trimmedQuery = searchQuery.trim();
     final thinkingMatches = trimmedQuery.isNotEmpty &&
         thinkingText.toLowerCase().contains(trimmedQuery.toLowerCase());
-    final thinkingStyle = TextStyle(
-      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-      fontSize: 12.5,
-      height: 1.5,
-    );
-
-    return Material(
-      color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(
-          color: thinkingMatches
-              ? SearchHighlightColors.cardBorder(isDark: isDark)
-              : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          key: ValueKey('think_${msg.messageKey}_$thinkingMatches'),
-          initiallyExpanded: thinkingMatches,
-          expansionAnimationStyle: const AnimationStyle(
-            duration: Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
-          ),
-          tilePadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
-          childrenPadding: const EdgeInsets.only(left: 10, right: 10, bottom: 10),
-          leading: Icon(Icons.auto_awesome_outlined, color: muted, size: 16),
-          title: Text(
-            thinkingMatches ? context.l10n.chatMsgThinkingSearchHit(cleanPreview) : context.l10n.chatMsgThinkingPreview(cleanPreview),
-            style: TextStyle(
-              color: thinkingMatches ? SearchHighlightColors.cardBorder(isDark: isDark) : muted,
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-            ),
-            overflow: TextOverflow.ellipsis,
-          ),
-          children: [
-            thinkingMatches
-                ? Text.rich(
-                    buildHighlightedTextSpan(
-                      text: thinkingText,
-                      query: trimmedQuery,
-                      baseStyle: thinkingStyle,
-                      isDark: isDark,
-                      isFocused: isFocusedSearchMatch,
-                    ),
-                  )
-                : Text(
-                    thinkingText,
-                    style: thinkingStyle,
-                  ),
-          ],
-        ),
-      ),
+    return _CompactThinkingFold(
+      key: ValueKey('think_${msg.messageKey}_$thinkingMatches'),
+      label: thinkingMatches
+          ? context.l10n.chatMsgThinkingSearchHit(cleanPreview)
+          : context.l10n.chatMsgThinkingPreview(cleanPreview),
+      thinkingText: thinkingText,
+      searchQuery: trimmedQuery,
+      thinkingMatches: thinkingMatches,
+      isDark: isDark,
+      isFocusedSearchMatch: isFocusedSearchMatch,
     );
   }
 
@@ -1179,10 +1240,11 @@ class MessageCard extends StatelessWidget {
             FileUtils.isOfficePreviewableFile(cleanPath) ||
             FileUtils.isHtmlFile(cleanPath));
     final primary = Theme.of(context).colorScheme.primary;
-    final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final tokens = context.surfaces;
+    final surfaceBg = tokens.cardBg;
+    final border = tokens.hairline;
+    final textPrimary = tokens.textPrimary;
+    final textSecondary = tokens.textSecondary;
 
     return Tooltip(
       message: cleanPath,
@@ -1361,6 +1423,7 @@ class _AskQuestionCardState extends State<_AskQuestionCard> {
   @override
   Widget build(BuildContext context) {
     final isDark = widget.isDark;
+    final tokens = context.surfaces;
     final primary = Theme.of(context).colorScheme.primary;
     final hasAnySelection = _selected.values.any((s) => s.isNotEmpty) || _noteCtrl.text.trim().isNotEmpty;
 
@@ -1368,9 +1431,9 @@ class _AskQuestionCardState extends State<_AskQuestionCard> {
       margin: const EdgeInsets.only(top: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: primary.withValues(alpha: 0.4)),
+        color: tokens.cardBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: primary.withValues(alpha: 0.35), width: 0.9),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1384,14 +1447,14 @@ class _AskQuestionCardState extends State<_AskQuestionCard> {
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.bold,
-                  color: isDark ? Colors.white : Colors.black87,
+                  color: tokens.textPrimary,
                 ),
               ),
               const Spacer(),
               if (_submitted)
                 Text(
                   context.l10n.chatMsgSentBadge,
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.greenAccent.shade400),
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: primary),
                 ),
             ],
           ),
@@ -1417,13 +1480,13 @@ class _AskQuestionCardState extends State<_AskQuestionCard> {
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                     decoration: BoxDecoration(
                       color: (_selected[i]?.contains(opt) ?? false)
-                          ? primary.withValues(alpha: 0.16)
-                          : (isDark ? const Color(0xFF161F30) : Colors.white),
+                          ? primary.withValues(alpha: 0.14)
+                          : tokens.elevatedBg,
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
                         color: (_selected[i]?.contains(opt) ?? false)
                             ? primary
-                            : (isDark ? Colors.white12 : Colors.black12),
+                            : tokens.hairline,
                       ),
                     ),
                     child: Row(
@@ -1468,7 +1531,7 @@ class _AskQuestionCardState extends State<_AskQuestionCard> {
                 hintText: context.l10n.chatMsgOptionsExtraHint,
                 hintStyle: TextStyle(fontSize: 11.5, color: isDark ? Colors.white30 : Colors.black26),
                 filled: true,
-                fillColor: isDark ? const Color(0xFF161F30) : Colors.white,
+                fillColor: tokens.elevatedBg,
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
               ),
             ),
@@ -1509,6 +1572,7 @@ class TurnProcessFoldCard extends StatefulWidget {
   final bool isDark;
   final bool isRunning;
   final bool highlightMatch;
+  final bool? enableAnimations;
   final VoidCallback onToggle;
   final List<Widget> children;
 
@@ -1521,6 +1585,7 @@ class TurnProcessFoldCard extends StatefulWidget {
     required this.isDark,
     this.isRunning = false,
     this.highlightMatch = false,
+    this.enableAnimations,
     required this.onToggle,
     required this.children,
   });
@@ -1532,10 +1597,7 @@ class TurnProcessFoldCard extends StatefulWidget {
 class _TurnProcessFoldCardState extends State<TurnProcessFoldCard>
     with SingleTickerProviderStateMixin {
   late final AnimationController _shimmerCtrl;
-
-  bool get _isWidgetTest => WidgetsBinding.instance.runtimeType
-      .toString()
-      .contains('TestWidgetsFlutterBinding');
+  bool _allowAnimations = false;
 
   @override
   void initState() {
@@ -1544,19 +1606,32 @@ class _TurnProcessFoldCardState extends State<TurnProcessFoldCard>
       vsync: this,
       duration: const Duration(milliseconds: 1800),
     );
-    _syncShimmer();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextAllow =
+        (widget.enableAnimations ?? AppRuntimeConfig.of(context).enableAmbientAnimations) &&
+            !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    if (nextAllow != _allowAnimations) {
+      _allowAnimations = nextAllow;
+      _syncShimmer();
+    }
   }
 
   @override
   void didUpdateWidget(covariant TurnProcessFoldCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.isRunning != widget.isRunning) {
+    if (oldWidget.isRunning != widget.isRunning ||
+        oldWidget.enableAnimations != widget.enableAnimations) {
       _syncShimmer();
     }
   }
 
   void _syncShimmer() {
-    if (widget.isRunning && !_isWidgetTest) {
+    final allow = _allowAnimations && (widget.enableAnimations ?? true);
+    if (widget.isRunning && allow) {
       if (!_shimmerCtrl.isAnimating) {
         _shimmerCtrl.repeat();
       }
@@ -1577,12 +1652,13 @@ class _TurnProcessFoldCardState extends State<TurnProcessFoldCard>
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final surface = widget.isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final tokens = context.surfaces;
+    final surface = tokens.cardBg;
     final borderColor = widget.highlightMatch
         ? SearchHighlightColors.cardBorder(isDark: widget.isDark)
-        : (widget.isDark ? AppColors.darkBorder : AppColors.lightBorder);
-    final textPrimary = widget.isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textTertiary = widget.isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+        : tokens.hairline;
+    final textPrimary = tokens.textPrimary;
+    final textTertiary = tokens.textTertiary;
 
     final titleParts = <String>[
       context.l10n.chatMsgExecutionProcess,
@@ -1592,6 +1668,121 @@ class _TurnProcessFoldCardState extends State<TurnProcessFoldCard>
       titleParts.add(context.l10n.chatMsgToolsCount(widget.toolCount));
     }
     final titleText = titleParts.join(' · ');
+
+    if (tokens.useBorderlessProcessSummary) {
+      final inlineHeader = Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+        child: Row(
+          children: [
+            AnimatedRotation(
+              turns: widget.isExpanded ? 0.25 : 0.0,
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              child: Icon(
+                Icons.chevron_right_rounded,
+                size: 16,
+                color: widget.isRunning ? primary : textTertiary,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              titleText,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: widget.highlightMatch
+                    ? SearchHighlightColors.cardBorder(isDark: widget.isDark)
+                    : (widget.isRunning ? textPrimary : tokens.textSecondary),
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            if (widget.previewText.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  widget.previewText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: textTertiary,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                key: const ValueKey('turn_process_fold_toggle'),
+                mouseCursor: SystemMouseCursors.click,
+                hoverColor: tokens.hoverBg,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  widget.onToggle();
+                },
+                child: widget.isRunning
+                    ? AnimatedBuilder(
+                        animation: _shimmerCtrl,
+                        builder: (_, child) {
+                          final shift = -1.6 + _shimmerCtrl.value * 3.2;
+                          final glintColor = widget.isDark
+                              ? Colors.white.withValues(alpha: 0.05)
+                              : primary.withValues(alpha: 0.06);
+                          return DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment(shift - 0.6, 0),
+                                end: Alignment(shift + 0.6, 0),
+                                colors: [
+                                  Colors.transparent,
+                                  glintColor,
+                                  Colors.transparent,
+                                ],
+                              ),
+                            ),
+                            child: child,
+                          );
+                        },
+                        child: inlineHeader,
+                      )
+                    : inlineHeader,
+              ),
+            ),
+            AnimatedSize(
+              duration: MotionTokens.medium,
+              curve: MotionTokens.curveStandard,
+              alignment: Alignment.topCenter,
+              child: widget.isExpanded
+                  ? Container(
+                      margin: const EdgeInsets.only(left: 11, top: 4),
+                      padding: const EdgeInsets.fromLTRB(12, 6, 0, 2),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          left: BorderSide(color: tokens.hairlineStrong, width: 1.5),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: widget.children,
+                      ),
+                    )
+                  : const SizedBox(width: double.infinity),
+            ),
+          ],
+        ),
+      );
+    }
 
     final headerBody = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -1686,8 +1877,8 @@ class _TurnProcessFoldCardState extends State<TurnProcessFoldCard>
                   : headerBody,
             ),
             AnimatedSize(
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOutCubic,
+              duration: MotionTokens.medium,
+              curve: MotionTokens.curveStandard,
               alignment: Alignment.topCenter,
               child: widget.isExpanded
                   ? Container(
@@ -1733,10 +1924,11 @@ class _PlanConfirmCardState extends State<_PlanConfirmCard> {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final borderColor = widget.isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final cardBg = widget.isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final textPrimary = widget.isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = widget.isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final tokens = context.surfaces;
+    final borderColor = tokens.hairline;
+    final cardBg = tokens.cardBg;
+    final textPrimary = tokens.textPrimary;
+    final textSecondary = tokens.textSecondary;
 
     final rawMsg = (widget.tool.args['Message'] ?? widget.tool.args['message'] ?? '').toString().trim();
     final rawPaths = widget.tool.args['PathsToReview'] ?? widget.tool.args['paths_to_review'];
@@ -1761,7 +1953,7 @@ class _PlanConfirmCardState extends State<_PlanConfirmCard> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  'Plan Review',
+                  context.l10n.chatPlanReviewTitle,
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
@@ -1822,7 +2014,11 @@ class _PlanConfirmCardState extends State<_PlanConfirmCard> {
                         widget.onProceed!();
                       },
                 icon: Icon(_submitted ? Icons.check_rounded : Icons.play_arrow_rounded, size: 16),
-                label: Text(_submitted ? 'Proceeded' : 'Proceed'),
+                label: Text(
+                  _submitted
+                      ? context.l10n.chatPlanProceeded
+                      : context.l10n.chatPlanProceed,
+                ),
               ),
             ),
           ],
@@ -1934,16 +2130,14 @@ class _FeedbackArtifactCardState extends State<_FeedbackArtifactCard> {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final borderColor = widget.isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final cardBg = widget.isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final textPrimary = widget.isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = widget.isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final lang = Localizations.localeOf(context).languageCode;
-    final proceedLabel = switch (lang) {
-      'zh' => _submitted ? '已继续' : '继续',
-      'ja' => _submitted ? '続行済み' : '続行',
-      _ => _submitted ? 'Proceeded' : 'Proceed',
-    };
+    final tokens = context.surfaces;
+    final borderColor = tokens.hairline;
+    final cardBg = tokens.cardBg;
+    final textPrimary = tokens.textPrimary;
+    final textSecondary = tokens.textSecondary;
+    final proceedLabel = _submitted
+        ? context.l10n.chatPlanProceeded
+        : context.l10n.chatPlanProceed;
 
     return Container(
       key: const ValueKey('feedback_artifact_card'),
@@ -2010,6 +2204,258 @@ class _FeedbackArtifactCardState extends State<_FeedbackArtifactCard> {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _ToolCallRow extends StatefulWidget {
+  final IconData icon;
+  final Color iconColor;
+  final String label;
+  final TextStyle textStyle;
+  final bool isPassive;
+  final bool isInteractive;
+  final bool canOpenDiff;
+  final bool canOpenDetail;
+  final Color accentColor;
+  final Color trailingColor;
+  final bool matchesSearch;
+  final String searchQuery;
+  final bool isDark;
+  final bool isFocusedSearchMatch;
+  final VoidCallback? onTap;
+
+  const _ToolCallRow({
+    required this.icon,
+    required this.iconColor,
+    required this.label,
+    required this.textStyle,
+    required this.isPassive,
+    required this.isInteractive,
+    required this.canOpenDiff,
+    required this.canOpenDetail,
+    required this.accentColor,
+    required this.trailingColor,
+    required this.matchesSearch,
+    required this.searchQuery,
+    required this.isDark,
+    required this.isFocusedSearchMatch,
+    this.onTap,
+  });
+
+  @override
+  State<_ToolCallRow> createState() => _ToolCallRowState();
+}
+
+class _ToolCallRowState extends State<_ToolCallRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final rowContent = Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: 8,
+        vertical: widget.isPassive ? 3.5 : 5,
+      ),
+      decoration: widget.matchesSearch
+          ? BoxDecoration(
+              color: SearchHighlightColors.cardTint(isDark: widget.isDark),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: SearchHighlightColors.cardBorder(isDark: widget.isDark),
+              ),
+            )
+          : null,
+      child: Row(
+        children: [
+          Icon(
+            widget.icon,
+            size: widget.isPassive ? 12.5 : 13.5,
+            color: widget.iconColor,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: widget.matchesSearch
+                ? Text.rich(
+                    buildHighlightedTextSpan(
+                      text: widget.label,
+                      query: widget.searchQuery,
+                      baseStyle: widget.textStyle,
+                      isDark: widget.isDark,
+                      isFocused: widget.isFocusedSearchMatch,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  )
+                : Text(
+                    widget.label,
+                    style: widget.textStyle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+          ),
+          if (widget.canOpenDiff) ...[
+            const SizedBox(width: 8),
+            Icon(Icons.difference_outlined, size: 13, color: widget.accentColor),
+          ] else if (widget.canOpenDetail) ...[
+            const SizedBox(width: 8),
+            AnimatedOpacity(
+              duration: MotionTokens.fast,
+              opacity: _hovered ? 0.85 : 0.0,
+              child: Icon(
+                Icons.open_in_new_rounded,
+                size: 12,
+                color: widget.trailingColor,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    if (!widget.isInteractive) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 1),
+        child: rowContent,
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: widget.onTap,
+            child: rowContent,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactThinkingFold extends StatefulWidget {
+  final String label;
+  final String thinkingText;
+  final String searchQuery;
+  final bool thinkingMatches;
+  final bool isDark;
+  final bool isFocusedSearchMatch;
+
+  const _CompactThinkingFold({
+    super.key,
+    required this.label,
+    required this.thinkingText,
+    required this.searchQuery,
+    required this.thinkingMatches,
+    required this.isDark,
+    required this.isFocusedSearchMatch,
+  });
+
+  @override
+  State<_CompactThinkingFold> createState() => _CompactThinkingFoldState();
+}
+
+class _CompactThinkingFoldState extends State<_CompactThinkingFold> {
+  late bool _expanded = widget.thinkingMatches;
+
+  @override
+  void didUpdateWidget(covariant _CompactThinkingFold oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.thinkingMatches && !oldWidget.thinkingMatches) {
+      _expanded = true;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.surfaces;
+    final muted = tokens.textTertiary;
+    final bodyStyle = TextStyle(
+      color: tokens.textSecondary,
+      fontSize: 12,
+      height: 1.5,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Row(
+              children: [
+                AnimatedRotation(
+                  turns: _expanded ? 0.25 : 0.0,
+                  duration: MotionTokens.fast,
+                  curve: MotionTokens.curveQuick,
+                  child: Icon(
+                    Icons.chevron_right_rounded,
+                    size: 14,
+                    color: muted,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(Icons.auto_awesome_outlined, size: 12.5, color: muted),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: widget.thinkingMatches
+                          ? SearchHighlightColors.cardBorder(isDark: widget.isDark)
+                          : muted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        AnimatedSize(
+          duration: MotionTokens.medium,
+          curve: MotionTokens.curveStandard,
+          alignment: Alignment.topCenter,
+          child: _expanded
+              ? Container(
+                  margin: const EdgeInsets.only(left: 10, top: 4, bottom: 4),
+                  padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      left: BorderSide(
+                        color: widget.thinkingMatches
+                            ? SearchHighlightColors.cardBorder(isDark: widget.isDark)
+                            : tokens.hairlineStrong,
+                        width: 1.5,
+                      ),
+                    ),
+                  ),
+                  child: widget.thinkingMatches
+                      ? Text.rich(
+                          buildHighlightedTextSpan(
+                            text: widget.thinkingText,
+                            query: widget.searchQuery,
+                            baseStyle: bodyStyle,
+                            isDark: widget.isDark,
+                            isFocused: widget.isFocusedSearchMatch,
+                          ),
+                        )
+                      : Text(widget.thinkingText, style: bodyStyle),
+                )
+              : const SizedBox.shrink(),
+        ),
+      ],
     );
   }
 }

@@ -105,7 +105,7 @@ class WidgetActionEvent {
 }
 
 class AndroidNativeBridge {
-  static const MethodChannel _channel = MethodChannel('com.tetra.agyremote/android_native');
+  static const MethodChannel _channel = MethodChannel('com.tetra.tetrasync/android_native');
   static final StreamController<SharedIncomingPayload> _shareController =
       StreamController<SharedIncomingPayload>.broadcast();
   static final StreamController<WidgetActionEvent> _widgetActionController =
@@ -185,6 +185,7 @@ class AndroidNativeBridge {
     String? clockFont,
     List<Map<String, dynamic>>? pinnedSessions,
     Map<String, dynamic>? summaryJson,
+    Map<String, dynamic>? themeConfig,
   }) async {
     if (!isAndroidNative) return;
     try {
@@ -192,6 +193,7 @@ class AndroidNativeBridge {
         if (clockFont != null) 'clockFont': clockFont,
         if (pinnedSessions != null) 'pinnedSessions': pinnedSessions,
         if (summaryJson != null) 'summaryJson': summaryJson,
+        if (themeConfig != null) 'themeConfig': themeConfig,
       });
     } catch (_) {}
   }

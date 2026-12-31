@@ -455,7 +455,9 @@ def build_user_interaction_payload(
         if not abs_uri:
             ctx_target, _, _, _ = _extract_step_context_fields(step)
             abs_uri = ctx_target
-        scope_proto = SCOPE_TO_PROTO.get(decision.scope, "PERMISSION_SCOPE_ONCE") if is_allow else "PERMISSION_SCOPE_ONCE"
+        allowed_scopes = {"once", "conversation", "workspace"}
+        chosen_scope = decision.scope if decision.scope in allowed_scopes else "once"
+        scope_proto = SCOPE_TO_PROTO.get(chosen_scope, "PERMISSION_SCOPE_ONCE") if is_allow else "PERMISSION_SCOPE_ONCE"
         payload["filePermission"] = {
             "allow": is_allow,
             "scope": scope_proto,

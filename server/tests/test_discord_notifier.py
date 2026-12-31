@@ -283,11 +283,11 @@ def test_ntfy_config_validation_and_normalization(tmp_path) -> None:
     cfg = _make_config(
         tmp_path,
         webhook_url="",
-        ntfy_url="https://ntfy.sh/tetrashow/ ",
+        ntfy_url="https://ntfy.sh/example-topic/ ",
         ntfy_token="  tk_secret_123  ",
         ntfy_nodes=[" windows ", "", "deck"],
     )
-    assert cfg.ntfy_url == "https://ntfy.sh/tetrashow"
+    assert cfg.ntfy_url == "https://ntfy.sh/example-topic"
     assert cfg.ntfy_token == "tk_secret_123"
     assert cfg.ntfy_nodes == ["windows", "deck"]
 
@@ -296,10 +296,10 @@ async def test_ntfy_only_poll_priorities_tags_utf8_headers_and_node_filter(tmp_p
     cfg = _make_config(
         tmp_path,
         webhook_url="",
-        ntfy_url="https://ntfy.sh/tetrashow",
+        ntfy_url="https://ntfy.sh/example-topic",
         ntfy_token="tk_private_token",
         ntfy_nodes=["windows"],
-        public_base_url="https://agy.tetraacc.me/",
+        public_base_url="https://gateway.example.com/",
         nodes={
             "windows": NodeConfig(name="Windows PC", base_url="http://127.0.0.1:9901", is_local=False),
             "deck": NodeConfig(name="Steam Deck", base_url="http://127.0.0.1:9902", is_local=True),
@@ -321,7 +321,7 @@ async def test_ntfy_only_poll_priorities_tags_utf8_headers_and_node_filter(tmp_p
     ntfy_requests: list[tuple[dict[str, str], str]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == "https://ntfy.sh/tetrashow":
+        if str(request.url) == "https://ntfy.sh/example-topic":
             hdrs = {k.lower(): v for k, v in request.headers.items()}
             ntfy_requests.append((hdrs, request.content.decode("utf-8")))
             return httpx.Response(200, json={"id": "ok"})
@@ -402,7 +402,7 @@ async def test_ntfy_only_poll_priorities_tags_utf8_headers_and_node_filter(tmp_p
 
         ask_hdr, ask_body = ntfy_requests[0]
         assert ask_hdr["authorization"] == "Bearer tk_private_token"
-        assert ask_hdr["click"] == "https://agy.tetraacc.me"
+        assert ask_hdr["click"] == "https://gateway.example.com"
         assert ask_hdr["priority"] == "4"
         assert ask_hdr["tags"] == "question"
         assert _decode_rfc2047(ask_hdr["title"]) == "[Windows PC] 需要你确认选项"
@@ -467,7 +467,7 @@ async def test_ntfy_filter_does_not_affect_discord_when_both_enabled(tmp_path) -
     cfg = _make_config(
         tmp_path,
         webhook_url="https://discord.com/api/webhooks/123/abc",
-        ntfy_url="https://ntfy.sh/tetrashow",
+        ntfy_url="https://ntfy.sh/example-topic",
         ntfy_nodes=["windows"],
         nodes={
             "windows": NodeConfig(name="Windows PC", base_url="http://127.0.0.1:9901", is_local=False),
@@ -538,7 +538,7 @@ def test_gateway_ntfy_only_status_and_admin_test_endpoint(tmp_path) -> None:
     cfg = _make_config(
         tmp_path,
         webhook_url="",
-        ntfy_url="https://ntfy.sh/tetrashow_secret_topic",
+        ntfy_url="https://ntfy.sh/example_secret_topic",
         ntfy_token="tk_hidden_token",
         ntfy_nodes=["windows"],
         nodes={
@@ -578,7 +578,7 @@ def test_gateway_ntfy_only_status_and_admin_test_endpoint(tmp_path) -> None:
         assert st_json["discord_configured"] is False
         assert st_json["ntfy_configured"] is True
         assert st_json["ntfy_nodes"] == ["windows"]
-        assert "tetrashow_secret_topic" not in st_resp.text
+        assert "example_secret_topic" not in st_resp.text
         assert "tk_hidden_token" not in st_resp.text
 
         test_resp = client.post("/api/v2/notifications/test", headers={"Authorization": f"Bearer {admin_tok}"})
@@ -586,7 +586,7 @@ def test_gateway_ntfy_only_status_and_admin_test_endpoint(tmp_path) -> None:
         assert test_resp.json()["ok"] is True
         assert len(ntfy_posted) == 1
         url, body, hdrs = ntfy_posted[0]
-        assert url == "https://ntfy.sh/tetrashow_secret_topic"
+        assert url == "https://ntfy.sh/example_secret_topic"
         assert hdrs["authorization"] == "Bearer tk_hidden_token"
         assert hdrs["priority"] == "3"
         assert hdrs["tags"] == "white_check_mark"
@@ -598,7 +598,7 @@ async def test_send_test_notification_aggregates_both_channels(tmp_path) -> None
     cfg = _make_config(
         tmp_path,
         webhook_url="https://discord.com/api/webhooks/123/abc",
-        ntfy_url="https://ntfy.sh/tetrashow",
+        ntfy_url="https://ntfy.sh/example-topic",
     )
 
     async def ok_discord(_u: str, _p: dict[str, Any]) -> tuple[bool, str]:

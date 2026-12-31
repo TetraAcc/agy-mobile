@@ -173,6 +173,7 @@ bool _hasProcessContent(AgentMessage m) {
       m.thinking.trim().isNotEmpty ||
       m.toolCalls.isNotEmpty ||
       m.msgType == 'ERROR' ||
+      m.msgType == 'ERROR_MESSAGE' ||
       m.status == 'ERROR' ||
       m.status == 'WAITING_APPROVAL' ||
       m.status == 'WAITING_INPUT';
@@ -180,6 +181,7 @@ bool _hasProcessContent(AgentMessage m) {
 
 bool _requiresVisibleInteraction(AgentMessage m) {
   if (m.msgType == 'ERROR' ||
+      m.msgType == 'ERROR_MESSAGE' ||
       m.status == 'ERROR' ||
       m.status == 'WAITING_APPROVAL' ||
       m.status == 'WAITING_INPUT') {
@@ -214,7 +216,7 @@ String _buildProcessPreview(List<AgentMessage> messages, List<int> stepIndices) 
   }
   for (final idx in stepIndices) {
     if (messages[idx].toolCalls.isNotEmpty) {
-      return '调用 ${messages[idx].toolCalls.first.name}';
+      return messages[idx].toolCalls.first.name;
     }
   }
   return '';

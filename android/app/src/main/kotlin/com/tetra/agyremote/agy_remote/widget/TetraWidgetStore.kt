@@ -3,8 +3,18 @@ package com.tetra.agyremote.agy_remote.widget
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.KeyStore
+import java.util.concurrent.Executors
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 data class WidgetAuthConfig(
     val gatewayUrl: String,
@@ -28,23 +38,89 @@ data class PinnedSessionData(
 )
 
 object TetraWidgetStore {
-    private const val PREFS_NAME = "agy_widget_prefs"
+    private const val PREFS_NAME = "tetrasync_widget_prefs"
     private const val KEY_GATEWAY_URL = "gateway_url"
     private const val KEY_ACCESS_TOKEN = "access_token"
     private const val KEY_REFRESH_TOKEN = "refresh_token"
     private const val KEY_USERNAME = "username"
     private const val KEY_DISPLAY_NAME = "display_name"
     private const val KEY_CLOCK_FONT = "clock_font"
+    private const val KEY_THEME_CONFIG = "theme_config_json"
     private const val KEY_PINNED_SESSIONS = "pinned_sessions"
     private const val KEY_SUMMARY_JSON = "summary_json"
     private const val KEY_UPDATED_AT_MS = "updated_at_ms"
     private const val KEY_LAST_SYNC_ERROR = "last_sync_error"
 
-    const val ACTION_WIDGET_REFRESH = "com.tetra.agyremote.ACTION_WIDGET_REFRESH"
-    const val ACTION_CLOCK_TICK = "com.tetra.agyremote.ACTION_CLOCK_TICK"
+    const val ACTION_WIDGET_REFRESH = "com.tetra.agyremote.agy_remote.ACTION_WIDGET_REFRESH"
+    const val ACTION_CLOCK_TICK = "com.tetra.agyremote.agy_remote.ACTION_CLOCK_TICK"
+
+    private const val KEYSTORE_ALIAS = "tetrasync_widget_token_aes_key"
+    private const val ENC_PREFIX = "enc_v1:"
+    private val renderExecutor = Executors.newSingleThreadExecutor()
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun getOrCreateKey(): SecretKey? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
+        return try {
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            (ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey) ?: run {
+                val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+                val spec = KeyGenParameterSpec.Builder(
+                    KEYSTORE_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+                kg.init(spec)
+                kg.generateKey()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun encryptSecret(plain: String): String {
+        val cleaned = plain.trim()
+        if (cleaned.isEmpty()) return ""
+        val key = getOrCreateKey() ?: return cleaned
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val ct = cipher.doFinal(cleaned.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(1 + iv.size + ct.size)
+            combined[0] = iv.size.toByte()
+            System.arraycopy(iv, 0, combined, 1, iv.size)
+            System.arraycopy(ct, 0, combined, 1 + iv.size, ct.size)
+            ENC_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
+        } catch (_: Throwable) {
+            cleaned
+        }
+    }
+
+    private fun decryptSecret(stored: String?): String {
+        val raw = (stored ?: "").trim()
+        if (raw.isEmpty()) return ""
+        if (!raw.startsWith(ENC_PREFIX)) return raw
+        val key = getOrCreateKey() ?: return ""
+        return try {
+            val combined = Base64.decode(raw.removePrefix(ENC_PREFIX), Base64.NO_WRAP)
+            if (combined.size < 14) return ""
+            val ivLen = combined[0].toInt() and 0xFF
+            if (ivLen <= 0 || 1 + ivLen >= combined.size) return ""
+            val iv = combined.copyOfRange(1, 1 + ivLen)
+            val ct = combined.copyOfRange(1 + ivLen, combined.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        } catch (_: Throwable) {
+            ""
+        }
+    }
 
     fun saveAuth(
         context: Context,
@@ -56,8 +132,8 @@ object TetraWidgetStore {
     ) {
         prefs(context).edit()
             .putString(KEY_GATEWAY_URL, gatewayUrl.trim().trimEnd('/'))
-            .putString(KEY_ACCESS_TOKEN, accessToken.trim())
-            .putString(KEY_REFRESH_TOKEN, refreshToken.trim())
+            .putString(KEY_ACCESS_TOKEN, encryptSecret(accessToken))
+            .putString(KEY_REFRESH_TOKEN, encryptSecret(refreshToken))
             .putString(KEY_USERNAME, username.trim())
             .putString(KEY_DISPLAY_NAME, displayName.trim())
             .apply()
@@ -77,10 +153,23 @@ object TetraWidgetStore {
 
     fun getAuth(context: Context): WidgetAuthConfig {
         val p = prefs(context)
+        val rawAccess = p.getString(KEY_ACCESS_TOKEN, "") ?: ""
+        val rawRefresh = p.getString(KEY_REFRESH_TOKEN, "") ?: ""
+        val access = decryptSecret(rawAccess)
+        val refresh = decryptSecret(rawRefresh)
+        // Transparently migrate legacy plaintext tokens to Keystore AES-GCM storage.
+        if ((rawAccess.isNotEmpty() && !rawAccess.startsWith(ENC_PREFIX)) ||
+            (rawRefresh.isNotEmpty() && !rawRefresh.startsWith(ENC_PREFIX))
+        ) {
+            p.edit()
+                .putString(KEY_ACCESS_TOKEN, encryptSecret(access))
+                .putString(KEY_REFRESH_TOKEN, encryptSecret(refresh))
+                .apply()
+        }
         return WidgetAuthConfig(
             gatewayUrl = p.getString(KEY_GATEWAY_URL, "") ?: "",
-            accessToken = p.getString(KEY_ACCESS_TOKEN, "") ?: "",
-            refreshToken = p.getString(KEY_REFRESH_TOKEN, "") ?: "",
+            accessToken = access,
+            refreshToken = refresh,
             username = p.getString(KEY_USERNAME, "") ?: "",
             displayName = p.getString(KEY_DISPLAY_NAME, "") ?: "",
         )
@@ -94,8 +183,23 @@ object TetraWidgetStore {
     fun getClockFont(context: Context): String {
         val raw = prefs(context).getString(KEY_CLOCK_FONT, "pixel") ?: "pixel"
         return when (raw.trim().lowercase()) {
-            "pixel", "outfit", "barlow", "dmserif", "space", "quicksand" -> raw.trim().lowercase()
+            "pixel", "follow_theme", "outfit", "barlow", "dmserif", "space", "quicksand" ->
+                raw.trim().lowercase()
             else -> "pixel"
+        }
+    }
+
+    fun saveThemeConfig(context: Context, rawJson: String) {
+        if (rawJson.isBlank()) return
+        prefs(context).edit().putString(KEY_THEME_CONFIG, rawJson).apply()
+    }
+
+    fun getThemeConfigJson(context: Context): JSONObject? {
+        val raw = prefs(context).getString(KEY_THEME_CONFIG, null) ?: return null
+        return try {
+            JSONObject(raw)
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -168,6 +272,13 @@ object TetraWidgetStore {
 
     fun notifyAllWidgets(context: Context) {
         val appCtx = context.applicationContext
+        renderExecutor.execute {
+            notifyAllWidgetsBlocking(appCtx)
+        }
+    }
+
+    fun notifyAllWidgetsBlocking(context: Context) {
+        val appCtx = context.applicationContext
         val mgr = AppWidgetManager.getInstance(appCtx)
         val entries: List<Pair<Class<*>, (Context, android.os.Bundle?) -> android.widget.RemoteViews>> = listOf(
             TetraDashboardWidgetProvider::class.java to { ctx, opt ->
@@ -189,7 +300,7 @@ object TetraWidgetStore {
         for ((cls, builder) in entries) {
             val ids = try {
                 mgr.getAppWidgetIds(ComponentName(appCtx, cls))
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 null
             }
             if (ids != null && ids.isNotEmpty()) {
@@ -197,11 +308,14 @@ object TetraWidgetStore {
                     try {
                         val opt = mgr.getAppWidgetOptions(id)
                         mgr.updateAppWidget(id, builder(appCtx, opt))
-                    } catch (_: Exception) {
+                    } catch (_: Throwable) {
                     }
                 }
             }
         }
-        BaseTetraWidgetProvider.scheduleNextMinuteTickIfNeeded(appCtx)
+        try {
+            BaseTetraWidgetProvider.scheduleNextMinuteTickIfNeeded(appCtx)
+        } catch (_: Throwable) {
+        }
     }
 }

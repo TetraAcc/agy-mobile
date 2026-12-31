@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -44,12 +46,27 @@ Future<void> implOpenExternalUrl(String url) async {
   anchor.remove();
 }
 
+const _allowedDownloadSchemes = {'http', 'https', 'blob'};
+
 Future<void> implTriggerDownload(String url, String filename) async {
-  final anchor = web.document.createElement('a') as web.HTMLAnchorElement;
-  anchor.href = url;
-  if (filename.isNotEmpty) {
-    anchor.download = filename;
+  final trimmed = url.trim();
+  if (trimmed.isEmpty) return;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null) return;
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme.isNotEmpty && !_allowedDownloadSchemes.contains(scheme)) {
+    return;
   }
+  if (scheme.isEmpty && !trimmed.startsWith('/')) {
+    return;
+  }
+  final anchor = web.document.createElement('a') as web.HTMLAnchorElement;
+  anchor.href = trimmed;
+  final safeName = filename.replaceAll(RegExp(r'[\r\n/\\:*?"<>|]+'), '_').trim();
+  if (safeName.isNotEmpty) {
+    anchor.download = safeName;
+  }
+  anchor.rel = 'noopener noreferrer';
   anchor.style.display = 'none';
   web.document.body?.append(anchor);
   anchor.click();
@@ -206,4 +223,58 @@ Future<({bool ok, bool cancelled, String? error})> implDownloadUrlToLocalFile({
   Object? cancelToken,
 }) async {
   return (ok: false, cancelled: false, error: 'Web 端不支持本地安装包下载');
+}
+
+extension type _JsWebLockManager._(JSObject _) implements JSObject {
+  external JSPromise<JSAny?> request(String name, JSFunction callback);
+}
+
+Future<T> implRunWithCrossTabAuthLock<T>({
+  required String lockName,
+  required Future<T> Function() task,
+}) async {
+  try {
+    final nav = web.window.navigator as JSObject;
+    final locksAny = nav.getProperty('locks'.toJS);
+    if (locksAny != null && locksAny.isA<JSObject>()) {
+      final lockManager = locksAny as _JsWebLockManager;
+      final resultCompleter = Completer<T>();
+      final cb = ((JSAny? _) {
+        return (() async {
+          try {
+            final res = await task();
+            if (!resultCompleter.isCompleted) {
+              resultCompleter.complete(res);
+            }
+          } catch (e, st) {
+            if (!resultCompleter.isCompleted) {
+              resultCompleter.completeError(e, st);
+            }
+          }
+        })()
+            .toJS;
+      }).toJS;
+      await lockManager.request(lockName, cb).toDart;
+      return await resultCompleter.future;
+    }
+  } catch (_) {
+    // Fallback cleanly if Navigator Web Locks API is unavailable (e.g. non-secure HTTP origin).
+  }
+  return task();
+}
+
+int? implReadWebStorageInt(String key) {
+  try {
+    final raw = web.window.localStorage.getItem(key);
+    if (raw == null || raw.isEmpty) return null;
+    return int.tryParse(raw);
+  } catch (_) {
+    return null;
+  }
+}
+
+void implWriteWebStorageInt(String key, int value) {
+  try {
+    web.window.localStorage.setItem(key, '$value');
+  } catch (_) {}
 }

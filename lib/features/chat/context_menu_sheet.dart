@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/config/responsive_layout.dart';
 import '../../core/l10n/l10n_ext.dart';
-import '../../core/theme/app_colors.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class ContextMenuSheet extends StatelessWidget {
   final bool isDark;
@@ -44,7 +44,7 @@ class ContextMenuSheet extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       constraints: ResponsiveLayout.compactSheetConstraints(context),
-      backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightBg,
+      backgroundColor: context.surfaces.cardBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),

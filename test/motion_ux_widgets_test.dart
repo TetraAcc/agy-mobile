@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:agy_remote/core/config/app_runtime_config.dart';
 
 class _TabletHeaderFakeHub extends HubController {
   @override
@@ -169,15 +170,15 @@ void main() {
     final fixedNow = DateTime.fromMillisecondsSinceEpoch(1700000000 * 1000);
     const expired = AppReleaseInfo(
       latestVersion: '2.6.4',
-      apkUrl: 'https://agy.tetraacc.me/api/v2/app/latest/apk?asset_id=1&exp=1699999900&sig=abc',
+      apkUrl: 'https://gateway.example.com/api/v2/app/latest/apk?asset_id=1&exp=1699999900&sig=abc',
     );
     const expiringSoon = AppReleaseInfo(
       latestVersion: '2.6.4',
-      apkUrl: 'https://agy.tetraacc.me/api/v2/app/latest/apk?asset_id=1&exp=1700000030&sig=abc',
+      apkUrl: 'https://gateway.example.com/api/v2/app/latest/apk?asset_id=1&exp=1700000030&sig=abc',
     );
     const valid = AppReleaseInfo(
       latestVersion: '2.6.4',
-      apkUrl: 'https://agy.tetraacc.me/api/v2/app/latest/apk?asset_id=1&exp=1700043200&sig=abc',
+      apkUrl: 'https://gateway.example.com/api/v2/app/latest/apk?asset_id=1&exp=1700043200&sig=abc',
     );
     const unsigned = AppReleaseInfo(
       latestVersion: '2.6.4',
@@ -213,22 +214,32 @@ void main() {
     );
 
     await tester.pumpWidget(
-      ProviderScope(
+      AppRuntimeConfigScope(config: AppRuntimeConfig.testing, child: ProviderScope(
         overrides: [hubControllerProvider.overrideWith(_TabletHeaderFakeHub.new)],
         child: const MaterialApp(home: HomeScreen(user: user)),
-      ),
+      )),
     );
     await tester.pumpAndSettle();
+
+    final globalTopbarRect =
+        tester.getRect(find.byKey(const ValueKey('desktop_shell_topbar')));
+    expect(
+      globalTopbarRect.height,
+      closeTo(ResponsiveLayout.desktopTopbarHeight + 28.0, 0.5),
+    );
+    final brandRect = tester.getRect(find.text('AGY Remote'));
+    expect(brandRect.top, greaterThanOrEqualTo(28.0));
 
     final sessionHeaderRect =
         tester.getRect(find.byKey(const ValueKey('desktop_session_header')));
     expect(
       sessionHeaderRect.height,
-      closeTo(ResponsiveLayout.desktopHeaderHeight + 28.0, 0.5),
+      closeTo(ResponsiveLayout.desktopHeaderHeight, 0.5),
     );
-    // 标题文字顶部必须在 28dp 状态栏之下
+    expect(sessionHeaderRect.top, greaterThanOrEqualTo(globalTopbarRect.bottom));
+    // 标题文字顶部必须在 28dp 状态栏与全局顶栏之下
     final titleRect = tester.getRect(find.text('平板顶栏安全区测试'));
-    expect(titleRect.top, greaterThanOrEqualTo(28.0));
+    expect(titleRect.top, greaterThanOrEqualTo(globalTopbarRect.bottom));
 
     // 点击「工作区」展开右侧面板（切到文件与预览或顺便问，不触发终端重连定时器）
     await tester.tap(find.byKey(const ValueKey('desktop_workspace_toggle_btn')));
@@ -245,13 +256,14 @@ void main() {
         tester.getRect(find.byKey(const ValueKey('right_workspace_header')));
     expect(
       rightHeaderRect.height,
-      closeTo(ResponsiveLayout.desktopHeaderHeight + 28.0, 0.5),
+      closeTo(ResponsiveLayout.desktopHeaderHeight, 0.5),
     );
+    expect(rightHeaderRect.top, closeTo(sessionHeaderRect.top, 0.5));
     expect(rightHeaderRect.bottom, closeTo(sessionHeaderRect.bottom, 0.5));
 
     final tabChipRect =
         tester.getRect(find.byKey(const ValueKey('workspace_tab_0')));
-    expect(tabChipRect.top, greaterThanOrEqualTo(28.0));
+    expect(tabChipRect.top, greaterThanOrEqualTo(globalTopbarRect.bottom));
     await tester.pump(const Duration(seconds: 2));
   });
 

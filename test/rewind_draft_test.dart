@@ -61,7 +61,7 @@ void main() {
       media: [
         MediaAttachment(
           mimeType: 'image/png',
-          uri: 'file:///home/deck/img%201.png',
+          uri: 'file:///home/user/img%201.png',
           filename: 'img 1.png',
         ),
       ],
@@ -70,7 +70,7 @@ void main() {
     final draft = extractComposerDraftFromMessage(msg);
     expect(draft.text, '查看附件');
     expect(draft.attachments.length, 1);
-    expect(draft.attachments[0].absPath, '/home/deck/img 1.png');
+    expect(draft.attachments[0].absPath, '/home/user/img 1.png');
     expect(draft.attachments[0].isImage, isTrue);
     expect(draft.attachments[0].serverPath, isNull);
   });

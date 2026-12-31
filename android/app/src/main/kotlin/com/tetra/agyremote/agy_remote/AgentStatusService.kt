@@ -15,8 +15,8 @@ class AgentStatusService : Service() {
     companion object {
         const val CHANNEL_ID = "agy_running"
         const val NOTIF_ID = 1001
-        const val ACTION_UPDATE = "com.tetra.agyremote.ACTION_UPDATE_STATUS"
-        const val ACTION_STOP = "com.tetra.agyremote.ACTION_STOP_STATUS"
+        const val ACTION_UPDATE = "com.tetra.agyremote.agy_remote.ACTION_UPDATE_STATUS"
+        const val ACTION_STOP = "com.tetra.agyremote.agy_remote.ACTION_STOP_STATUS"
         const val EXTRA_TITLE = "title"
         const val EXTRA_BODY = "body"
 
@@ -81,6 +81,11 @@ class AgentStatusService : Service() {
             startForeground(NOTIF_ID, notification)
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15 (API 35) enforces a 6-hour dataSync FGS budget; stop cleanly to avoid RemoteServiceException.
+        stopSelfCleanly()
     }
 
     private fun stopSelfCleanly() {

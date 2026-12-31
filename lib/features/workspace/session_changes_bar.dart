@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
+import '../../core/theme/surface_tokens.dart';
 import '../../core/utils/file_utils.dart';
 import '../../models/models.dart';
 
@@ -41,14 +42,13 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
     }
 
     final isDark = widget.isDark;
+    final tokens = context.surfaces;
     final primary = Theme.of(context).colorScheme.primary;
-    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final bgColor = widget.embeddedInComposer
-        ? (isDark ? AppColors.darkCard : AppColors.lightCard)
-        : (isDark ? AppColors.darkSurface : AppColors.lightSurface);
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final borderColor = tokens.hairline;
+    final bgColor = tokens.cardBg;
+    final textPrimary = tokens.textPrimary;
+    final textSecondary = tokens.textSecondary;
+    final textTertiary = tokens.textTertiary;
     final addFg = AppColors.diffAddFg(isDark);
     final delFg = AppColors.diffDelFg(isDark);
 
@@ -143,35 +143,35 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
               onTap: () => setState(() => _expanded = !_expanded),
               child: Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                 decoration: BoxDecoration(
-                  border: Border(bottom: BorderSide(color: borderColor, width: 1.0)),
+                  border: Border(bottom: BorderSide(color: borderColor, width: 0.7)),
                 ),
                 child: Row(
                   children: [
                     Expanded(
                       child: Row(
                         children: [
-                          Icon(Icons.code_rounded, size: 15, color: textSecondary),
-                          const SizedBox(width: 8),
+                          Icon(Icons.code_rounded, size: 13.5, color: textTertiary),
+                          const SizedBox(width: 6),
                           Flexible(
                             child: Text(
                               context.l10n.wsChangesBarTitle(changes.totalFiles),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 12.5,
+                                fontSize: 11.5,
                                 fontWeight: FontWeight.w500,
                                 fontFeatures: const [FontFeature.tabularFigures()],
                                 color: textSecondary,
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
                           Text(
                             '+${changes.totalAdded}',
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 11.5,
                               fontFamily: AppFonts.codeFontFamily,
                               fontFamilyFallback: AppFonts.codeFallbacks,
                               fontWeight: FontWeight.w600,
@@ -179,11 +179,11 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                               color: addFg,
                             ),
                           ),
-                          const SizedBox(width: 5),
+                          const SizedBox(width: 4),
                           Text(
                             '-${changes.totalRemoved}',
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 11.5,
                               fontFamily: AppFonts.codeFontFamily,
                               fontFamilyFallback: AppFonts.codeFallbacks,
                               fontWeight: FontWeight.w600,
@@ -191,33 +191,33 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                               color: delFg,
                             ),
                           ),
-                          const SizedBox(width: 4),
+                          const SizedBox(width: 3),
                           AnimatedRotation(
                             turns: _expanded ? 0.5 : 0.0,
                             duration: const Duration(milliseconds: 200),
                             curve: Curves.easeOutCubic,
                             child: Icon(
                               Icons.keyboard_arrow_down_rounded,
-                              size: 16,
+                              size: 15,
                               color: textTertiary,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     InkWell(
                       key: const ValueKey('composer_open_review_btn'),
                       onTap: widget.onOpenReview,
                       borderRadius: BorderRadius.circular(6),
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                         child: Text(
                           widget.pendingCommentCount > 0
                               ? context.l10n.wsChangesBarReviewCount(widget.pendingCommentCount)
                               : context.l10n.wsChangesBarReview,
                           style: TextStyle(
-                            fontSize: 12.5,
+                            fontSize: 11.5,
                             fontWeight: FontWeight.w500,
                             fontFeatures: const [FontFeature.tabularFigures()],
                             color: widget.pendingCommentCount > 0 ? primary : textSecondary,
@@ -239,7 +239,7 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Container(
-                        color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                        color: context.surfaces.cardBg,
                         child: buildExpandedFileList(),
                       ),
                       Divider(height: 1, thickness: 1.0, color: borderColor),
@@ -354,7 +354,7 @@ class _SessionChangesBarState extends State<SessionChangesBar> {
                       ),
                       backgroundColor: widget.pendingCommentCount > 0
                           ? primary.withValues(alpha: 0.14)
-                          : (isDark ? AppColors.darkCard : Colors.white),
+                          : (context.surfaces.elevatedBg),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                     ),
                     icon: Icon(

@@ -185,8 +185,56 @@ def verify_access_token(token: str, signing_secret: str) -> dict[str, Any] | Non
     return payload
 
 
-def _canonical_internal_string(method: str, path: str, ts: str, nonce: str, user: str, permissions: str) -> bytes:
-    return f"{method.upper()}\n{path}\n{ts}\n{nonce}\n{user}\n{permissions}".encode("utf-8")
+import threading
+from collections import OrderedDict
+
+
+class NonceReplayCache:
+    """Thread-safe bounded TTL cache for anti-replay HMAC nonce verification."""
+
+    def __init__(self, max_entries: int = 8192) -> None:
+        self._max_entries = max(128, int(max_entries))
+        self._lock = threading.Lock()
+        self._seen: OrderedDict[str, float] = OrderedDict()
+
+    def check_and_record(self, nonce: str, ttl_seconds: float) -> bool:
+        """Return True if nonce is fresh and recorded; False if replayed."""
+        now = time.monotonic()
+        expire_at = now + max(1.0, float(ttl_seconds))
+        with self._lock:
+            while self._seen:
+                oldest_key, oldest_exp = next(iter(self._seen.items()))
+                if oldest_exp <= now:
+                    self._seen.pop(oldest_key, None)
+                else:
+                    break
+            existing = self._seen.get(nonce)
+            if existing is not None and existing > now:
+                return False
+            self._seen[nonce] = expire_at
+            self._seen.move_to_end(nonce)
+            while len(self._seen) > self._max_entries:
+                self._seen.popitem(last=False)
+            return True
+
+
+def _canonical_internal_string(
+    method: str,
+    path: str,
+    ts: str,
+    nonce: str,
+    user: str,
+    permissions: str,
+    *,
+    query: str | None = None,
+    body_sha256: str | None = None,
+) -> bytes:
+    if query is None and body_sha256 is None:
+        return f"{method.upper()}\n{path}\n{ts}\n{nonce}\n{user}\n{permissions}".encode("utf-8")
+    return (
+        f"v2\n{method.upper()}\n{path}\n{query or ''}\n{body_sha256 or ''}\n"
+        f"{ts}\n{nonce}\n{user}\n{permissions}"
+    ).encode("utf-8")
 
 
 def sign_internal_request(
@@ -197,19 +245,36 @@ def sign_internal_request(
     permissions: str,
     timestamp: int | None = None,
     nonce: str | None = None,
+    query: str | None = None,
+    body_sha256: str | None = None,
 ) -> dict[str, str]:
     """Build HMAC-signed headers for Gateway -> Node Agent internal calls."""
     ts_str = str(int(time.time()) if timestamp is None else int(timestamp))
     nonce_str = nonce or secrets.token_hex(12)
-    msg = _canonical_internal_string(method, path, ts_str, nonce_str, user, permissions)
+    use_v2 = query is not None or body_sha256 is not None
+    msg = _canonical_internal_string(
+        method,
+        path,
+        ts_str,
+        nonce_str,
+        user,
+        permissions,
+        query=query if use_v2 else None,
+        body_sha256=body_sha256 if use_v2 else None,
+    )
     sig = hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
-    return {
+    headers = {
         "X-Hub-Timestamp": ts_str,
         "X-Hub-Nonce": nonce_str,
         "X-Hub-User": user,
         "X-Hub-Permissions": permissions,
         "X-Hub-Signature": sig,
     }
+    if use_v2:
+        headers["X-Hub-Sig-Version"] = "2"
+        if body_sha256 is not None:
+            headers["X-Hub-Body-SHA256"] = body_sha256
+    return headers
 
 
 def verify_internal_request(
@@ -218,14 +283,20 @@ def verify_internal_request(
     path: str,
     headers: Mapping[str, str],
     max_skew_seconds: int = 60,
+    *,
+    query: str = "",
+    body_bytes: bytes | None = None,
+    nonce_cache: NonceReplayCache | None = None,
 ) -> tuple[bool, dict[str, Any] | str]:
-    """Verify Gateway -> Node Agent HMAC headers and anti-replay timestamp window."""
+    """Verify Gateway -> Node Agent HMAC headers, anti-replay nonce, and optional v2 query/body digest."""
     lowered = {k.lower(): v for k, v in headers.items()}
     ts_str = lowered.get("x-hub-timestamp", "")
     nonce = lowered.get("x-hub-nonce", "")
     user = lowered.get("x-hub-user", "")
     permissions = lowered.get("x-hub-permissions", "")
     provided_sig = lowered.get("x-hub-signature", "")
+    sig_version = lowered.get("x-hub-sig-version", "").strip()
+    header_body_sha = lowered.get("x-hub-body-sha256", "").strip().lower()
 
     if not ts_str or not nonce or not user or not provided_sig:
         return False, "Missing internal signature headers"
@@ -238,10 +309,31 @@ def verify_internal_request(
     if abs(time.time() - ts_val) > max_skew_seconds:
         return False, "Internal request timestamp expired"
 
-    msg = _canonical_internal_string(method, path, ts_str, nonce, user, permissions)
+    if sig_version == "2":
+        if header_body_sha and header_body_sha != "stream" and body_bytes is not None:
+            actual_body_sha = hashlib.sha256(body_bytes).hexdigest()
+            if not hmac.compare_digest(actual_body_sha, header_body_sha):
+                return False, "Request body digest mismatch"
+        msg = _canonical_internal_string(
+            method,
+            path,
+            ts_str,
+            nonce,
+            user,
+            permissions,
+            query=query,
+            body_sha256=header_body_sha,
+        )
+    else:
+        msg = _canonical_internal_string(method, path, ts_str, nonce, user, permissions)
+
     expected_sig = hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected_sig, provided_sig.lower()):
         return False, "Invalid internal request signature"
+
+    if nonce_cache is not None:
+        if not nonce_cache.check_and_record(nonce, ttl_seconds=max_skew_seconds * 2 + 10):
+            return False, "Internal request nonce replayed"
 
     try:
         perm_obj = json.loads(permissions) if permissions else {}

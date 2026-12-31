@@ -1493,7 +1493,7 @@
   "settingsSavePermsBtn": "保存权限",
   "settingsGatewaySection": "网关连接",
   "settingsSaveUrlBtn": "保存地址",
-  "settingsDirectUrlHint": "http://192.168.0.21:8768 或 Tailscale 直连地址（可选）",
+  "settingsDirectUrlHint": "http://192.168.1.10:8768 或 Tailscale 直连地址（可选）",
   "settingsNotifySection": "任务通知",
   "settingsSendingBtn": "发送中...",
   "settingsTestBtn": "测试",
@@ -1762,5 +1762,14 @@
   "settingsPreviewBtn": "预览",
   "bannerTaskCompleted": "任务已完成",
   "bannerViewBtn": "查看",
-  "bannerPreviewSampleTitle": "示例：后台代码分析与测试验证已完成"
+  "bannerPreviewSampleTitle": "示例：后台代码分析与测试验证已完成",
+  "hubSplitToHorizontalTip": "切换为左右分屏",
+  "hubSplitToVerticalTip": "切换为上下分屏",
+  "hubSwapVerticalSplitTip": "互换上下窗格位置",
+  "chatMsgForkShort": "分叉",
+  "chatMsgForkedToast": "已分叉到新会话",
+  "chatMsgForkedSessionTitle": "分叉会话",
+  "chatPlanReviewTitle": "计划审阅",
+  "chatPlanProceed": "继续",
+  "chatPlanProceeded": "已继续"
 }

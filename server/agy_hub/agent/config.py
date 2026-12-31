@@ -12,6 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from agy_hub.common.extensions import AgentExtensionsConfig
 from agy_hub.common.security import validate_secret
 
 
@@ -39,6 +40,7 @@ class AgentConfig(BaseModel):
     max_terminal_sessions: int = Field(default=4, ge=1, le=16)
     transfer_inbox_dir: str | None = None
     portal_history_file: str | None = None
+    extensions: AgentExtensionsConfig = Field(default_factory=AgentExtensionsConfig)
 
     @field_validator("internal_secret")
     @classmethod

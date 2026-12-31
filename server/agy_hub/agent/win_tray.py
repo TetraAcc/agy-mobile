@@ -41,24 +41,29 @@ def _parse_semver(raw: str) -> tuple[int, ...]:
 
 
 def _resolve_bind_host(configured_host: str) -> str:
-    """Return configured_host if ready to bind, else fallback to 0.0.0.0 when Tailscale/LAN NIC is not up yet."""
+    """Return configured_host if ready to bind, retrying briefly before safely falling back to 127.0.0.1."""
     cleaned = (configured_host or "").strip()
     if not cleaned:
-        return "0.0.0.0"
+        return "127.0.0.1"
     if cleaned in ("0.0.0.0", "127.0.0.1", "localhost", "::"):
         return cleaned
     family = socket.AF_INET6 if ":" in cleaned else socket.AF_INET
-    try:
-        with socket.socket(family, socket.SOCK_STREAM) as sock:
-            sock.bind((cleaned, 0))
-        return cleaned
-    except OSError as exc:
-        logger.warning(
-            "Configured bind host %s is not ready yet (%s); falling back to 0.0.0.0",
-            cleaned,
-            exc,
-        )
-        return "0.0.0.0"
+    last_exc: OSError | None = None
+    for attempt in range(4):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as sock:
+                sock.bind((cleaned, 0))
+            return cleaned
+        except OSError as exc:
+            last_exc = exc
+            if attempt < 3:
+                time.sleep(0.5)
+    logger.warning(
+        "Configured bind host %s is not ready (%s); falling back safely to 127.0.0.1 (never 0.0.0.0)",
+        cleaned,
+        last_exc,
+    )
+    return "127.0.0.1"
 
 
 def resolve_app_root_dir() -> Path:
@@ -510,6 +515,12 @@ class Win32TrayHost:
             cfg_dir = resolve_tray_config_path().parent
             cfg_dir.mkdir(parents=True, exist_ok=True)
             subprocess.Popen(["explorer.exe", str(cfg_dir)], close_fds=True)
+        elif cmd_id == self.ID_EXIT:
+            self._stop_event.set()
+            if hwnd and sys.platform == "win32":
+                import ctypes
+
+                ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
 
     def _poll_loop(self) -> None:
         """Watch agent config changes and surface native notifications for task completions/approvals."""
@@ -520,7 +531,13 @@ class Win32TrayHost:
                 if cfg is None:
                     continue
                 host = "127.0.0.1" if cfg.host in ("0.0.0.0", "") else cfg.host
-                hdr = sign_internal_request(cfg.internal_secret, "GET", "/agent/sessions", "tray", "*")
+                hdr = sign_internal_request(
+                    cfg.internal_secret,
+                    "GET",
+                    "/agent/sessions",
+                    "tray",
+                    '{"can_write":false,"can_delete":false}',
+                )
                 r = httpx.get(f"http://{host}:{cfg.port}/agent/sessions", headers=hdr, timeout=2.0)
                 if r.status_code != 200:
                     continue
@@ -742,6 +759,8 @@ class Win32TrayHost:
             auto_flags = 0x0008 if is_autostart_enabled() else 0x0000  # MF_CHECKED
             user32.AppendMenuW(menu, auto_flags, self.ID_AUTOSTART, "开机自动启动")
             user32.AppendMenuW(menu, 0x0000, self.ID_OPEN_APPDATA, "打开配置与日志目录")
+            user32.AppendMenuW(menu, 0x0800, 0, None)
+            user32.AppendMenuW(menu, 0x0000, self.ID_EXIT, "退出 TetraSync 节点")
 
             pt = wintypes.POINT()
             user32.GetCursorPos(ctypes.byref(pt))

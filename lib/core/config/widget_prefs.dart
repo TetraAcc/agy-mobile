@@ -1,14 +1,20 @@
 import 'dart:convert';
 
+import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../platform/android_native_bridge.dart';
+import '../theme/app_colors.dart';
+import '../theme/surface_tokens.dart';
 
 /// Supported clock font options for Android desktop widgets.
+/// Note: `pixel` applies dot-matrix ONLY to clock digits; the rest of the widget
+/// always follows the active Slate/Warm visual style and light/dark palette.
 enum WidgetClockFont {
-  pixel('pixel', '点阵像素', '缝合像素 · 纯血全像素'),
+  pixel('pixel', '点阵像素', 'DotGothic16 · 仅时钟数字'),
+  followTheme('follow_theme', '跟随主题', 'Slate 几何 / Warm 衬线'),
   outfit('outfit', '极简细几何', 'Outfit Light'),
   barlow('barlow', '雕塑窄高体', 'Barlow Condensed'),
   dmserif('dmserif', '高雅衬线', 'DM Serif Display'),
@@ -288,8 +294,10 @@ class WidgetFontPreviewLoader {
   static Future<bool> _loadAll() async {
     var anyNew = false;
     for (final font in WidgetClockFont.values) {
+      if (font == WidgetClockFont.followTheme) continue;
       if (_loaded.contains(font.id)) continue;
-      final bytes = await AndroidNativeBridge.getWidgetFontBytes(font.id);
+      final fontKey = font == WidgetClockFont.pixel ? 'pixel_clock' : font.id;
+      final bytes = await AndroidNativeBridge.getWidgetFontBytes(fontKey);
       if (bytes == null || bytes.length < 1024) continue;
       try {
         final loader = FontLoader(font.previewFontFamily);
@@ -301,4 +309,71 @@ class WidgetFontPreviewLoader {
     }
     return anyNew;
   }
+}
+
+/// Builds a serializable dual-mode (light + dark) theme snapshot for Android desktop widgets.
+/// Uses exact `AppSurfaceTokens.resolve` colors from the active visual style and accent override,
+/// with Warm Light using a vivid grass-green online indicator (`#2E8B47`) for clarity.
+Map<String, dynamic> buildWidgetThemePayload({
+  required AppVisualStyle visualStyle,
+  required ThemeMode themeMode,
+  required AccentThemeOption accent,
+}) {
+  final isWarm = visualStyle == AppVisualStyle.warmEditorial;
+  final lightTokens = AppSurfaceTokens.resolve(
+    style: visualStyle,
+    isDark: false,
+    accentOverride: accent,
+  );
+  final darkTokens = AppSurfaceTokens.resolve(
+    style: visualStyle,
+    isDark: true,
+    accentOverride: accent,
+  );
+
+  Map<String, int> paletteMap(AppSurfaceTokens t, {required bool isDark}) {
+    final onlineDot = (isWarm && !isDark)
+        ? 0xFF2E8B47 // Vivid grass green for Warm Light online status dot
+        : t.successColor.toARGB32();
+    final warnDot = isDark
+        ? (isWarm ? 0xFFE5B454 : 0xFFFBBF24)
+        : 0xFFB45309;
+    final offlineDot = isDark
+        ? (isWarm ? 0xFF7E6F61 : 0xFF64748B)
+        : (isWarm ? 0xFF9D8E80 : 0xFF94A3B8);
+    return <String, int>{
+      'canvas_bg': t.canvasBg.toARGB32(),
+      'card_bg': t.cardBg.toARGB32(),
+      'fill_bg': t.fillBg.toARGB32(),
+      'hairline': t.hairline.toARGB32(),
+      'structural_border': t.structuralBorder.toARGB32(),
+      'border_strong': t.hairlineStrong.toARGB32(),
+      'text_primary': t.textPrimary.toARGB32(),
+      'text_secondary': t.textSecondary.toARGB32(),
+      'text_tertiary': t.textTertiary.toARGB32(),
+      'accent': t.styleAccent.toARGB32(),
+      'accent_soft': t.accentSoft.toARGB32(),
+      'on_accent': t.onAccent.toARGB32(),
+      'link': t.linkColor.toARGB32(),
+      'online_dot': onlineDot,
+      'running_dot': t.styleAccent.toARGB32(),
+      'warn_dot': warnDot,
+      'offline_dot': offlineDot,
+    };
+  }
+
+  return <String, dynamic>{
+    'version': 1,
+    'visual_style': isWarm ? 'warm' : 'slate',
+    'theme_mode': themeMode.name,
+    'accent_id': accent.id,
+    'outer_radius_dp': isWarm ? 20 : 12,
+    'card_radius_dp': isWarm ? 12 : 6,
+    'pill_radius_dp': isWarm ? 999 : 6,
+    'show_borders': !isWarm,
+    'use_mono_meta': !isWarm,
+    'use_serif_headings': isWarm,
+    'light': paletteMap(lightTokens, isDark: false),
+    'dark': paletteMap(darkTokens, isDark: true),
+  };
 }

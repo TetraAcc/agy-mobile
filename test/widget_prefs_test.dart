@@ -1,4 +1,7 @@
 import 'package:agy_remote/core/config/widget_prefs.dart';
+import 'package:agy_remote/core/theme/app_colors.dart';
+import 'package:agy_remote/core/theme/surface_tokens.dart';
+import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -64,6 +67,60 @@ void main() {
       expect(reloaded.state.pinnedSessions.length, 4);
       expect(reloaded.state.isPinned('windows', 'sess-2'), isFalse);
       expect(reloaded.state.isPinned('windows', 'sess-1'), isTrue);
+    });
+
+    test('supports follow_theme clock font option while defaulting to pixel', () async {
+      expect(WidgetClockFont.fromId(null), WidgetClockFont.pixel);
+      expect(WidgetClockFont.fromId('unknown'), WidgetClockFont.pixel);
+      expect(WidgetClockFont.fromId('follow_theme'), WidgetClockFont.followTheme);
+
+      final ctrl = WidgetPrefsController();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await ctrl.setClockFont(WidgetClockFont.followTheme);
+      expect(ctrl.state.clockFont, WidgetClockFont.followTheme);
+
+      final reloaded = WidgetPrefsController();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(reloaded.state.clockFont, WidgetClockFont.followTheme);
+    });
+
+    test('buildWidgetThemePayload maps Slate/Warm tokens and Warm Light grass-green online dot', () {
+      final slate = buildWidgetThemePayload(
+        visualStyle: AppVisualStyle.studioShell,
+        themeMode: ThemeMode.system,
+        accent: AppColors.followStyleAccent,
+      );
+      expect(slate['visual_style'], 'slate');
+      expect(slate['card_radius_dp'], 6);
+      expect(slate['show_borders'], isTrue);
+      expect(slate['use_mono_meta'], isTrue);
+      expect((slate['light'] as Map)['accent'], 0xFF2F6FEB);
+      expect((slate['dark'] as Map)['accent'], 0xFF4C8DFF);
+      expect((slate['dark'] as Map)['canvas_bg'], 0xFF0F1620);
+
+      final warm = buildWidgetThemePayload(
+        visualStyle: AppVisualStyle.warmEditorial,
+        themeMode: ThemeMode.light,
+        accent: AppColors.followStyleAccent,
+      );
+      expect(warm['visual_style'], 'warm');
+      expect(warm['card_radius_dp'], 12);
+      expect(warm['show_borders'], isFalse);
+      expect(warm['use_serif_headings'], isTrue);
+      expect((warm['light'] as Map)['canvas_bg'], 0xFFF6F1EA);
+      expect((warm['light'] as Map)['accent'], 0xFFB95025);
+      // Warm Light uses vivid grass green instead of olive #6B6428
+      expect((warm['light'] as Map)['online_dot'], 0xFF2E8B47);
+      expect((warm['dark'] as Map)['canvas_bg'], 0xFF1C1814);
+      expect((warm['dark'] as Map)['accent'], 0xFFE0894F);
+
+      final emeraldOverride = buildWidgetThemePayload(
+        visualStyle: AppVisualStyle.studioShell,
+        themeMode: ThemeMode.dark,
+        accent: AppColors.getThemeById('emerald'),
+      );
+      expect((emeraldOverride['dark'] as Map)['accent'], 0xFF52D1A0);
+      expect((emeraldOverride['light'] as Map)['accent'], 0xFF147A56);
     });
   });
 }

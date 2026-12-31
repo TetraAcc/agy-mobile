@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/l10n/l10n_ext.dart';
-import '../../core/theme/app_colors.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class SlashCommandOption {
   final String command;
@@ -83,17 +83,17 @@ class SlashCommandPopup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final elevated = isDark ? AppColors.darkBg : AppColors.lightBg;
-    final border = isDark ? AppColors.darkBorderStrong : AppColors.lightBorderStrong;
-    final hairline = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final surface = context.surfaces.cardBg;
+    final elevated = context.surfaces.canvasBg;
+    final border = context.surfaces.hairlineStrong;
+    final hairline = context.surfaces.hairline;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
+    final textTertiary = context.surfaces.textTertiary;
 
     final workflows = items.where((e) => !e.isSkill).toList();
     final skills = items.where((e) => e.isSkill).toList();
-    final skillColor = AppColors.statusGreen(isDark);
+    final skillColor = primary;
 
     final l10n = context.l10n;
     String localizedTitle(SlashCommandOption item) => switch (item.command) {

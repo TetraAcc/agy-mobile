@@ -8,6 +8,8 @@ import '../../core/l10n/l10n_ext.dart';
 import '../../core/platform/desktop_window_service.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/motion_tokens.dart';
+import '../../core/theme/surface_tokens.dart';
 import '../../core/widgets/tactile_scale.dart';
 import '../../models/models.dart';
 import 'attachment_preview_bar.dart';
@@ -45,6 +47,7 @@ class BottomInputBar extends StatefulWidget {
   final String selectedMode;
   final ValueChanged<String>? onSelectMode;
   final bool showAcceptEditsMode;
+  final bool supportsToolApproval;
   final bool isModelSwitchPending;
   final VoidCallback? onPickModel;
   final ContextWindowUsage? contextWindow;
@@ -82,6 +85,7 @@ class BottomInputBar extends StatefulWidget {
     this.selectedMode = 'auto',
     this.onSelectMode,
     this.showAcceptEditsMode = false,
+    this.supportsToolApproval = true,
     this.isModelSwitchPending = false,
     this.onPickModel,
     this.contextWindow,
@@ -160,6 +164,12 @@ class _BottomInputBarState extends State<BottomInputBar> {
       return KeyEventResult.ignored;
     }
 
+    // Never intercept Enter while CJK/IME composition is active (confirming candidates).
+    final composing = widget.inputController.value.composing;
+    if (composing.isValid && !composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+
     final shouldSend = _isCtrlEnter ? (ctrl && !alt) : (!shift && !ctrl && !alt);
     if (shouldSend) {
       if (_hasDraft) {
@@ -195,19 +205,19 @@ class _BottomInputBarState extends State<BottomInputBar> {
       hintText = l10n.chatInputDefaultHint;
     }
 
-    final composerBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
+    final tokens = context.surfaces;
+    final composerBg = tokens.elevatedBg;
     final composerBorder = _isFocused
-        ? primary.withValues(alpha: isDark ? 0.50 : 0.45)
-        : (isDark ? AppColors.darkBorder : AppColors.lightBorder);
+        ? primary.withValues(alpha: isDark ? 0.55 : 0.50)
+        : tokens.hairline;
     final isCompactKeyboard = ResponsiveLayout.isCompactHeightKeyboardOpen(context);
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
-    final hairlineBorder = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final ctaFg = AppColors.accentForeground(isDark, primary);
+    final textPrimary = tokens.textPrimary;
+    final textSecondary = tokens.textSecondary;
+    final textTertiary = tokens.textTertiary;
+    final hairlineBorder = tokens.hairline;
 
     return Container(
-      color: isDark ? AppColors.darkBg : AppColors.lightBg,
+      color: tokens.canvasBg,
       padding: isCompactKeyboard
           ? const EdgeInsets.fromLTRB(12, 2, 12, 4)
           : (isWide
@@ -222,8 +232,8 @@ class _BottomInputBarState extends State<BottomInputBar> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 AnimatedSize(
-                  duration: const Duration(milliseconds: 190),
-                  curve: Curves.easeOutCubic,
+                  duration: MotionTokens.medium,
+                  curve: MotionTokens.curveStandard,
                   alignment: Alignment.bottomCenter,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -243,29 +253,29 @@ class _BottomInputBarState extends State<BottomInputBar> {
                   ),
                 ),
                 AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  curve: Curves.easeOutCubic,
+                  duration: MotionTokens.medium,
+                  curve: MotionTokens.curveStandard,
                   clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
                     color: composerBg,
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(tokens.radiusLg),
                     border: Border.all(color: composerBorder, width: 1.0),
-                    boxShadow: isWide && !isDark
-                        ? [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.03),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ]
-                        : null,
+                    boxShadow: [
+                      if (isWide) ...tokens.composerShadows,
+                      if (_isFocused)
+                        BoxShadow(
+                          color: tokens.focusRingColor,
+                          spreadRadius: tokens.focusRingSpread,
+                          blurRadius: 0,
+                        ),
+                    ],
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       AnimatedSize(
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOutCubic,
+                        duration: MotionTokens.medium,
+                        curve: MotionTokens.curveStandard,
                         alignment: Alignment.topCenter,
                         child: widget.changesBar ?? const SizedBox(width: double.infinity),
                       ),
@@ -312,15 +322,15 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                       : null,
                               style: TextStyle(
                                 color: textPrimary,
-                                fontSize: 14.5,
-                                height: 1.5,
+                                fontSize: tokens.bodyFontSize,
+                                height: tokens.bodyLineHeight,
                               ),
                               decoration: InputDecoration(
                                 isDense: true,
                                 hintText: hintText,
                                 hintStyle: TextStyle(
                                   color: textTertiary,
-                                  fontSize: 14,
+                                  fontSize: tokens.bodyFontSize - 0.5,
                                 ),
                                 filled: false,
                                 contentPadding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
@@ -349,8 +359,8 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                           }
                                         : null,
                                     child: Container(
-                                      width: 32,
-                                      height: 32,
+                                      width: 34,
+                                      height: 34,
                                       alignment: Alignment.center,
                                       decoration: BoxDecoration(
                                         borderRadius: BorderRadius.circular(8),
@@ -381,13 +391,13 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                           borderRadius: BorderRadius.circular(8),
                                           onTap: widget.onPickModel,
                                           child: Container(
-                                            height: 30,
+                                            height: 32,
                                             padding: const EdgeInsets.symmetric(horizontal: 10),
                                             decoration: BoxDecoration(
                                               borderRadius: BorderRadius.circular(8),
                                               color: widget.isModelSwitchPending
                                                   ? primary.withValues(alpha: isDark ? 0.14 : 0.10)
-                                                  : (isDark ? AppColors.darkBg : AppColors.lightBg),
+                                                  : tokens.cardBg,
                                               border: Border.all(
                                                 color: widget.isModelSwitchPending
                                                     ? primary.withValues(alpha: 0.5)
@@ -454,8 +464,7 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                                   Container(
                                                     padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                                                     decoration: BoxDecoration(
-                                                      color: (isDark ? const Color(0xFFA78BFA) : const Color(0xFF7C3AED))
-                                                          .withValues(alpha: isDark ? 0.18 : 0.12),
+                                                      color: primary.withValues(alpha: isDark ? 0.16 : 0.11),
                                                       borderRadius: BorderRadius.circular(4),
                                                     ),
                                                     child: Text(
@@ -463,7 +472,7 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                                       style: TextStyle(
                                                         fontSize: 10.5,
                                                         fontWeight: FontWeight.w600,
-                                                        color: isDark ? const Color(0xFFC4B5FD) : const Color(0xFF6D28D9),
+                                                        color: primary,
                                                       ),
                                                     ),
                                                   ),
@@ -494,22 +503,42 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                           ? 'auto'
                                           : widget.selectedMode;
                                       final lang = Localizations.localeOf(context).languageCode;
-                                      final turboMenuLabel = switch (lang) {
-                                        'zh' => '极速 (Turbo · 自动执行命令)',
-                                        'ja' => 'ターボ (Turbo · コマンド自動実行)',
-                                        _ => 'Turbo (Auto-run commands)',
-                                      };
+                                      final autoMenuLabel = !widget.supportsToolApproval
+                                          ? switch (lang) {
+                                              'zh' => '自动 (Auto · 仅沙箱内)',
+                                              'ja' => '自動 (Auto · サンドボックス内のみ)',
+                                              _ => 'Auto (Sandbox only)',
+                                            }
+                                          : l10n.chatModelModeAuto;
+                                      final turboMenuLabel = !widget.supportsToolApproval
+                                          ? switch (lang) {
+                                              'zh' => '极速 (Turbo · 允许沙箱外)',
+                                              'ja' => 'ターボ (Turbo · サンドボックス外許可)',
+                                              _ => 'Turbo (Allow unsandboxed)',
+                                            }
+                                          : switch (lang) {
+                                              'zh' => '极速 (Turbo · 自动执行命令)',
+                                              'ja' => 'ターボ (Turbo · コマンド自動実行)',
+                                              _ => 'Turbo (Auto-run commands)',
+                                            };
+                                      final modeTooltip = (!widget.supportsToolApproval && effectiveMode == 'auto')
+                                          ? switch (lang) {
+                                              'zh' => '当前节点无交互审批，沙箱外命令会自动拒绝；需执行系统命令请切 Turbo',
+                                              'ja' => '対話承認に非対応のためサンドボックス外コマンドは自動拒否されます（Turbo で許可）',
+                                              _ => 'No interactive approval on this node; unsandboxed commands auto-deny in Auto mode (use Turbo)',
+                                            }
+                                          : l10n.hubSelectExecModeTip;
                                       final accentColor = effectiveMode == 'turbo'
                                           ? AppColors.statusAmber(isDark)
                                           : primary;
                                       return PopupMenuButton<String>(
                                         key: const ValueKey('composer_mode_picker'),
-                                        tooltip: l10n.hubSelectExecModeTip,
+                                        tooltip: modeTooltip,
                                         onSelected: widget.onSelectMode,
                                         itemBuilder: (_) => [
                                           PopupMenuItem<String>(
                                             value: 'auto',
-                                            child: Text(l10n.chatModelModeAuto),
+                                            child: Text(autoMenuLabel),
                                           ),
                                           PopupMenuItem<String>(
                                             value: 'turbo',
@@ -526,18 +555,18 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                           ),
                                         ],
                                         child: Container(
-                                          height: 28,
-                                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                                          height: 32,
+                                          padding: const EdgeInsets.symmetric(horizontal: 10),
                                           decoration: BoxDecoration(
                                             color: effectiveMode != 'auto'
                                                 ? accentColor.withValues(alpha: isDark ? 0.16 : 0.10)
-                                                : (isDark ? AppColors.darkSurface : AppColors.lightSurface),
-                                            borderRadius: BorderRadius.circular(14),
+                                                : tokens.cardBg,
+                                            borderRadius: BorderRadius.circular(tokens.pillRadius),
                                             border: Border.all(
                                               color: effectiveMode != 'auto'
                                                   ? accentColor.withValues(alpha: 0.45)
-                                                  : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
-                                              width: 1.0,
+                                                  : tokens.hairline,
+                                              width: 0.9,
                                             ),
                                           ),
                                           child: Row(
@@ -565,7 +594,7 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                                   _ => l10n.chatModelModeAuto,
                                                 },
                                                 style: TextStyle(
-                                                  fontSize: 12,
+                                                  fontSize: 12.5,
                                                   fontWeight: FontWeight.w500,
                                                   color: effectiveMode != 'auto'
                                                       ? accentColor
@@ -624,23 +653,31 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                                 child: Tooltip(
                                                   message: _isCtrlEnter ? l10n.chatSendCtrlEnterTooltip : l10n.chatSendTooltip,
                                                   child: InkWell(
-                                                    borderRadius: BorderRadius.circular(8),
-                                                    onTap: inputEnabled ? widget.onSendMessage : null,
+                                                    borderRadius: BorderRadius.circular(tokens.radiusMd),
+                                                    onTap: canSendNow ? widget.onSendMessage : null,
                                                     child: AnimatedContainer(
                                                       duration: const Duration(milliseconds: 150),
                                                       curve: Curves.easeOutCubic,
-                                                      height: 32,
+                                                      height: 34,
                                                       padding: isWide
-                                                          ? const EdgeInsets.symmetric(horizontal: 14)
+                                                          ? const EdgeInsets.symmetric(horizontal: 16)
                                                           : null,
-                                                      width: isWide ? null : 34,
+                                                      width: isWide ? null : 36,
                                                       decoration: BoxDecoration(
-                                                        borderRadius: BorderRadius.circular(8),
+                                                        borderRadius: BorderRadius.circular(tokens.radiusMd),
                                                         color: canSendNow
                                                             ? primary
-                                                            : (isDark
-                                                                ? AppColors.darkCard
-                                                                : AppColors.lightCard),
+                                                            : (inputEnabled
+                                                                ? primary.withValues(alpha: isDark ? 0.16 : 0.11)
+                                                                : tokens.cardBg),
+                                                        border: canSendNow
+                                                            ? null
+                                                            : Border.all(
+                                                                color: inputEnabled
+                                                                    ? primary.withValues(alpha: isDark ? 0.36 : 0.28)
+                                                                    : tokens.hairline,
+                                                                width: 1.0,
+                                                              ),
                                                       ),
                                                       child: Row(
                                                         mainAxisSize: MainAxisSize.min,
@@ -650,9 +687,13 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                                             Text(
                                                               l10n.chatSendTooltip,
                                                               style: TextStyle(
-                                                                fontSize: 13,
+                                                                fontSize: 13.5,
                                                                 fontWeight: FontWeight.w600,
-                                                                color: canSendNow ? ctaFg : textTertiary,
+                                                                color: canSendNow
+                                                                    ? tokens.onAccent
+                                                                    : (inputEnabled
+                                                                        ? primary
+                                                                        : textTertiary.withValues(alpha: 0.6)),
                                                               ),
                                                             ),
                                                             const SizedBox(width: 5),
@@ -664,7 +705,11 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                                             child: Icon(
                                                               Icons.arrow_upward_rounded,
                                                               size: isWide ? 16 : 18,
-                                                              color: canSendNow ? ctaFg : textTertiary,
+                                                              color: canSendNow
+                                                                  ? tokens.onAccent
+                                                                  : (inputEnabled
+                                                                      ? primary
+                                                                      : textTertiary.withValues(alpha: 0.6)),
                                                             ),
                                                           ),
                                                         ],
@@ -723,17 +768,15 @@ class _BottomInputBarState extends State<BottomInputBar> {
                                                             shape: BoxShape.circle,
                                                             border: Border.all(
                                                               color: isDark
-                                                                  ? AppColors.darkBorderStrong
-                                                                  : AppColors.lightTextSecondary,
+                                                                  ? tokens.hairlineStrong
+                                                                  : tokens.textSecondary,
                                                               width: 1.2,
                                                             ),
                                                           ),
                                                           child: Center(
                                                             child: Icon(
                                                               Icons.stop_rounded,
-                                                              color: isDark
-                                                                  ? AppColors.darkTextPrimary
-                                                                  : AppColors.lightTextPrimary,
+                                                              color: context.surfaces.textPrimary,
                                                               size: 16,
                                                             ),
                                                           ),

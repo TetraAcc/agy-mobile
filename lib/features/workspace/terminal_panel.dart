@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:xterm/xterm.dart';
 
+import '../../core/config/app_runtime_config.dart';
 import '../../core/config/server_config.dart';
 import '../../core/l10n/l10n_ext.dart';
 import '../../core/network/token_store.dart';
@@ -16,6 +17,7 @@ import '../../core/realtime/ws_connector.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/theme/font_loader_service.dart';
+import '../../core/theme/surface_tokens.dart';
 import '../../core/widgets/app_top_toast.dart';
 
 class TerminalPanel extends StatefulWidget {
@@ -38,6 +40,8 @@ class TerminalPanel extends StatefulWidget {
   final Future<(bool ok, String message)> Function()? onRestartEngine;
   final VoidCallback? onAccountSwitched;
   final bool canElevate;
+  final String? activeChatNodeName;
+  final VoidCallback? onSwitchToChatNode;
 
   const TerminalPanel({
     super.key,
@@ -60,6 +64,8 @@ class TerminalPanel extends StatefulWidget {
     this.onRestartEngine,
     this.onAccountSwitched,
     this.canElevate = false,
+    this.activeChatNodeName,
+    this.onSwitchToChatNode,
   });
 
   static const Map<String, String> _shiftSymbolMap = {
@@ -248,6 +254,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
   int _connectSeq = 0;
   bool _connecting = false;
   bool _connected = false;
+  bool _hasOutput = false;
   bool _disposed = false;
   String _shellName = '';
   String _platformName = '';
@@ -403,11 +410,13 @@ class _TerminalPanelState extends State<TerminalPanel> {
       setState(() {
         _connecting = true;
         _connected = false;
+        _hasOutput = false;
         _statusError = '';
       });
     } else {
       _connecting = true;
       _connected = false;
+      _hasOutput = false;
     }
     _notifyConnectionChanged(false);
 
@@ -555,6 +564,13 @@ class _TerminalPanelState extends State<TerminalPanel> {
         final data = decoded['data']?.toString() ?? '';
         if (data.isNotEmpty) {
           _terminal.write(data);
+          if (!_hasOutput) {
+            if (mounted) {
+              setState(() => _hasOutput = true);
+            } else {
+              _hasOutput = true;
+            }
+          }
         }
       } else if (type == 'exit') {
         final code = decoded['code'] ?? 0;
@@ -776,7 +792,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
               style: TextStyle(
                 fontSize: 12.5,
                 height: 1.45,
-                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                color: context.surfaces.textSecondary,
               ),
             ),
             const SizedBox(height: 10),
@@ -849,7 +865,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
   }
 
   Widget _buildAccountSwitchGuideBar(bool isDark, Color primary, Color borderColor) {
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textSecondary = context.surfaces.textSecondary;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -999,9 +1015,9 @@ class _TerminalPanelState extends State<TerminalPanel> {
     final urls = _extractUrlsFromText(text);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primary = Theme.of(context).colorScheme.primary;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
+    final borderColor = context.surfaces.hairline;
     final scrollCtrl = ScrollController();
 
     await showModalBottomSheet<void>(
@@ -1182,8 +1198,37 @@ class _TerminalPanelState extends State<TerminalPanel> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tokens = context.surfaces;
     final primary = Theme.of(context).colorScheme.primary;
-    final borderColor = isDark ? const Color(0xFF26262C) : const Color(0xFFE4E4E7);
+    final borderColor = tokens.hairline;
+    final termCanvasBg = isDark ? tokens.shellBg : const Color(0xFF0E1016);
+    final termTheme = isDark
+        ? TerminalTheme(
+            cursor: _agyDarkTerminalTheme.cursor,
+            selection: _agyDarkTerminalTheme.selection,
+            foreground: _agyDarkTerminalTheme.foreground,
+            background: termCanvasBg,
+            black: _agyDarkTerminalTheme.black,
+            white: _agyDarkTerminalTheme.white,
+            red: _agyDarkTerminalTheme.red,
+            green: _agyDarkTerminalTheme.green,
+            yellow: _agyDarkTerminalTheme.yellow,
+            blue: _agyDarkTerminalTheme.blue,
+            magenta: _agyDarkTerminalTheme.magenta,
+            cyan: _agyDarkTerminalTheme.cyan,
+            brightBlack: _agyDarkTerminalTheme.brightBlack,
+            brightRed: _agyDarkTerminalTheme.brightRed,
+            brightGreen: _agyDarkTerminalTheme.brightGreen,
+            brightYellow: _agyDarkTerminalTheme.brightYellow,
+            brightBlue: _agyDarkTerminalTheme.brightBlue,
+            brightMagenta: _agyDarkTerminalTheme.brightMagenta,
+            brightCyan: _agyDarkTerminalTheme.brightCyan,
+            brightWhite: _agyDarkTerminalTheme.brightWhite,
+            searchHitBackground: _agyDarkTerminalTheme.searchHitBackground,
+            searchHitBackgroundCurrent: _agyDarkTerminalTheme.searchHitBackgroundCurrent,
+            searchHitForeground: _agyDarkTerminalTheme.searchHitForeground,
+          )
+        : _agyDarkTerminalTheme;
     final bottomInset = widget.isEmbedded ? 0.0 : MediaQuery.of(context).viewInsets.bottom;
     final canAttachAgyCli = _connected &&
         widget.activeSessionId.isNotEmpty &&
@@ -1202,7 +1247,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF15161B) : const Color(0xFFF4F4F5),
+              color: tokens.cardBg,
               border: Border(bottom: BorderSide(color: borderColor)),
             ),
             child: Row(
@@ -1214,10 +1259,14 @@ class _TerminalPanelState extends State<TerminalPanel> {
                     shape: BoxShape.circle,
                     color: _connected
                         ? AppColors.statusGreen(isDark)
-                        : (_connecting ? AppColors.statusAmber(isDark) : AppColors.statusRed(isDark)),
+                        : (_connecting
+                            ? Theme.of(context).colorScheme.primary
+                            : AppColors.statusRed(isDark)),
                   ),
                 ),
-                const SizedBox(width: 7),
+                const SizedBox(width: 6),
+                Icon(Icons.dns_outlined, size: 13.5, color: tokens.textSecondary),
+                const SizedBox(width: 5),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1229,7 +1278,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,
-                          color: isDark ? Colors.white : const Color(0xFF18181B),
+                          color: tokens.textPrimary,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1238,9 +1287,9 @@ class _TerminalPanelState extends State<TerminalPanel> {
                         Text(
                           _cwdDisplay,
                           style: TextStyle(
-                            fontSize: 10,
+                            fontSize: 10.5,
                             fontFamily: 'monospace',
-                            color: isDark ? Colors.white38 : Colors.black45,
+                            color: tokens.textTertiary,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -1279,7 +1328,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                                 size: 13,
                                 color: _elevatedMode
                                     ? AppColors.statusAmber(isDark)
-                                    : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                                    : (context.surfaces.textSecondary),
                               ),
                               const SizedBox(width: 4),
                               Text(
@@ -1289,7 +1338,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                                   fontWeight: _elevatedMode ? FontWeight.w600 : FontWeight.w500,
                                   color: _elevatedMode
                                       ? AppColors.statusAmber(isDark)
-                                      : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                                      : (context.surfaces.textSecondary),
                                 ),
                               ),
                             ],
@@ -1436,43 +1485,146 @@ class _TerminalPanelState extends State<TerminalPanel> {
                 ],
               ),
             ),
+          if (widget.activeChatNodeName != null &&
+              widget.activeChatNodeName!.isNotEmpty &&
+              widget.onSwitchToChatNode != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: tokens.elevatedBg,
+                border: Border(bottom: BorderSide(color: borderColor)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.info_outline_rounded, size: 13.5, color: tokens.textSecondary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      switch (Localizations.localeOf(context).languageCode) {
+                        'en' => 'Terminal stays on ${widget.nodeName}',
+                        'ja' => 'ターミナルは ${widget.nodeName} に接続中',
+                        _ => '终端保持连接在 ${widget.nodeName}',
+                      },
+                      style: TextStyle(fontSize: 11.5, color: tokens.textSecondary),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: widget.onSwitchToChatNode,
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      minimumSize: Size.zero,
+                    ),
+                    child: Text(
+                      switch (Localizations.localeOf(context).languageCode) {
+                        'en' => 'Switch to ${widget.activeChatNodeName}',
+                        'ja' => '${widget.activeChatNodeName} へ切替',
+                        _ => '切换到 ${widget.activeChatNodeName}',
+                      },
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: Container(
-              color: const Color(0xFF0E1016),
-              child: Listener(
-                behavior: HitTestBehavior.translucent,
-                onPointerDown: (_) {
-                  if (!_termFocusNode.hasFocus ||
-                      (!_useHardwareKeyboardOnly &&
-                          !(_terminalViewKey.currentState?.hasInputConnection ?? false))) {
-                    _ensureTerminalInputReady();
-                  }
-                },
-                onPointerUp: (_) {
-                  if (_termController.selection == null) {
-                    _ensureTerminalInputReady();
-                  }
-                },
-                child: TerminalView(
-                  _terminal,
-                  key: _terminalViewKey,
-                  controller: _termController,
-                  focusNode: _termFocusNode,
-                  autofocus: widget.isActive,
-                  hardwareKeyboardOnly: _useHardwareKeyboardOnly,
-                  onKeyEvent: _handleTerminalKeyEvent,
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  theme: _agyDarkTerminalTheme,
-                  textStyle: _monoFontLoaded ? _monoTerminalStyle : _fallbackTerminalStyle,
-                  deleteDetection: _isTouchMobile,
-                ),
+              color: termCanvasBg,
+              child: Stack(
+                children: [
+                  Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: (_) {
+                      if (!_termFocusNode.hasFocus ||
+                          (!_useHardwareKeyboardOnly &&
+                              !(_terminalViewKey.currentState?.hasInputConnection ?? false))) {
+                        _ensureTerminalInputReady();
+                      }
+                    },
+                    onPointerUp: (_) {
+                      if (_termController.selection == null) {
+                        _ensureTerminalInputReady();
+                      }
+                    },
+                    child: TerminalView(
+                      _terminal,
+                      key: _terminalViewKey,
+                      controller: _termController,
+                      focusNode: _termFocusNode,
+                      autofocus: widget.isActive,
+                      hardwareKeyboardOnly: _useHardwareKeyboardOnly,
+                      onKeyEvent: _handleTerminalKeyEvent,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      theme: termTheme,
+                      textStyle: _monoFontLoaded ? _monoTerminalStyle : _fallbackTerminalStyle,
+                      deleteDetection: _isTouchMobile,
+                    ),
+                  ),
+                  if (_connecting || (_connected && !_hasOutput))
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: Container(
+                          color: termCanvasBg.withValues(alpha: 0.72),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          alignment: Alignment.center,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (AppRuntimeConfig.of(context).enableAmbientAnimations &&
+                                  widget.wsConnectOverride == null)
+                                SizedBox(
+                                  width: 15,
+                                  height: 15,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Theme.of(context).colorScheme.primary,
+                                  ),
+                                )
+                              else
+                                Icon(
+                                  Icons.terminal_rounded,
+                                  size: 15,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                              const SizedBox(width: 10),
+                              Flexible(
+                                child: Text(
+                                  _connecting
+                                      ? switch (Localizations.localeOf(context).languageCode) {
+                                          'en' => 'Connecting to ${widget.nodeName} terminal...',
+                                          'ja' => '${widget.nodeName} のターミナルに接続中...',
+                                          _ => '正在连接 ${widget.nodeName} 终端...',
+                                        }
+                                      : switch (Localizations.localeOf(context).languageCode) {
+                                          'en' => 'Starting ${_shellName.isNotEmpty ? _shellName : "shell"} on ${widget.nodeName}...',
+                                          'ja' => '${widget.nodeName} で ${_shellName.isNotEmpty ? _shellName : "シェル"} を起動中...',
+                                          _ => '正在启动 ${widget.nodeName} ${_shellName.isNotEmpty ? _shellName : "Shell"}...',
+                                        },
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: tokens.textSecondary,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF15161B) : const Color(0xFFF4F4F5),
+              color: tokens.cardBg,
               border: Border(top: BorderSide(color: borderColor)),
             ),
             child: _showFullKeyboard

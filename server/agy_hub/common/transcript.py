@@ -70,7 +70,7 @@ def _parse_single_workspace_uri(raw_uri: str) -> tuple[str | None, str | None]:
                 return clean_win, clean_win + "\\"
             folder_name = clean_win.split("\\")[-1] or clean_win
             return folder_name, clean_win
-        # POSIX path, e.g. file:///home/deck/proj
+        # POSIX path, e.g. file:///home/user/proj
         posix_path = "/" + rest.lstrip("/")
         clean_posix = posix_path.rstrip("/") or "/"
         folder_name = clean_posix.rsplit("/", 1)[-1] or clean_posix
@@ -178,6 +178,20 @@ def _extract_error_text(raw_error: Any) -> str:
     return ""
 
 
+_PERMISSION_DENIED_ERROR_MARKERS: tuple[str, ...] = (
+    "permission check failed",
+    "user denied permission",
+    "denied permission to run command",
+    "permission check failed for unsandboxed",
+)
+
+
+def is_permission_denied_tool_error(error_text: str) -> bool:
+    """Return True when a tool-result error indicates CLI sandbox/permission auto-denial."""
+    low = (error_text or "").lower()
+    return any(marker in low for marker in _PERMISSION_DENIED_ERROR_MARKERS)
+
+
 _UPLOADED_METADATA_PATH_RE = re.compile(
     r"^\s*-\s+((?:file://(?:localhost)?/?)?(?:[A-Za-z]:[\\/]|/)[^\r\n]+?)\s*$",
     re.MULTILINE | re.IGNORECASE,
@@ -260,27 +274,26 @@ def _extract_user_media(data: dict[str, Any], raw_content: str) -> list[Transcri
     return items
 
 
-def parse_transcript_line(line_str: str) -> TranscriptStep | None:
-    """Parse and sanitize a single JSONL transcript line into TranscriptStep."""
-    if not line_str or not line_str.strip():
-        return None
-    try:
-        data = json.loads(line_str)
-    except Exception:
-        return None
+def parse_transcript_data(data: dict[str, Any]) -> TranscriptStep | None:
+    """Parse and sanitize a decoded JSONL transcript object into TranscriptStep."""
     if not isinstance(data, dict):
         return None
 
     step_type = str(data.get("type", ""))
+    error_text = _extract_error_text(data.get("error"))
+    promoted_generic_error = False
     if step_type in IGNORED_MSG_TYPES:
-        return None
+        if step_type == "GENERIC" and error_text and is_permission_denied_tool_error(error_text):
+            step_type = "ERROR_MESSAGE"
+            promoted_generic_error = True
+        else:
+            return None
 
     source = str(data.get("source", ""))
     status = str(data.get("status", ""))
     thinking = str(data.get("thinking", "") or "")
     raw_content = str(data.get("content", "") or "")
-    clean_content = clean_display_content(raw_content)
-    error_text = _extract_error_text(data.get("error"))
+    clean_content = error_text if promoted_generic_error else clean_display_content(raw_content)
     if error_text and not clean_content:
         clean_content = error_text
     if step_type == "ERROR_MESSAGE" or error_text:
@@ -324,6 +337,124 @@ def parse_transcript_line(line_str: str) -> TranscriptStep | None:
         timestamp=timestamp,
         model=model,
     )
+
+
+def parse_transcript_line(line_str: str) -> TranscriptStep | None:
+    """Parse and sanitize a single JSONL transcript line into TranscriptStep."""
+    if not line_str or not line_str.strip():
+        return None
+    try:
+        data = json.loads(line_str)
+    except Exception:
+        return None
+    return parse_transcript_data(data)
+
+
+def read_active_transcript_steps(
+    tpath: Path,
+    *,
+    max_step_index: int | None = None,
+    raw_bytes: bytes | None = None,
+) -> tuple[int, list[TranscriptStep]]:
+    """Read active-branch TranscriptSteps from an append-only transcript.jsonl.
+
+    Returns `(complete_byte_offset, sorted_active_steps)`.
+
+    Antigravity's `transcript.jsonl` is append-only: when a conversation is rewound,
+    old lines stay in the file while new steps reuse `step_index` from the rewind point.
+    Whenever any non-GENERIC raw JSONL line's `step_index` regresses (`<= prev_raw_step`),
+    every previously collected step with `step_index >= raw_step` belongs to the discarded
+    branch and is purged immediately—preventing old retracted steps from resurrecting when
+    the new branch places an ignored step (e.g. GENERIC/SYSTEM_MESSAGE) at the same index.
+    Out-of-order parallel `GENERIC` tool-result records do not purge later steps.
+    """
+    if raw_bytes is None:
+        if not tpath.exists() or not tpath.is_file():
+            return 0, []
+        try:
+            raw_bytes = tpath.read_bytes()
+        except OSError:
+            return 0, []
+
+    last_nl = raw_bytes.rfind(b"\n")
+    if last_nl == -1:
+        # Handle single-line file without trailing newline (e.g. unit test fixtures)
+        complete_bytes = raw_bytes
+        new_offset = len(raw_bytes)
+    else:
+        complete_bytes = raw_bytes[: last_nl + 1]
+        new_offset = len(complete_bytes)
+
+    step_map: dict[int, TranscriptStep] = {}
+    prev_raw_step = -1
+    trailing_generic_error: tuple[int, dict[str, Any]] | None = None
+    text = complete_bytes.decode("utf-8", errors="replace")
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            data = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+
+        raw_idx_val = data.get("step_index")
+        raw_step: int | None = None
+        if raw_idx_val is not None:
+            try:
+                raw_step = int(raw_idx_val)
+            except (TypeError, ValueError):
+                raw_step = None
+            if raw_step is not None:
+                is_generic_only = (
+                    data.get("type") == "GENERIC"
+                    and data.get("source") != "USER_EXPLICIT"
+                )
+                if raw_step <= prev_raw_step:
+                    if not is_generic_only:
+                        for stale in [k for k in step_map if k >= raw_step]:
+                            del step_map[stale]
+                        if trailing_generic_error is not None and trailing_generic_error[0] >= raw_step:
+                            trailing_generic_error = None
+                        prev_raw_step = raw_step
+                else:
+                    prev_raw_step = raw_step
+
+        evt = parse_transcript_data(data)
+        if evt is not None:
+            step_map[evt.step_index] = evt
+            trailing_generic_error = None
+        elif (
+            data.get("type") == "GENERIC"
+            and str(data.get("status", "")).upper() == "ERROR"
+            and _extract_error_text(data.get("error"))
+            and raw_step is not None
+        ):
+            trailing_generic_error = (raw_step, data)
+
+    if trailing_generic_error is not None:
+        err_step_idx, err_data = trailing_generic_error
+        err_text = _extract_error_text(err_data.get("error"))
+        if err_text and err_step_idx not in step_map:
+            step_map[err_step_idx] = TranscriptStep(
+                step_index=err_step_idx,
+                source=str(err_data.get("source", "MODEL") or "MODEL"),
+                msg_type="ERROR_MESSAGE",
+                status="ERROR",
+                content=err_text,
+                thinking="",
+                tool_calls=[],
+                media=[],
+                timestamp=str(err_data.get("created_at", "") or ""),
+                model=str(err_data.get("model", "") or "").strip(),
+            )
+
+    if max_step_index is not None:
+        active_steps = [step_map[k] for k in sorted(step_map) if k <= max_step_index]
+    else:
+        active_steps = [step_map[k] for k in sorted(step_map)]
+    return new_offset, active_steps
 
 
 _PB_CONTAINER_PATHS: set[str] = {

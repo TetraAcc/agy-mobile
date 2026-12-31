@@ -103,9 +103,46 @@ async def test_gateway_to_agent_e2e_http_ticket_ws_and_static_cache(tmp_agent_en
     try:
         async with httpx.AsyncClient(base_url=gw_base, timeout=10.0) as client:
             # Verify static asset caching policy
+            (web_dist / "index.html").write_text("<html><head></head><body>AGY v2</body></html>", encoding="utf-8")
+
+            # 1) Dual-source mode (gstatic primary + local fallback) when local canvaskit exists
+            (web_dist / "flutter_bootstrap.js").write_text(
+                '_flutter.buildConfig = {"engineRevision":"371f77202a73e8dff57a8b3bff75bca55c090aee"};\n_flutter.loader.load();',
+                encoding="utf-8",
+            )
+            idx_dual = await client.get("/")
+            assert idx_dual.status_code == 200
+            assert "no-store" in idx_dual.headers.get("cache-control", "")
+            assert "window.__tsCanvasKitConfig=" in idx_dual.text
+            assert '"headerTimeoutMs":2500' in idx_dual.text
+            assert '"timeoutMs":6000' in idx_dual.text
+            assert '"localBase":"canvaskit"' in idx_dual.text
+            boot_dual = await client.get("/flutter_bootstrap.js")
+            assert boot_dual.status_code == 200
+            assert "window.__tsBootFlutter" in boot_dual.text
+
+            # 2) gstatic-only mode (no local canvaskit files) emits preload + modulepreload with crossorigin
+            saved_root_wasm = (web_dist / "canvaskit" / "canvaskit.wasm").read_bytes()
+            (web_dist / "canvaskit" / "canvaskit.wasm").unlink()
             idx_resp = await client.get("/")
             assert idx_resp.status_code == 200
-            assert "no-store" in idx_resp.headers.get("cache-control", "")
+            assert 'rel="modulepreload" href="https://www.gstatic.com/flutter-canvaskit/371f77202a73e8dff57a8b3bff75bca55c090aee/chromium/canvaskit.js" crossorigin' in idx_resp.text
+            assert 'as="fetch" crossorigin' in idx_resp.text
+            (web_dist / "canvaskit" / "canvaskit.wasm").write_bytes(saved_root_wasm)
+
+            # 3) Local CanvasKit mode uses modulepreload (never classic preload as="script")
+            ck_dir = web_dist / "canvaskit" / "chromium"
+            ck_dir.mkdir(parents=True, exist_ok=True)
+            (ck_dir / "canvaskit.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+            (ck_dir / "canvaskit.js").write_text("export default {};", encoding="utf-8")
+            (web_dist / "flutter_bootstrap.js").write_text(
+                '_flutter.buildConfig = {"engineRevision":"371f77202a73e8dff57a8b3bff75bca55c090aee","useLocalCanvasKit":true};',
+                encoding="utf-8",
+            )
+            idx_local = await client.get("/")
+            assert idx_local.status_code == 200
+            assert 'rel="modulepreload" href="canvaskit/chromium/canvaskit.js"' in idx_local.text
+            assert 'canvaskit.js" as="script"' not in idx_local.text
 
             js_resp = await client.get("/main.dart.js")
             assert js_resp.status_code == 200
@@ -113,11 +150,12 @@ async def test_gateway_to_agent_e2e_http_ticket_ws_and_static_cache(tmp_agent_en
 
             js_ver_resp = await client.get("/main.dart.js?v=testdigest")
             assert js_ver_resp.status_code == 200
-            assert "max-age=86400" in js_ver_resp.headers.get("cache-control", "")
+            assert "max-age=31536000" in js_ver_resp.headers.get("cache-control", "")
+            assert "immutable" in js_ver_resp.headers.get("cache-control", "")
 
             wasm_resp = await client.get("/canvaskit/canvaskit.wasm")
             assert wasm_resp.status_code == 200
-            assert "max-age=86400" in wasm_resp.headers.get("cache-control", "")
+            assert "max-age=604800" in wasm_resp.headers.get("cache-control", "")
 
             # Verify self-hosted /static-fonts route with immutable caching and strict filename check
             fonts_dir = web_dist / "fonts"

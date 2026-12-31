@@ -5,6 +5,7 @@ import '../../core/l10n/l10n_ext.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_top_toast.dart';
 import '../../models/models.dart';
+import '../../core/theme/surface_tokens.dart';
 
 class SessionArtifactsSheet extends StatefulWidget {
   final String sessionTitle;
@@ -43,7 +44,7 @@ class SessionArtifactsSheet extends StatefulWidget {
       context: context,
       isScrollControlled: true,
       constraints: ResponsiveLayout.workspaceSheetConstraints(context),
-      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+      backgroundColor: context.surfaces.canvasBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -234,11 +235,11 @@ class _SessionArtifactsSheetState extends State<SessionArtifactsSheet> {
             ? Icons.web_asset_rounded
             : (item.isMarkdown ? Icons.article_outlined : Icons.description_outlined));
     final badgeLabel = _resolveBadgeLabel(item);
-    final surfaceBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
-    final textSecondary = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
-    final textTertiary = isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final surfaceBg = context.surfaces.cardBg;
+    final borderColor = context.surfaces.hairline;
+    final textPrimary = context.surfaces.textPrimary;
+    final textSecondary = context.surfaces.textSecondary;
+    final textTertiary = context.surfaces.textTertiary;
 
     return Container(
       padding: const EdgeInsets.all(12),
